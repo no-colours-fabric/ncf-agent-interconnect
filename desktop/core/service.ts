@@ -4328,6 +4328,7 @@ export class NodeService extends EventEmitter {
       this.claudePluginRoot,
       this.codexSendCommand(),
       this.settings.value.codexTransportToken,
+      client === 'codex' ? this.messageDisplayContext().locale : undefined,
     );
   }
   async userCall(

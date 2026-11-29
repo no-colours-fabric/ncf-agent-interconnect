@@ -22,6 +22,8 @@ import {
 } from '../desktop/core/mcp-setup-editors.js';
 import { McpSetupService } from '../desktop/core/mcp-setup.js';
 import { createMcpSetupHandler } from '../desktop/main/mcp-setup-ipc.js';
+import { codexShortcutLocales } from '../desktop/shared/codex-shortcut-messages.js';
+import { codexSendHookLabel } from '../desktop/shared/codex-send-hook-label.js';
 import type { McpSetupClient } from '../desktop/shared/mcp-setup.js';
 import { openCodeAllowedTools } from '../desktop/shared/mcp-setup.js';
 
@@ -78,6 +80,66 @@ test('Codex send setup preserves other hooks, is idempotent and flags a changed 
   assert.equal(parsed.PostToolUse.length, 1);
   assert.equal(parsed.PostToolUse[0].hooks[0].command, 'my-custom-command');
   assert.match(parsed.PreToolUse[0].hooks[0].command, /second/);
+});
+
+test('Codex names the installed send handler in each supported language', () => {
+  const labels = codexShortcutLocales.map(codexSendHookLabel);
+  assert.equal(new Set(labels).size, codexShortcutLocales.length);
+  for (const label of labels) assert.match(label, /^NCF Agent Interconnect — .+/);
+  assert.equal(codexSendHookLabel('ru_RU'), 'NCF Agent Interconnect — Отправка сообщений');
+  assert.equal(codexSendHookLabel('pt-BR'), codexSendHookLabel('pt'));
+  assert.equal(codexSendHookLabel('zh-Hans-CN'), codexSendHookLabel('zh-CN'));
+});
+
+test('Codex names an unnamed installed handler in place and preserves existing titles and trust settings', () => {
+  const command =
+    "ELECTRON_RUN_AS_NODE=1 '/qa/runtime' '/qa/codex-send-hook.js' '/qa/Integrations'";
+  const configuration = (locale: string) =>
+    mcpInstructions(
+      url,
+      token,
+      'codex',
+      plugin,
+      undefined,
+      undefined,
+      undefined,
+      command,
+      undefined,
+      locale,
+    ).configuration;
+  const wanted = configuration('ru');
+  const other = (name: string) =>
+    '[[hooks.PreToolUse]]\nmatcher = "other"\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = "' +
+    name +
+    '"\n';
+  const original =
+    wanted
+      .replace(/^statusMessage = .*\n/m, '')
+      .replace('[[hooks.PreToolUse]]', other('before') + '[[hooks.PreToolUse]]') +
+    '\n' +
+    other('after') +
+    '\n[hooks.state.fixture]\ntrusted_hash = "owner-hash"\n';
+  const edit = editMcpConfiguration('codex', original, wanted);
+  assert.equal(edit.requiresReplacement, true);
+  const config = parseToml(edit.content);
+  assert.deepEqual(
+    config.hooks.PreToolUse.map(
+      (entry: { hooks: { command: string }[] }) => entry.hooks[0].command,
+    ),
+    ['before', command, 'after'],
+  );
+  assert.equal(
+    config.hooks.PreToolUse[1].hooks[0].statusMessage,
+    'NCF Agent Interconnect — Отправка сообщений',
+  );
+  assert.equal(config.hooks.state.fixture.trusted_hash, 'owner-hash');
+  assert.equal(editMcpConfiguration('codex', edit.content, wanted).content, edit.content);
+  assert.equal(
+    editMcpConfiguration('codex', edit.content, configuration('en')).content,
+    edit.content,
+  );
+  const custom = edit.content.replace(codexSendHookLabel('ru'), 'My sending rule');
+  assert.equal(editMcpConfiguration('codex', custom, wanted).content, custom);
 });
 
 test('Codex migrates the previous send hook once and keeps inbound delivery and owner policy', () => {

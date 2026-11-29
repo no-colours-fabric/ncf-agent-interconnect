@@ -1,3 +1,4 @@
+import { isGeneratedCodexSendHookLabel } from '../shared/codex-send-hook-label.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { applyEdits, modify, parse, parseTree, type Node, type ParseError } from 'jsonc-parser';
@@ -34,7 +35,9 @@ function managedCodexSendHook(value: unknown): boolean {
   const hook = value.hooks[0];
   if (
     !object(hook) ||
-    Object.keys(hook).length !== 3 ||
+    (Object.hasOwn(hook, 'statusMessage')
+      ? Object.keys(hook).length !== 4 || !isGeneratedCodexSendHookLabel(hook.statusMessage)
+      : Object.keys(hook).length !== 3) ||
     hook.type !== 'command' ||
     hook.timeout !== 30 ||
     typeof hook.command !== 'string'
@@ -51,6 +54,26 @@ function managedCodexSendHook(value: unknown): boolean {
       : command.startsWith('ELECTRON_RUN_AS_NODE=1 ')) &&
     /[/\\]codex-send-hook\.(?:js|ts)['"]/.test(command)
   );
+}
+/** Keep an existing user-visible title for the identical invocation, including on locale changes. */
+function existingNamedHook(entries: unknown[], wanted: Record<string, unknown>) {
+  if (!Array.isArray(wanted.hooks) || wanted.hooks.length !== 1) return;
+  const handler = wanted.hooks[0];
+  if (!object(handler) || !isGeneratedCodexSendHookLabel(handler.statusMessage)) return;
+  return entries.find((entry) => {
+    if (!object(entry) || !Array.isArray(entry.hooks) || entry.hooks.length !== 1) return false;
+    const installed = entry.hooks[0];
+    if (
+      !object(installed) ||
+      typeof installed.statusMessage !== 'string' ||
+      !installed.statusMessage.trim()
+    )
+      return false;
+    return isDeepStrictEqual(
+      { ...entry, hooks: [{ ...installed, statusMessage: handler.statusMessage }] },
+      { ...wanted, hooks: [{ ...handler }] },
+    );
+  });
 }
 function json(text: string): Record<string, unknown> {
   const errors: ParseError[] = [];
@@ -521,7 +544,10 @@ export function editMcpConfiguration(
       for (const event of ['PreToolUse', 'PostToolUse']) {
         const entries = (object(hookRoot) ? hookRoot[event] : undefined) ?? [];
         if (!Array.isArray(entries)) throw new Error('Invalid ' + event + ' hooks');
-        const desiredEntry = event === 'PreToolUse' ? wantedHooks.PreToolUse[0] : undefined;
+        const wanted = event === 'PreToolUse' ? wantedHooks.PreToolUse[0] : undefined;
+        const desiredEntry = object(wanted)
+          ? (existingNamedHook(entries, wanted) ?? wanted)
+          : wanted;
         const present =
           desiredEntry && entries.some((entry) => isDeepStrictEqual(entry, desiredEntry));
         const stale = entries.some(
@@ -529,12 +555,18 @@ export function editMcpConfiguration(
         );
         if (stale || (desiredEntry && !present)) {
           mergedHooks ??= Object.assign(Object.create(null), hookRoot) as Record<string, unknown>;
-          mergedHooks[event] = [
-            ...entries.filter(
-              (entry) => !managedCodexSendHook(entry) && !isDeepStrictEqual(entry, desiredEntry),
-            ),
-            ...(desiredEntry ? [desiredEntry] : []),
-          ];
+          const kept: unknown[] = [];
+          let inserted = false;
+          for (const entry of entries) {
+            if (managedCodexSendHook(entry) || isDeepStrictEqual(entry, desiredEntry)) {
+              if (desiredEntry && !inserted) {
+                kept.push(desiredEntry);
+                inserted = true;
+              }
+            } else kept.push(entry);
+          }
+          if (desiredEntry && !inserted) kept.push(desiredEntry);
+          mergedHooks[event] = kept;
         }
         if (stale || desiredEntry)
           changes.push({

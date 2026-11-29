@@ -1,3 +1,4 @@
+import { codexSendHookLabel } from '../shared/codex-send-hook-label.js';
 import type { McpInstructions } from '../shared/contracts.js';
 import { claudePlugin, claudeToolPrefix } from '../integrations/claude-code.js';
 import { claudeLaunchCommand, openCodeAllowedTools } from '../shared/mcp-setup.js';
@@ -25,6 +26,7 @@ export function mcpInstructions(
   claudeMarketplace?: string,
   codexSendCommand?: string,
   codexTransportToken?: string,
+  locale = 'en',
 ): McpInstructions {
   const testPrompt = 'Connect as agent <a name you choose>.';
   if (client === 'claude') {
@@ -96,6 +98,7 @@ export function mcpInstructions(
               '[[hooks.PreToolUse.hooks]]',
               'type = "command"',
               'command = ' + JSON.stringify(codexSendCommand),
+              'statusMessage = ' + JSON.stringify(codexSendHookLabel(locale)),
               'timeout = 30',
             ]
           : []),
