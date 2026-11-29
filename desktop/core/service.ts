@@ -67,7 +67,6 @@ import { contentHash, type DeliveryAttempt } from './delivery-attempt.js';
 import { mcpInstructions } from './instructions.js';
 import { ClientContexts, type ClientContext } from './client-contexts.js';
 import {
-  codexExchange,
   CodexDesktopAdapter,
   discoverCodex,
   codexEndpoints,
@@ -328,7 +327,14 @@ export class NodeService extends EventEmitter {
     super();
     this.settings = new SettingsFile(directory);
     this.aionui = new AionUiSessions(directory);
-    this.claude = new ClaudeSessions(directory);
+    this.claude = new ClaudeSessions(directory, {
+      sendBinding: (session) => {
+        const owner = this.store.bindingForChat('Claude Code', session);
+        return owner
+          ? JSON.stringify([owner.connectionId, owner.adapterId, owner.generation])
+          : null;
+      },
+    });
     this.opencodeV2 = new OpenCodeV2Bridges(
       new OpenCodeV2Auth(directory, {
         configurationHash: async (filename) => {
@@ -547,6 +553,10 @@ export class NodeService extends EventEmitter {
       await writeFile(temporary, source, { mode: 0o600, flag: 'wx' });
       await rename(temporary, published);
     }
+    await atomicJson(
+      path.join(this.directory, 'Integrations', 'mcp-generation.json'),
+      this.deliveryIncarnation,
+    );
     await atomicJson(path.join(this.directory, 'Integrations', 'node.json'), {
       url: this.snapshot().mcpUrl,
       token: this.settings.value.localToken,
@@ -2203,24 +2213,6 @@ export class NodeService extends EventEmitter {
     return this.checkCodexRecovery(challenge);
   }
 
-  async offerSendProof(profile: AdapterProfile, token: string, valid: () => boolean) {
-    if (!profile.threadId || !valid()) throw new Error('The original chat changed.');
-    if (this.adapters.get(profile.id) instanceof CodexDesktopAdapter) {
-      const offer = await codexExchange(profile, { sendConfirmation: token, isCurrent: valid });
-      if (offer.state === 'admitted') return { state: 'dispatched' } as const;
-      if (offer.state === 'uncertain') return { state: 'uncertain' } as const;
-      if (offer.state !== 'failed' || !valid()) return { state: 'failed' } as const;
-    }
-    const socket = await this.recoverySocket(profile, true);
-    if (!valid()) throw new Error('The original chat changed.');
-    const adapter = this.codexRecoveryAdapter({ threadId: profile.threadId, socket, profile });
-    try {
-      return await adapter.challenge(token, valid, 'send');
-    } finally {
-      await adapter.stop();
-      this.codexRecoveryAdapters.delete(adapter);
-    }
-  }
   private codexRecoveryAdapter(
     target: Pick<CodexRecoveryTarget, 'threadId' | 'socket' | 'profile'>,
   ): CodexQueueAdapter {
@@ -3268,7 +3260,7 @@ export class NodeService extends EventEmitter {
   async send(
     args: SendInput & { connectionId: string },
     current?: () => void,
-    onWriteAttempt?: () => void,
+    onWriteAttempt?: (envelope: Envelope) => void,
   ): Promise<SendResult> {
     const before = this.store.assertOwner(args.connectionId);
     return this.sendFrom(
@@ -3285,7 +3277,7 @@ export class NodeService extends EventEmitter {
     nickname: string,
     args: SendInput,
     stillOwner: () => void = () => {},
-    onWriteAttempt?: () => void,
+    onWriteAttempt?: (envelope: Envelope) => void,
   ): Promise<SendResult> {
     if (!args.recipientNode)
       throw new Error('recipientNode is required; select an explicit node UUID from node_peers');
@@ -3384,7 +3376,7 @@ export class NodeService extends EventEmitter {
         };
         if (local) {
           const previous = this.store.get(id, 'in');
-          onWriteAttempt?.();
+          onWriteAttempt?.(envelope);
           this.store.insertLocal(envelope, this.running, recipientKey, saveProvenance);
           if (
             this.running &&
@@ -3393,7 +3385,7 @@ export class NodeService extends EventEmitter {
           )
             this.messageReady(envelope);
         } else {
-          onWriteAttempt?.();
+          onWriteAttempt?.(envelope);
           this.store.insert(envelope, 'out', saveProvenance);
         }
         return envelope;
@@ -4263,6 +4255,7 @@ export class NodeService extends EventEmitter {
       { ...cursorPlugin, configuration: commonConfiguration },
       this.claudePluginRoot,
       this.codexSendCommand(),
+      this.settings.value.codexTransportToken,
     );
   }
   async userCall(

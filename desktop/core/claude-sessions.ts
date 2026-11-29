@@ -36,7 +36,8 @@ export const helperCallSchema = z
     secret,
     tool: z.string().min(1).max(128),
     inputHash: hash,
-    contextToken: z.uuid(),
+    contextToken: z.uuid().optional(),
+    messageId: z.uuid().optional(),
     connectionId: z.uuid().optional(),
   })
   .strict();
@@ -49,6 +50,7 @@ export const hookSchema = z
     reason: z.string().max(40).optional(),
     tool: z.string().max(200).optional(),
     inputHash: hash.optional(),
+    messageId: z.uuid().optional(),
   })
   .strict();
 const holderSchema = z
@@ -111,6 +113,7 @@ export interface IssuedWake {
 }
 /** Revalidate this authorization snapshot after asynchronous work and at ticket consumption. */
 export interface ClaudeProofLease {
+  readonly sendBinding?: string | null;
   readonly helperId: string;
   readonly epoch: string;
   readonly generation: number;
@@ -168,6 +171,7 @@ export class ClaudeSessions extends EventEmitter {
   constructor(
     directory: string,
     private readonly options: {
+      sendBinding?: (session: string) => string | null;
       now?: () => number;
       toolLifetime?: number;
       callLifetime?: number;
@@ -324,6 +328,8 @@ export class ClaudeSessions extends EventEmitter {
     const helper = this.helpers.get(lease.helperId);
     return (
       !!helper &&
+      (lease.sendBinding === undefined ||
+        lease.sendBinding === this.options.sendBinding?.(lease.session)) &&
       helper.epoch === lease.epoch &&
       helper.generation === lease.generation &&
       helper.proven === lease.session &&
@@ -702,26 +708,39 @@ export class ClaudeSessions extends EventEmitter {
       return { recorded: true };
     }
     if (!input.tool?.startsWith(claudeToolPrefix) || !input.inputHash) throw unproven();
-    const lease = this.snapshot(helper);
+    const tool = input.tool.slice(claudeToolPrefix.length);
+    if ((tool === 'agent_send') !== (input.messageId !== undefined)) throw unproven();
+    const lease = {
+      ...this.snapshot(helper),
+      ...(input.messageId && { sendBinding: this.options.sendBinding?.(input.sessionId) ?? null }),
+    };
     await this.validateCurrent(lease);
     const now = this.now();
     for (const [token, proof] of this.proofs) if (proof.expires <= now) this.proofs.delete(token);
     if (this.proofs.size >= 512) throw unproven();
-    const contextToken = randomUUID();
-    this.proofs.set(contextToken, {
+    // A send uses its public message ID on this one authenticated native helper.
+    // Other tools retain their independent one-use context token.
+    const key = input.messageId ? JSON.stringify([helper.id, input.messageId]) : randomUUID();
+    const prior = this.proofs.get(key);
+    if (prior && (!this.matches(prior.lease) || prior.hash !== input.inputHash)) throw unproven();
+    this.proofs.set(key, {
       lease,
-      tool: input.tool.slice(claudeToolPrefix.length),
+      tool,
       hash: input.inputHash,
       expires: now + (this.options.toolLifetime ?? 30000),
     });
-    return { recorded: true, contextToken };
+    return input.messageId ? { recorded: true } : { recorded: true, contextToken: key };
   }
   async correlate(
     raw: unknown,
   ): Promise<{ helper: ClaudeHelper; session: string; lease: ClaudeProofLease }> {
     const input = helperCallSchema.parse(raw);
     const helper = this.authenticate(input.helperId, input.secret);
-    const proof = this.proofs.get(input.contextToken);
+    if (input.messageId && input.contextToken) throw unproven();
+    if ((input.tool === 'agent_send') !== Boolean(input.messageId)) throw unproven();
+    const key = input.messageId ? JSON.stringify([helper.id, input.messageId]) : input.contextToken;
+    if (!key) throw unproven();
+    const proof = this.proofs.get(key);
     if (
       !proof ||
       proof.expires <= this.now() ||
@@ -730,7 +749,7 @@ export class ClaudeSessions extends EventEmitter {
       !same(proof.hash, input.inputHash)
     )
       throw unproven();
-    this.proofs.delete(input.contextToken);
+    this.proofs.delete(key);
     await this.validateCurrent(proof.lease);
     return { helper, session: proof.lease.session, lease: proof.lease };
   }

@@ -696,12 +696,8 @@ export class CodexQueueAdapter implements AgentAdapter {
     return 'unknown';
   }
 
-  async challenge(
-    token: string,
-    isCurrent: () => boolean,
-    purpose: 'connect' | 'send' = 'connect',
-  ): Promise<CodexConfirmationOffer> {
-    const text = (purpose === 'send' ? sendConfirmationText : confirmationText) + token;
+  async challenge(token: string, isCurrent: () => boolean): Promise<CodexConfirmationOffer> {
+    const text = confirmationText + token;
     const witness = { messageId: randomUUID(), payloadHash: contentHash(text) };
     let submitting = false;
     let stage: ConnectStage = 'app_server';

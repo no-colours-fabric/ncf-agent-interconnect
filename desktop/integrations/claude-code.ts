@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { nativeMessageId } from './send-hash.js';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -380,6 +381,7 @@ export async function startClaudeBridge(
       return {
         ...result,
         tools: result.tools.map((tool) => {
+          if (tool.name === 'agent_send') return tool;
           const inputSchema = structuredClone(tool.inputSchema);
           inputSchema.properties = {
             ...inputSchema.properties,
@@ -418,6 +420,8 @@ export async function startClaudeBridge(
       };
     }
     try {
+      if (request.params.name === 'agent_send' && original.contextToken !== undefined)
+        return unverifiedContext();
       const args: Record<string, unknown> = { ...original };
       delete args.contextToken;
       let callToken: string;
@@ -428,7 +432,9 @@ export async function startClaudeBridge(
           secret,
           tool: request.params.name,
           inputHash: canonicalInputHash(original),
-          contextToken: original.contextToken,
+          ...(request.params.name === 'agent_send'
+            ? { messageId: args.id }
+            : { contextToken: original.contextToken }),
           ...(typeof original.connectionId === 'string'
             ? { connectionId: original.connectionId }
             : {}),
@@ -765,8 +771,8 @@ const hookInput = z
   })
   .loose();
 /**
- * Persist native lifecycle evidence before HTTP. PreToolUse injects an opaque
- * node-issued proof without making a permission decision.
+ * Persist native lifecycle evidence before HTTP. For sends, the hook registers
+ * the message ID privately without changing the host's permission decision.
  */
 export async function runClaudeHook(
   nodeFile: string,
@@ -784,6 +790,10 @@ export async function runClaudeHook(
   )
     return;
   if (event === 'PreToolUse' && !input.tool_name?.startsWith(claudeToolPrefix)) return;
+  const send = event === 'PreToolUse' && input.tool_name === claudeToolPrefix + 'agent_send';
+  // A subagent shares the session ID. Only its agent_id distinguishes its call
+  // from the bound conversation; agent_type alone can also name the main agent.
+  if (send && input.agent_id != null) return;
   traceClaude(nodeFile, 'hook.received', {
     session: input.session_id,
     phase: event.toLowerCase(),
@@ -800,6 +810,24 @@ export async function runClaudeHook(
     session: input.session_id,
     phase: event.toLowerCase(),
   });
+  let sendArgs: Record<string, unknown> | undefined;
+  if (send) {
+    if (
+      !input.tool_input ||
+      typeof input.tool_input !== 'object' ||
+      Array.isArray(input.tool_input)
+    )
+      return;
+    const args = input.tool_input as Record<string, unknown>;
+    if (args.contextToken !== undefined) return;
+    const id =
+      args.id ??
+      (typeof input.tool_use_id === 'string' && input.tool_use_id.length > 0
+        ? nativeMessageId('ncf.claude.send.v1', input.session_id, input.tool_use_id)
+        : undefined);
+    if (!z.uuid().safeParse(id).success) return;
+    sendArgs = { ...args, id };
+  }
   const response = await post(
     nodeFile,
     '/integrations/claude/hook',
@@ -810,11 +838,19 @@ export async function runClaudeHook(
       ...(input.source ? { source: input.source } : {}),
       ...(input.reason ? { reason: input.reason } : {}),
       ...(event === 'PreToolUse'
-        ? { tool: input.tool_name, inputHash: canonicalInputHash(input.tool_input) }
+        ? {
+            tool: input.tool_name,
+            inputHash: canonicalInputHash(sendArgs ?? input.tool_input),
+            ...(sendArgs && { messageId: sendArgs.id }),
+          }
         : {}),
     },
     5000,
   );
+  if (sendArgs) {
+    if (!response.ok || response.body.recorded !== true) return;
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: sendArgs } };
+  }
   if (event === 'PreToolUse' && response.ok && typeof response.body.contextToken === 'string')
     return {
       hookSpecificOutput: {

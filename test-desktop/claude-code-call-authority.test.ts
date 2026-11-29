@@ -10,7 +10,11 @@ import { updateNativeLease } from '../desktop/integrations/claude-native-lease.j
 
 async function fixture(
   t: TestContext,
-  options: { now?: () => number; callLifetime?: number } = {},
+  options: {
+    now?: () => number;
+    callLifetime?: number;
+    sendBinding?: (session: string) => string | null;
+  } = {},
 ) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'interconnect-claude-call-'));
   const nodeFile = path.join(directory, 'Integrations', 'node.json');
@@ -83,6 +87,41 @@ async function fixture(
     });
   return { sessions, nodeFile, active, attach, permit, validate };
 }
+
+test('a public send ID cannot select another Claude helper or survive binding replacement', async (t) => {
+  let generation = 'first owner';
+  const f = await fixture(t, { sendBinding: () => generation });
+  const a = await f.active(),
+    b = await f.active();
+  const messageId = randomUUID();
+  const inputHash = canonicalInputHash({ id: messageId, text: 'same' });
+  const prepare = () =>
+    f.sessions.hook({
+      event: 'PreToolUse',
+      sessionId: a.hello.session,
+      nativeLeaseNonce: a.hello.nativeLeaseNonce,
+      tool: claudeToolPrefix + 'agent_send',
+      inputHash,
+      messageId,
+    });
+  const lookup = (target: typeof a) =>
+    f.sessions.correlate({
+      helperId: target.hello.helperId,
+      secret: target.hello.secret,
+      tool: 'agent_send',
+      messageId,
+      inputHash,
+    });
+  assert.deepEqual(await prepare(), { recorded: true });
+  await assert.rejects(lookup(b));
+  const { lease } = await lookup(a);
+  f.sessions.validateCurrentSync(lease);
+  await assert.rejects(lookup(a));
+  await prepare();
+  generation = 'replacement';
+  await assert.rejects(lookup(a));
+  assert.throws(() => f.sessions.validateCurrentSync(lease));
+});
 
 test('Only one request is admitted; forward and return checks do not consume its authority', async (t) => {
   const f = await fixture(t);

@@ -106,6 +106,10 @@ export const settingsSchema = z
     nodeId: z.uuid(),
     nodeLabel: z.string().min(1).max(120),
     localToken: z.string().regex(/^[a-f0-9]{64}$/),
+    codexTransportToken: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     mcpPort: z.number().int().min(0).max(65535),
     peerPort: z.number().int().min(0).max(65535),
     listenHost: z.string().min(1).max(255),
@@ -200,6 +204,7 @@ export class SettingsFile {
         version: 1,
         nodeId: randomUUID(),
         nodeLabel: hostname(),
+        codexTransportToken: randomBytes(32).toString('hex'),
         localToken: randomBytes(32).toString('hex'),
         mcpPort: 0,
         peerPort: 7336,
@@ -211,6 +216,10 @@ export class SettingsFile {
           { id: randomUUID(), kind: 'manual', label: 'Standard MCP — receive through tools' },
         ],
       };
+      await this.save();
+    }
+    if (!this.value.codexTransportToken) {
+      this.value.codexTransportToken = randomBytes(32).toString('hex');
       await this.save();
     }
     return this.value;

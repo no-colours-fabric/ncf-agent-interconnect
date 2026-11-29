@@ -1,3 +1,4 @@
+import { mcpTransportIdentity } from './mcp-generation.js';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -56,7 +57,7 @@ export async function startCursorBridge(nodeFile: string): Promise<{ close: () =
   };
   const connect = async () => {
     const config = await descriptor();
-    const identity = config.url + ' ' + config.token;
+    const identity = await mcpTransportIdentity(nodeFile, config);
     if (remote && current === identity) return remote;
     if (loading) return loading;
     loading = (async () => {

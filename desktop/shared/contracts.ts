@@ -210,6 +210,7 @@ export interface Settings {
   nodeId: string;
   nodeLabel: string;
   localToken: string;
+  codexTransportToken?: string;
   mcpPort: number;
   peerPort: number;
   listenHost: string;

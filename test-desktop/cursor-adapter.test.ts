@@ -546,4 +546,26 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
   await until(() => service.store.get(second.id, 'in')?.state === 'processed');
   assert.deepEqual(service.store.assertOwner(body.binding.connectionId).binding, originalBinding);
   assert.deepEqual(service.store.sourceStamp('Курсор-ревьюер'), originalStamp);
+
+  const afterRestart = async (text: string) => {
+    const hook = await runCursorHook(nodeFile, 'preToolUse', {
+      conversation_id: conversationId,
+      tool_name: 'MCP:ncf_agent_interconnect_agent_send',
+      tool_input: { ...direct, text },
+    });
+    const result = await client.callTool({
+      name: 'agent_send',
+      arguments: hook.updated_input as Record<string, unknown>,
+    });
+    assert.equal(result.isError, undefined, JSON.stringify(result));
+    const row = service.store.get((result.structuredContent as { id: string }).id, 'out');
+    assert.equal(row?.envelope.fromNickname, 'Курсор-ревьюер');
+    assert.doesNotMatch(JSON.stringify(result), /sendReceipt|contextToken|ncfSendProof/);
+  };
+  await service.stop();
+  await service.start();
+  await afterRestart('After NCF restart');
+  await client.close();
+  client = await openClient();
+  await afterRestart('After Cursor bridge restart');
 });

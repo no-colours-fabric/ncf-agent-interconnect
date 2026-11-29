@@ -1,211 +1,129 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { NodeService } from './service.js';
-import type { Binding } from '../shared/contracts.js';
+import type { AdapterProfile, Binding } from '../shared/contracts.js';
 import { changedSender, sendFromChat, type Outgoing } from './chat-send.js';
-import { sendInputHash } from '../integrations/send-hash.js';
-import { agentToolFailure, SendChatRequired } from './mcp-agent-guidance.js';
+import { nativeMessageId, sendInputHash } from '../integrations/send-hash.js';
+import { SendChatRequired } from './mcp-agent-guidance.js';
 
-type Outcome = Record<string, unknown>;
-interface Attempt {
-  thread: string;
-  binding?: Binding;
-  epoch: string;
-  hash: string;
-  args: Outgoing;
-  size: number;
-  notice?: Promise<Outcome>;
-  code?: string;
-  id: string;
-  expires: number;
-  completion?: Promise<Outcome>;
-}
-const hookEvent = z
+const witness = z
   .object({
     thread: z.uuid(),
-    receipt: z.uuid(),
-    input: z.record(z.string(), z.unknown()),
-    toolUseId: z.string().min(1).max(256),
+    turn: z.uuid(),
+    call: z.string().min(1).max(256),
+    hash: z.string().regex(/^[0-9a-f]{64}$/),
   })
   .strict();
+type Witness = z.infer<typeof witness>;
+interface AuthorizedCall {
+  hash: string;
+  epoch: string;
+  binding?: Binding;
+  profile?: AdapterProfile;
+  expires: number;
+  result?: ReturnType<typeof sendFromChat>;
+}
+const missingWitness = () =>
+  new SendChatRequired(
+    'send_chat_unverified',
+    'Check that the NCF send hook is enabled and trusted in the ChatGPT profile used by this chat.',
+  );
+const keyOf = (thread: string, turn: string, call: string) => JSON.stringify([thread, turn, call]);
 
-/** The MCP caller receives one half. Only the installed runtime hook sees the
- * same response together with the native session and actual tool arguments. */
 export class CodexSends {
-  private readonly attempts = new Map<string, Attempt>();
+  private readonly calls = new Map<string, AuthorizedCall>();
   constructor(private readonly service: NodeService) {}
   clear() {
-    this.attempts.clear();
+    this.calls.clear();
   }
-  begin(thread: string, args: Outgoing) {
+
+  // Only the separately authenticated native hook can register this witness.
+  // A hook never writes a message or changes the host's tool approval decision.
+  prepare(raw: unknown) {
+    const { thread, turn, call, hash }: Witness = witness.parse(raw);
+    if (!this.service.integrationsReady) throw missingWitness();
+    const key = keyOf(thread, turn, call);
     const now = Date.now();
-    for (const [key, item] of this.attempts)
-      if (item.expires <= now && !item.completion) this.attempts.delete(key);
-    const size = Buffer.byteLength(JSON.stringify(args));
-    if (
-      this.attempts.size >= 512 ||
-      [...this.attempts.values()].reduce((sum, item) => sum + item.size, size) > 8 * 1024 * 1024
-    )
-      throw new SendChatRequired(
-        'send_chat_unverified',
-        'Too many outstanding confirmations. Wait for the current operation to finish.',
-      );
-    const receipt = randomUUID(),
-      id = args.id ?? randomUUID();
+    for (const [id, item] of this.calls) if (item.expires <= now) this.calls.delete(id);
+    const existing = this.calls.get(key);
+    if (existing) {
+      if (existing.hash !== hash) throw changedSender();
+      return;
+    }
+    if (this.calls.size >= 2048) throw missingWitness();
     const binding = this.service.store.bindingForChat('Codex', thread);
-    this.attempts.set(receipt, {
-      thread,
-      binding,
-      epoch: this.service.deliveryIncarnation,
-      hash: sendInputHash(args),
-      args: structuredClone(args),
-      size,
-      id,
-      expires: now + 300000,
-    });
-    setTimeout(() => this.attempts.delete(receipt), 300000).unref();
-    return {
-      status: 'awaiting_chat_confirmation',
-      id,
-      receipt,
-      description:
-        'Use the result supplied by the ChatGPT send hook. If it is absent, make the next call once to finish this same send.',
-      nextCall: { name: 'agent_connect', arguments: { sendReceipt: receipt } },
-    };
-  }
-  async resume(thread: string | undefined, receipt: string, token?: string): Promise<Outcome> {
-    const attempt = this.attempts.get(receipt);
-    if (
-      !attempt ||
-      attempt.thread !== thread ||
-      attempt.expires <= Date.now() ||
-      attempt.epoch !== this.service.deliveryIncarnation
-    )
-      throw changedSender();
     const profile = this.service.settings.value.adapters.find(
       (p) =>
-        p.kind === 'codex-desktop' && p.threadId === thread && p.id === attempt.binding?.adapterId,
+        p.kind === 'codex-desktop' &&
+        p.threadId === thread &&
+        p.id === binding?.adapterId &&
+        !p.released,
     );
-    if (!profile || !attempt.binding)
+    this.calls.set(key, {
+      hash,
+      binding,
+      profile,
+      epoch: this.service.deliveryIncarnation,
+      expires: now + 5 * 60_000,
+    });
+  }
+
+  send(
+    thread: string,
+    meta: Record<string, unknown> | undefined,
+    args: Outgoing,
+    assertRequest: () => void,
+  ) {
+    let info = meta?.['x-codex-turn-metadata'];
+    if (typeof info === 'string') {
+      try {
+        info = JSON.parse(info);
+      } catch {
+        throw missingWitness();
+      }
+    }
+    const turn = z.object({ thread_id: z.literal(thread), turn_id: z.uuid() }).safeParse(info);
+    const call = z.string().min(1).max(256).safeParse(meta?.callId);
+    if (!turn.success || !call.success) throw missingWitness();
+    const key = keyOf(thread, turn.data.turn_id, call.data);
+    const item = this.calls.get(key);
+    if (!item || item.hash !== sendInputHash(args)) throw missingWitness();
+    const { binding, profile } = item;
+    if (!binding || !profile)
       throw new SendChatRequired(
         'send_chat_unbound',
-        'Connect this chat with agent_connect using its owner-chosen nickname.',
+        'Connect this chat with the agent name chosen by its owner.',
       );
-    const valid = () => {
-      const current = this.service.store.bindingForChat('Codex', attempt.thread, profile.id);
-      return (
-        this.service.integrationsReady &&
-        attempt.epoch === this.service.deliveryIncarnation &&
-        current?.connectionId === attempt.binding?.connectionId &&
-        current?.generation === attempt.binding?.generation &&
-        this.service.settings.value.adapters.includes(profile) &&
-        attempt.expires > Date.now()
-      );
-    };
-    if (!valid()) throw changedSender();
-    if (attempt.completion) return attempt.completion;
-    if (token) {
-      if (!attempt.code || !timingSafeEqual(Buffer.from(token), Buffer.from(attempt.code)))
-        throw changedSender();
-      return this.finish({
-        thread,
-        receipt,
-        input: attempt.args,
-        toolUseId: 'native-confirmation',
-      });
-    }
-    if (attempt.notice) return attempt.notice;
-    if (
-      [...this.attempts.values()].some(
-        (other) =>
-          other !== attempt &&
-          other.thread === thread &&
-          other.notice &&
-          !other.completion &&
-          other.expires > Date.now(),
-      )
-    )
-      throw new SendChatRequired(
-        'send_chat_unverified',
-        'Finish the pending send confirmation for this chat first.',
-      );
-    const code = randomUUID();
-    attempt.code = code;
-    attempt.notice = (async () => {
-      try {
-        const offer = await this.service.offerSendProof(profile, code, valid);
-        if (attempt.completion) return attempt.completion;
-        if (offer.state === 'failed' || offer.state === 'blocked') {
-          delete attempt.code;
-          return {
-            status: 'send_confirmation_unavailable',
-            description: 'Enable the NCF send hook in this ChatGPT profile to send from this chat.',
-          };
-        }
-        return {
-          status: 'awaiting_native_confirmation',
-          id: attempt.id,
-          description:
-            'Wait for the NCF send confirmation in this chat. Use the code from that notice with this original receipt.',
-          expiresAt: new Date(attempt.expires).toISOString(),
-        };
-      } catch {
-        return {
-          status: 'send_confirmation_unavailable',
-          description: 'Open NCF setup for this ChatGPT profile and apply the send hook.',
-        };
-      }
-    })();
-    return attempt.notice;
-  }
-  async finish(raw: unknown): Promise<Outcome> {
-    const event = hookEvent.parse(raw);
-    const item = this.attempts.get(event.receipt);
-    if (
-      !item ||
-      item.thread !== event.thread ||
-      item.hash !== sendInputHash(event.input) ||
-      item.expires <= Date.now()
-    )
-      throw changedSender();
     const current = () => {
+      assertRequest();
+      const owner = this.service.store.bindingForChat('Codex', thread, profile.id);
       if (
         !this.service.integrationsReady ||
         item.epoch !== this.service.deliveryIncarnation ||
-        item.expires <= Date.now()
-      )
-        throw changedSender();
-      const owner = this.service.store.bindingForChat('Codex', item.thread);
-      if (
-        owner?.connectionId !== item.binding?.connectionId ||
-        owner?.generation !== item.binding?.generation ||
-        owner?.adapterId !== item.binding?.adapterId
+        item.expires <= Date.now() ||
+        this.calls.get(key) !== item ||
+        !this.service.settings.value.adapters.includes(profile) ||
+        profile.released ||
+        owner?.connectionId !== binding.connectionId ||
+        owner?.generation !== binding.generation
       )
         throw changedSender();
     };
     current();
-    if (item.completion) return item.completion;
-    const perform = async () => {
-      try {
-        const profile = this.service.settings.value.adapters.find(
-          (p) =>
-            p.kind === 'codex-desktop' &&
-            p.threadId === item.thread &&
-            p.id === item.binding?.adapterId,
-        );
-        const binding = this.service.chatSender('Codex', item.thread, profile);
-        return {
-          ...(await sendFromChat(this.service, binding, { ...item.args, id: item.id }, () => {
-            current();
-            if (!profile || !this.service.settings.value.adapters.includes(profile))
-              throw changedSender();
-          })),
-        };
-      } catch (error) {
-        return agentToolFailure('agent_send', error, { id: item.id }, true);
-      }
-    };
-    item.completion = perform();
-    return item.completion;
+    if (!item.result)
+      item.result = sendFromChat(
+        this.service,
+        binding,
+        {
+          ...args,
+          id:
+            args.id ??
+            nativeMessageId('ncf.codex.send.v1', this.service.settings.value.nodeId, key),
+        },
+        current,
+      );
+    return item.result.then((result) => {
+      current();
+      return result;
+    });
   }
 }

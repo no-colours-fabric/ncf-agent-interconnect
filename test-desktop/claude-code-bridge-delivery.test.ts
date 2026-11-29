@@ -4,7 +4,11 @@ import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
-import { startClaudeBridge } from '../desktop/integrations/claude-code.js';
+import {
+  runClaudeHook,
+  startClaudeBridge,
+  claudeToolPrefix,
+} from '../desktop/integrations/claude-code.js';
 import { claudeFixture } from './claude-code-fixture.js';
 import { until } from './aionui-fixture.js';
 
@@ -67,13 +71,49 @@ test('Claude Code sends through the current admitted hook without a model sender
     text: 'One Claude reply',
     id: randomUUID(),
   };
-  const token = await f.preTool(session, 'agent_send', args);
-  const result = await client.callTool({
-    name: 'agent_send',
-    arguments: { ...args, contextToken: token },
-  });
-  assert.ok(!result.isError, JSON.stringify(result));
+  const catalog = await client.listTools();
+  assert.equal(
+    catalog.tools.find((tool) => tool.name === 'agent_send')?.inputSchema.properties?.contextToken,
+    undefined,
+  );
+  const event = {
+    hook_event_name: 'PreToolUse',
+    session_id: session,
+    tool_use_id: 'test-native-invocation',
+    tool_name: claudeToolPrefix + 'agent_send',
+    tool_input: args,
+    agent_type: 'reviewer',
+  };
+  const child = await runClaudeHook(f.nodeFile, JSON.stringify({ ...event, agent_id: 'child' }));
+  assert.equal(child, undefined);
+  const denied = await client.callTool({ name: 'agent_send', arguments: args });
+  assert.equal(denied.isError, true);
+  assert.equal(f.service.store.get(args.id, 'out'), undefined);
+  const prepared = await runClaudeHook(f.nodeFile, JSON.stringify(event));
+  const actual = (prepared?.hookSpecificOutput as { updatedInput: typeof args }).updatedInput;
+  assert.deepEqual(actual, args);
+  const sent = await client.callTool({ name: 'agent_send', arguments: actual });
+  assert.ok(!sent.isError, JSON.stringify(sent));
   assert.equal(f.service.store.get(args.id, 'out')?.envelope.fromNickname, 'Отмена 漢字');
+  assert.doesNotMatch(JSON.stringify([prepared, sent]), /contextToken|sendReceipt|ncfSendProof/);
+  const replay = await client.callTool({ name: 'agent_send', arguments: actual });
+  assert.equal(replay.isError, true);
+  const { id: _id, ...ordinary } = args;
+  const inferred = await runClaudeHook(
+    f.nodeFile,
+    JSON.stringify({
+      hook_event_name: 'PreToolUse',
+      session_id: session,
+      tool_use_id: 'second-native-invocation',
+      tool_name: claudeToolPrefix + 'agent_send',
+      tool_input: ordinary,
+    }),
+  );
+  const input = (inferred?.hookSpecificOutput as { updatedInput: typeof args }).updatedInput;
+  assert.deepEqual(Object.keys(input).sort(), Object.keys(args).sort());
+  assert.notEqual(input.id, args.id);
+  const second = await client.callTool({ name: 'agent_send', arguments: input });
+  assert.equal((second.structuredContent as { id: string }).id, input.id);
 });
 test('Actual SDK cancellation and request-id reuse cannot commit an unwritten read response', async (t) => {
   const { f, session, client, clientTransport, connectionId, sent } = await fixture(t);

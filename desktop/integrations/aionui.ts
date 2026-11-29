@@ -1,3 +1,4 @@
+import { mcpTransportIdentity } from './mcp-generation.js';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -88,7 +89,8 @@ export async function startAionBridge(
   };
   const connect = async () => {
     const config = await descriptor();
-    if (remote && current === config.url + ' ' + config.token) return remote;
+    const identity = await mcpTransportIdentity(nodeFile, config);
+    if (remote && current === identity) return remote;
     if (loading) return loading;
     loading = (async () => {
       await remote?.close();
@@ -109,7 +111,7 @@ export async function startAionBridge(
         }),
       );
       remote = client;
-      current = config.url + ' ' + config.token;
+      current = identity;
       return client;
     })().finally(() => {
       loading = undefined;

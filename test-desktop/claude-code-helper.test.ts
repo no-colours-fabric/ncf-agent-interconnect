@@ -240,6 +240,12 @@ async function prepareCall(
   assert.ok(!('permissionDecisionReason' in output));
   assert.deepEqual(Object.keys(output).sort(), ['hookEventName', 'updatedInput']);
   const updated = output.updatedInput as Record<string, unknown>;
+  if (name === 'agent_send') {
+    assert.equal(Object.hasOwn(updated, 'contextToken'), false);
+    assert.ok(z.uuid().safeParse(updated.id).success);
+    assert.deepEqual(updated, { ...args, id: args.id ?? updated.id });
+    return updated;
+  }
   assert.ok(typeof updated.contextToken === 'string' && updated.contextToken.length > 0);
   if ('contextToken' in args)
     assert.ok(updated.contextToken !== args.contextToken, 'Model-supplied proof must be replaced');
@@ -303,7 +309,8 @@ test('Source helper and command-hook processes require native proofs, reject mod
   const { client, wakes } = await launchHelper(t, f, s1);
   const tools = (await client.listTools()).tools;
   assert.ok(!tools.some((tool) => tool.name === 'session_event'));
-  for (const tool of tools) assert.ok('contextToken' in (tool.inputSchema.properties ?? {}));
+  for (const tool of tools)
+    assert.equal('contextToken' in (tool.inputSchema.properties ?? {}), tool.name !== 'agent_send');
 
   const forged = await client.callTool({
     name: 'agent_connect',
@@ -319,6 +326,16 @@ test('Source helper and command-hook processes require native proofs, reject mod
   const connected = await client.callTool({ name: 'agent_connect', arguments: connectArgs });
   assert.equal(connected.isError, undefined);
   const binding = (connected.structuredContent as { binding: { connectionId: string } }).binding;
+
+  const sendArgs = await prepareCall(nodeFile, s1, 'agent_send', {
+    recipientNode: f.service.settings.value.nodeId,
+    recipientNickname: 'Desk',
+    text: 'One source-helper send Ω',
+  });
+  const receipt = await client.callTool({ name: 'agent_send', arguments: sendArgs });
+  assert.equal(receipt.isError, undefined);
+  assert.equal((receipt.structuredContent as { id: string }).id, sendArgs.id);
+  assert.doesNotMatch(JSON.stringify(receipt), /contextToken|sendReceipt|nextCall/);
 
   // A public MCP call has no authority to end this chat or start another one.
   for (const [event, session] of [
@@ -675,6 +692,7 @@ test('Actual node MCP admission rejects an ambiguous helper permit permanently b
     readWaiting = false,
     forwardedReads = 0,
     invokedReads = 0;
+  let endHelperStream = () => {};
   let captured: { message: Record<string, any> } | undefined;
   let release!: () => void;
   const barrier = new Promise<void>((resolve) => (release = resolve));
@@ -717,6 +735,7 @@ test('Actual node MCP admission rejects an ambiguous helper permit permanently b
     const binding = (connected.structuredContent as { binding: { connectionId: string } }).binding;
     const oldHelper = f.service.claude.route(session).helper;
     assert.ok(oldHelper);
+    endHelperStream = () => oldHelper.writer.end();
     const read = await prepareCall(f.nodeFile, session, 'agent_read', {
       connectionId: binding.connectionId,
     });
@@ -759,6 +778,7 @@ test('Actual node MCP admission rejects an ambiguous helper permit permanently b
     assert.equal(forwardedReads, 2);
   } finally {
     release();
+    endHelperStream();
     try {
       const cleanup = await Promise.allSettled([
         client.close(),

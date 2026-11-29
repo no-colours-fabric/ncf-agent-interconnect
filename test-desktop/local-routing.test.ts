@@ -88,7 +88,7 @@ test('missing, malformed and unknown nodes fail before files, phantom agents or 
   assert.equal(service.store.history(nicknameKey('Автор')).messages.length, 0);
 });
 
-test('MCP guides an uncertain send to its existing history without leaking an internal error', async (t) => {
+test('MCP resolves a committed send without a model continuation or a second write', async (t) => {
   const service = await fixture(t);
   const sender = service.connect({ nickname: 'Автор', client: 'A' });
   if (sender.status !== 'connected') throw new Error();
@@ -115,11 +115,11 @@ test('MCP guides an uncertain send to its existing history without leaking an in
     throw new Error(internalDetails);
   };
   const lost = await c.callTool({ name: 'agent_send', arguments: args });
-  assert.equal(lost.isError, true);
-  const recovery = lost.structuredContent as Record<string, unknown> | undefined;
-  assert.equal(recovery?.status, 'send_outcome_unverified');
-  assert.equal(recovery?.nextAction, 'agent_history');
-  assert.match(String(recovery?.description), /original message ID.*Do not send another copy/);
+  assert.notEqual(lost.isError, true);
+  const result = lost.structuredContent as { accepted?: boolean; id?: string };
+  assert.equal(result.accepted, true);
+  assert.equal(result.id, args.id);
+  assert.doesNotMatch(JSON.stringify(lost), /agent_history|nextCall/);
   assert.ok(!JSON.stringify(lost).includes(internalDetails));
   const history = await c.callTool({
     name: 'agent_history',

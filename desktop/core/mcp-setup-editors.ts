@@ -349,12 +349,16 @@ function editClaudeSettings(original: string, configuration: string): McpSetupEd
   };
 }
 
+// Inbound delivery needs the configured node URL and bearer. The separate
+// send credential is checked on every actual outgoing request.
 export function codexMcpConfigurationMatches(source: string, configuration: string): boolean {
   const readServer = (content: string) =>
     own(table(parseToml(content.replace(/^\uFEFF/, '')), 'mcp_servers'), serverName);
   try {
     const installed = readServer(source);
     const intended = readServer(configuration);
+    if (object(intended) && object(intended.http_headers))
+      delete intended.http_headers['X-NCF-Codex-Transport'];
     return (
       object(installed) &&
       installed.enabled !== false &&
@@ -410,7 +414,29 @@ export function editMcpConfiguration(
   let content = source.trim() ? source : '{}';
   if (toml) {
     const updates: Record<string, unknown> = Object.create(null);
-    if (!equal) updates[serverName] = next;
+    if (!equal) {
+      // A new ChatGPT host credential must preserve the owner's existing tool
+      // allow/deny rules, approvals, custom headers and timeouts.
+      if (
+        object(previous) &&
+        previous.url &&
+        object(next.http_headers) &&
+        !Object.hasOwn(previous, 'command')
+      ) {
+        const headers = Object.assign(Object.create(null), next.http_headers);
+        const managedHeaders = new Set(Object.keys(headers).map((name) => name.toLowerCase()));
+        if (previous.url === next.url && object(previous.http_headers)) {
+          for (const [name, value] of Object.entries(previous.http_headers))
+            if (!managedHeaders.has(name.toLowerCase())) headers[name] = value;
+        }
+        const retained = Object.assign(Object.create(null), previous);
+        if (previous.url !== next.url) {
+          delete retained.env_http_headers;
+          delete retained.bearer_token_env_var;
+        }
+        updates[serverName] = Object.assign(retained, next, { http_headers: headers });
+      } else updates[serverName] = next;
+    }
     const inbox = 'ncf_agent_interconnect_inbox';
     const inboxNext = own(table(desired, parent), inbox);
     // A separately named server must not expose reads omitted or restricted by the
@@ -465,23 +491,33 @@ export function editMcpConfiguration(
     const hookRoot = own(root, 'hooks'),
       wantedHooks = own(desired, 'hooks');
     let mergedHooks: Record<string, unknown> | undefined;
-    if (object(wantedHooks) && Array.isArray(wantedHooks.PostToolUse)) {
+    if (object(wantedHooks) && Array.isArray(wantedHooks.PreToolUse)) {
       if (hookRoot !== undefined && !object(hookRoot))
         throw new Error('Invalid hooks configuration');
-      const entries = (object(hookRoot) ? hookRoot.PostToolUse : undefined) ?? [];
-      if (!Array.isArray(entries)) throw new Error('Invalid PostToolUse hooks');
-      const desiredEntry = wantedHooks.PostToolUse[0];
-      const present = entries.some((entry) => isDeepStrictEqual(entry, desiredEntry));
-      const replaced = !present && entries.some(managedCodexSendHook);
-      // Keep independent or customized handlers. An app move replaces its generated command only on owner approval.
-      if (!present)
-        mergedHooks = Object.assign(Object.create(null), hookRoot, {
-          PostToolUse: [...entries.filter((entry) => !managedCodexSendHook(entry)), desiredEntry],
-        });
-      changes.push({
-        scope: 'hooks.PostToolUse (NCF send confirmation)',
-        action: present ? 'unchanged' : replaced ? 'replace' : 'add',
-      });
+      for (const event of ['PreToolUse', 'PostToolUse']) {
+        const entries = (object(hookRoot) ? hookRoot[event] : undefined) ?? [];
+        if (!Array.isArray(entries)) throw new Error('Invalid ' + event + ' hooks');
+        const desiredEntry = event === 'PreToolUse' ? wantedHooks.PreToolUse[0] : undefined;
+        const present =
+          desiredEntry && entries.some((entry) => isDeepStrictEqual(entry, desiredEntry));
+        const stale = entries.some(
+          (entry) => managedCodexSendHook(entry) && !isDeepStrictEqual(entry, desiredEntry),
+        );
+        if (stale || (desiredEntry && !present)) {
+          mergedHooks ??= Object.assign(Object.create(null), hookRoot) as Record<string, unknown>;
+          mergedHooks[event] = [
+            ...entries.filter(
+              (entry) => !managedCodexSendHook(entry) && !isDeepStrictEqual(entry, desiredEntry),
+            ),
+            ...(desiredEntry ? [desiredEntry] : []),
+          ];
+        }
+        if (stale || desiredEntry)
+          changes.push({
+            scope: 'hooks.' + event + ' (NCF send verification)',
+            action: stale ? 'replace' : present ? 'unchanged' : 'add',
+          });
+      }
     }
     if (Object.keys(updates).length || mergedHooks) {
       const updated = Object.assign(Object.create(null), root, {

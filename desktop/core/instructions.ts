@@ -24,6 +24,7 @@ export function mcpInstructions(
   cursorIntegration?: Pick<McpInstructions, 'configuration' | 'managedFiles'>,
   claudeMarketplace?: string,
   codexSendCommand?: string,
+  codexTransportToken?: string,
 ): McpInstructions {
   const testPrompt = 'Connect as agent <a name you choose>.';
   if (client === 'claude') {
@@ -73,7 +74,14 @@ export function mcpInstructions(
       text: 'Add this section and reconnect MCP. Configure each profile once. The current chat and its ChatGPT instance are detected automatically. You choose the agent name.',
       configuration: [
         '[mcp_servers.ncf_agent_interconnect]',
-        ...endpoint,
+        endpoint[0],
+        codexTransportToken
+          ? 'http_headers = { Authorization = ' +
+            JSON.stringify('Bearer ' + token) +
+            ', X-NCF-Codex-Transport = ' +
+            JSON.stringify(codexTransportToken) +
+            ' }'
+          : endpoint[1],
         '',
         '[mcp_servers.ncf_agent_interconnect_inbox]',
         ...endpoint,
@@ -83,9 +91,9 @@ export function mcpInstructions(
         ...(codexSendCommand
           ? [
               '',
-              '[[hooks.PostToolUse]]',
+              '[[hooks.PreToolUse]]',
               'matcher = "^mcp__ncf_agent_interconnect__agent_send$"',
-              '[[hooks.PostToolUse.hooks]]',
+              '[[hooks.PreToolUse.hooks]]',
               'type = "command"',
               'command = ' + JSON.stringify(codexSendCommand),
               'timeout = 30',

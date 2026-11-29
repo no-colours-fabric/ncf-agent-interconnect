@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { Binding } from '../shared/contracts.js';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  deliveryStatus,
+  type Binding,
+  type Envelope,
+  type SendResult,
+} from '../shared/contracts.js';
 import type { NodeService } from './service.js';
 import {
   agentToolFailure,
@@ -43,13 +49,13 @@ export async function sendFromChat(
   current();
   const address = service.resolveReplyAddress(binding.connectionId, args);
   const id = args.id ?? randomUUID();
-  let writeAttempted = false;
+  let attempted: Envelope | undefined;
   try {
     return await service.send(
       { ...args, ...address, id, connectionId: binding.connectionId },
       current,
-      () => {
-        writeAttempted = true;
+      (envelope) => {
+        attempted = envelope;
       },
     );
   } catch (error) {
@@ -59,7 +65,28 @@ export async function sendFromChat(
     )
       throw error;
     current();
-    if (!writeAttempted) throw new SendNotStored(id);
+    if (!attempted) throw new SendNotStored(id);
+    // The write may have committed before receipt generation failed. Only the
+    // original owner's exact envelope (including captured attachment hashes) qualifies.
+    const owner = service.store.assertOwner(binding.connectionId);
+    try {
+      const row = service.store.get(id, 'out');
+      if (
+        row &&
+        service.store.messageOwnerKey(id, 'out') === owner.key &&
+        isDeepStrictEqual(row.envelope, attempted)
+      ) {
+        return {
+          id,
+          accepted: true,
+          recipientNode: row.envelope.toNode,
+          recipientNickname: row.envelope.toNickname,
+          delivery: deliveryStatus(row.state),
+        } satisfies SendResult;
+      }
+    } catch {
+      // An unavailable store cannot certify the outcome. Never replay the write.
+    }
     throw new UnverifiedSend(id, binding.connectionId);
   }
 }

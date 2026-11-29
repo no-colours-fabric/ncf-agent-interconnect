@@ -15,3 +15,17 @@ export function sendInputHash(args: Record<string, unknown>): string {
     )
     .digest('hex');
 }
+
+// A stable message ID allows the same native invocation to recover a committed
+// write across service restarts. It is public and never grants sender authority.
+export function nativeMessageId(namespace: string, ...identity: string[]) {
+  const bytes = createHash('sha256')
+    .update(JSON.stringify([namespace, ...identity]))
+    .digest();
+  bytes[6] = (bytes[6] & 15) | 0x80;
+  bytes[8] = (bytes[8] & 63) | 0x80;
+  return bytes
+    .subarray(0, 16)
+    .toString('hex')
+    .replace(/^(........)(....)(....)(....)(............)$/, '$1-$2-$3-$4-$5');
+}

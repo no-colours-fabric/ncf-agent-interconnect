@@ -16,7 +16,10 @@ import path from 'node:path';
 import { parse as parseJson } from 'jsonc-parser';
 import { parse as parseToml } from '@decimalturn/toml-patch';
 import { mcpInstructions } from '../desktop/core/instructions.js';
-import { editMcpConfiguration } from '../desktop/core/mcp-setup-editors.js';
+import {
+  codexMcpConfigurationMatches,
+  editMcpConfiguration,
+} from '../desktop/core/mcp-setup-editors.js';
 import { McpSetupService } from '../desktop/core/mcp-setup.js';
 import { createMcpSetupHandler } from '../desktop/main/mcp-setup-ipc.js';
 import type { McpSetupClient } from '../desktop/shared/mcp-setup.js';
@@ -69,11 +72,55 @@ test('Codex send setup preserves other hooks, is idempotent and flags a changed 
   const moved = editMcpConfiguration('codex', first.content, generated('second'));
   assert.ok(moved.requiresReplacement);
   const parsed = parseToml(moved.content).hooks as {
+    PreToolUse: { hooks: { command: string }[] }[];
     PostToolUse: { hooks: { command: string }[] }[];
   };
-  assert.equal(parsed.PostToolUse.length, 2);
+  assert.equal(parsed.PostToolUse.length, 1);
   assert.equal(parsed.PostToolUse[0].hooks[0].command, 'my-custom-command');
-  assert.match(parsed.PostToolUse[1].hooks[0].command, /second/);
+  assert.match(parsed.PreToolUse[0].hooks[0].command, /second/);
+});
+
+test('Codex migrates the previous send hook once and keeps inbound delivery and owner policy', () => {
+  const command =
+    "ELECTRON_RUN_AS_NODE=1 '/qa/runtime' '/qa/codex-send-hook.js' '/qa/Integrations'";
+  const make = (transport?: string) =>
+    mcpInstructions(
+      url,
+      token,
+      'codex',
+      plugin,
+      undefined,
+      undefined,
+      undefined,
+      command,
+      transport,
+    ).configuration;
+  const original = make()
+    .replaceAll('PreToolUse', 'PostToolUse')
+    .replace(
+      'http_headers = { Authorization',
+      'disabled_tools = ["agent_clear_history"]\nhttp_headers = { Custom = "kept", Authorization',
+    );
+  const wanted = make('fixture-host-credential');
+  assert.ok(codexMcpConfigurationMatches(original, wanted));
+  assert.equal(
+    codexMcpConfigurationMatches(original.replace(token, 'wrong-bearer'), wanted),
+    false,
+  );
+  const migration = editMcpConfiguration('codex', original, wanted);
+  assert.equal(migration.requiresReplacement, true);
+  const parsed = parseToml(migration.content);
+  const ordinary = parsed.mcp_servers.ncf_agent_interconnect;
+  assert.deepEqual(ordinary.disabled_tools, ['agent_clear_history']);
+  assert.equal(ordinary.http_headers.Custom, 'kept');
+  assert.equal(ordinary.http_headers['X-NCF-Codex-Transport'], 'fixture-host-credential');
+  assert.equal(
+    parsed.mcp_servers.ncf_agent_interconnect_inbox.http_headers['X-NCF-Codex-Transport'],
+    undefined,
+  );
+  assert.equal(parsed.hooks.PreToolUse.length, 1);
+  assert.equal(parsed.hooks.PostToolUse?.length ?? 0, 0);
+  assert.equal(editMcpConfiguration('codex', migration.content, wanted).content, migration.content);
 });
 
 const instructionsWithCursorPlugin = (client: McpSetupClient) => {

@@ -2,29 +2,23 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
-const tool = 'mcp__ncf_agent_interconnect__agent_send';
+import { sendInputHash } from './send-hash.js';
+
 const eventSchema = z.object({
-  hook_event_name: z.literal('PostToolUse'),
-  tool_name: z.literal(tool),
+  hook_event_name: z.literal('PreToolUse'),
+  tool_name: z.literal('mcp__ncf_agent_interconnect__agent_send'),
   session_id: z.uuid(),
-  turn_id: z.string().min(1),
+  turn_id: z.uuid(),
   tool_use_id: z.string().min(1).max(256),
   agent_id: z.unknown().optional(),
   agent_type: z.unknown().optional(),
   tool_input: z.record(z.string(), z.unknown()),
-  tool_response: z.object({
-    structuredContent: z.object({
-      status: z.literal('awaiting_chat_confirmation'),
-      receipt: z.uuid(),
-      id: z.uuid(),
-    }),
-  }),
 });
+
 export async function runCodexSendHook(directory: string, value: unknown) {
   const parsed = eventSchema.safeParse(value);
   if (!parsed.success || parsed.data.agent_id || parsed.data.agent_type) return {};
   const event = parsed.data;
-  const result = event.tool_response.structuredContent;
   const config = z
     .object({ url: z.url(), token: z.string().regex(/^[0-9a-f]{64}$/) })
     .parse(JSON.parse(await readFile(path.join(directory, 'node.json'), 'utf8')));
@@ -43,43 +37,24 @@ export async function runCodexSendHook(directory: string, value: unknown) {
     .string()
     .regex(/^[0-9a-f]{64}$/)
     .parse(JSON.parse(await readFile(path.join(directory, 'codex-send.key'), 'utf8')));
-  let message: string;
-  try {
-    const res = await fetch(new URL('/integrations/codex/send', url), {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(25000),
-      headers: {
-        'content-type': 'application/json',
-        authorization: 'Bearer ' + config.token,
-        'x-ncf-codex-hook': key,
-      },
-      body: JSON.stringify({
-        receipt: result.receipt,
-        thread: event.session_id,
-        toolUseId: event.tool_use_id,
-        input: event.tool_input,
-      }),
-    });
-    if (res.status === 403) {
-      message =
-        'The installed hook could not confirm this chat. Use the original agent_connect continuation from the send result.';
-    } else {
-      if (!res.ok) throw new Error();
-      message = JSON.stringify(await res.json());
-    }
-  } catch {
-    message =
-      'NCF could not verify the result of send ' +
-      result.id +
-      '. Use the original agent_connect continuation to obtain the outcome. Do not create another send.';
-  }
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'PostToolUse',
-      additionalContext: 'NCF Agent Interconnect: ' + message,
+  const res = await fetch(new URL('/integrations/codex/send', url), {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(5000),
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer ' + config.token,
+      'x-ncf-codex-hook': key,
     },
-  };
+    body: JSON.stringify({
+      thread: event.session_id,
+      turn: event.turn_id,
+      call: event.tool_use_id,
+      hash: sendInputHash(event.tool_input),
+    }),
+  });
+  if (!res.ok) throw new Error('NCF could not register the current chat invocation');
+  return {};
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
@@ -90,12 +65,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (size > 1024 * 1024) throw new Error();
       chunks.push(Buffer.from(chunk));
     }
-    const output = await runCodexSendHook(
-      process.argv[2],
-      JSON.parse(Buffer.concat(chunks).toString('utf8')),
-    );
-    process.stdout.write(JSON.stringify(output));
+    await runCodexSendHook(process.argv[2], JSON.parse(Buffer.concat(chunks).toString('utf8')));
   } catch {
-    process.exitCode = 1;
+    // The normal MCP call will fail closed if no native witness was registered.
   }
+  process.stdout.write('{}');
 }

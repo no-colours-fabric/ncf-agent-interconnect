@@ -332,10 +332,6 @@ export function createAgentMcp(
     'agent_connect',
     'Connect this chat under the owner-chosen name through its supported integration. If confirmation is pending, queued or uncertain, wait for it in this exact chat. When it arrives, call agent_connect once with the original nickname and its contextToken, within five minutes and before any returned expiry. Omit the ID and any transfer or reset options. Keep the token internal. Do not poll or restart the attempt. If confirmation expired or is unavailable, stop this attempt and follow the returned guidance. If nickname_in_use is returned, offer both choices: transfer preserving history, or start as a new agent deleting old MCP history and revoking the previous binding. Obtain explicit user approval for the chosen mode, then repeat with connectionId from the offer, the selected choice transferId and confirmTransfer=true. Set resetHistory=true only with the reset choice token; the top-level transferId is preserve-only. Reset is available only for an occupied name in another exact chat. Reset cannot erase client transcripts or foreign admitted history, recall in-flight messages, or cancel remote queues; previously unknown incoming messages may arrive afterward. Never ask the user to copy technical parameters or invent a contextToken.',
     {
-      sendReceipt: z
-        .uuid()
-        .optional()
-        .describe('Use only the continuation from your own pending agent_send.'),
       nickname: nicknameSchema
         .optional()
         .describe(
@@ -374,26 +370,7 @@ export function createAgentMcp(
     },
     false,
     async (args, extra) => {
-      const { sendReceipt, nickname, ...options } = args;
-      if (sendReceipt) {
-        if (
-          nickname ||
-          options.connectionId ||
-          options.transferId ||
-          options.confirmTransfer ||
-          options.resetHistory ||
-          options.recoverOnly ||
-          options.codexRecoveryToken ||
-          extra.openCodeV2Identity ||
-          extra.claudePermit
-        )
-          throw changed();
-        return service.codexSends.resume(
-          codexThreadId({ client: mcp.server.getClientVersion()?.name ?? '', meta: extra._meta }),
-          sendReceipt,
-          options.contextToken,
-        );
-      }
+      const { nickname, ...options } = args;
       if (!nickname)
         throw new SendChatRequired(
           'send_chat_unbound',
@@ -594,7 +571,16 @@ export function createAgentMcp(
         );
         if (!native) {
           const thread = codexThreadId(host);
-          if (thread) return service.codexSends.begin(thread, args);
+          if (thread && extra.handoff?.codexTransport)
+            return service.codexSends.send(thread, extra._meta, args, () => {
+              if (!isActive()) throw changed();
+              extra.handoff!.assertCurrent();
+            });
+          if (thread)
+            throw new SendChatRequired(
+              'send_chat_unverified',
+              'Apply the NCF integration to the ChatGPT profile used by this chat.',
+            );
           throw new SendChatRequired(
             'send_chat_unverified',
             'No message was sent. Use the exact chat through its configured NCF client integration. A shared MCP connection cannot identify the sending chat.',
@@ -880,15 +866,9 @@ export class McpEndpoint {
           reject(403, 'The installed ChatGPT hook is required.');
           return;
         }
-        let outcome;
-        try {
-          outcome = await this.service.codexSends.finish(body);
-        } catch (error) {
-          if (!(error instanceof SendChatRequired)) throw error;
-          outcome = agentToolFailure('agent_send', error, {}, false);
-        }
-        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(JSON.stringify(outcome));
+        this.service.codexSends.prepare(body);
+        res.writeHead(204, { 'cache-control': 'no-store' });
+        res.end();
         return;
       }
       if (
@@ -1081,6 +1061,15 @@ export class McpEndpoint {
         (typeof call.id === 'string' || typeof call.id === 'number')
       ) {
         const scope = this.responses.begin(session.transport, session.key, call.id, res);
+        if (
+          call.params?.name === 'agent_send' &&
+          !v2Target &&
+          this.service.settings.value.codexTransportToken
+        )
+          scope.codexTransport = secretMatches(
+            req.headers['x-ncf-codex-transport'],
+            this.service.settings.value.codexTransportToken,
+          );
         if (req.headers['x-ncf-chat-proof'] !== undefined) {
           try {
             if (v2Target || call.params?.name !== 'agent_send') throw changed();

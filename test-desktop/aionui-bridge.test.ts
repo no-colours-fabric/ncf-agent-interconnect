@@ -112,14 +112,18 @@ test('bundled stdio bridge injects current context, hides it from the model and 
   });
   assert.ok(!history.isError);
   assert.match(JSON.stringify(history), /native bridge fixture/);
-  // A node restart invalidates its HTTP session; a failed send is not replayed.
   await service.stop();
   await service.start();
-  const status = await client.callTool({ name: 'node_status', arguments: {} });
-  if (status.isError) {
-    const next = await client.callTool({ name: 'node_status', arguments: {} });
-    assert.ok(!next.isError);
-  } else assert.ok(status.structuredContent);
+  const ref = 'r' + service.store.get(sent.id, 'in')!.sequence.toString(36);
+  const reply = await client.callTool({
+    name: 'agent_send',
+    arguments: { replyRef: ref, text: 'After node restart' },
+  });
+  assert.equal(reply.isError, undefined, JSON.stringify(reply));
+  const row = service.store.get((reply.structuredContent as { id: string }).id, 'out');
+  assert.equal(row?.envelope.replyTo, sent.id);
+  assert.equal(row?.envelope.fromNickname, 'Переводчик 漢字');
+  assert.doesNotMatch(JSON.stringify(reply), /sendReceipt|contextToken|ncfSendProof/);
 });
 
 test('bridge never substitutes missing host context with a guessed or recent chat', () => {
