@@ -1,7 +1,21 @@
-# NCF Agent Interconnect 1.1.0
+# NCF Agent Interconnect 2.0.0-alpha-5-20261129T222232
+
+## Verified sending from connected chats
+
+- Send and reply from a connected chat in a single tool call. NCF Agent Interconnect verifies the originating chat without posting confirmation codes or service messages for outgoing sends.
+- If ChatGPT setup shows that an update is needed, apply the integration once to the selected profile. If ChatGPT prompts you to trust the NCF hook, review it there.
+- Shared MCP connections retain authorized reads. Sending requires a supported integration or an SDK host with a key dedicated to the originating chat.
+
+Verified in isolated Codex and OpenCode processes, including restarts. An installed ChatGPT chat and an OpenChamber (OpenCode) chat on Mac each returned a complete reply after restart on alpha-4. In the same check, a Cursor chat still needed a message from the user to resume delivery.
 
 ## Application setup
 
+- The sending hook in ChatGPT settings is named **NCF Agent Interconnect** followed by the sending action in your language. Apply setup to update a previously unnamed entry. If ChatGPT asks, review and trust that entry.
+
+- Applications → ChatGPT now shows whether ChatGPT trusts the sending hook for the selected profile. Open ChatGPT settings to review the hook. NCF Agent Interconnect rechecks the permission when you return.
+
+- The ChatGPT card in **Applications** shows configuration status and connected agents when an update is needed. Use **Connect** or **Manual setup → Apply** to update the selected profile.
+- The **Background chat delivery** switch can change delivery for a previously configured profile while its integration needs an update.
 - When you choose **Connect** or **Apply** for Claude Code or OpenCode, setup adds only the missing permissions for routine NCF Agent Interconnect actions. Existing restrictions still apply. If a rule in the selected profile conflicts, setup explains the conflict before saving changes.
 - OpenCode v2 can deliver messages and attachments to their connected chats when several project directories are open in one OpenCode process. Its setup shows whether the plugin has connected.
 - At startup, NCF Agent Interconnect offers setup for the detected OpenCode major version. If the version is unknown, choose v1 or v2. **Applications** still shows OpenCode v1 setup when a v1 configuration or installation is detected.
