@@ -63,7 +63,10 @@ export type CursorPermissionSetup =
   | { state: 'unconfirmed'; reason: 'missing' | 'ide-owned' | 'unsupported' };
 export type McpSetupFileStatus =
   'configured' | 'not-configured' | 'needs-update' | 'missing' | 'unavailable';
+export const chatgptHookSettingsUrl = 'codex://settings';
+export type CodexSendHookState = 'trusted' | 'review' | 'disabled' | 'unknown';
 export interface McpSetupStatus {
+  codexSendHook?: CodexSendHookState;
   client: McpSetupClient;
   remembered: boolean;
   /** Quick Connect still needs a profile choice or background delivery setup. */

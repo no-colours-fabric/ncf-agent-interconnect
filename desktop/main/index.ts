@@ -16,6 +16,8 @@ import path from 'node:path';
 import { mkdir, copyFile, appendFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { NodeService } from '../core/service.js';
+import { inspectCodexSendHook } from '../core/codex-queue.js';
+import { chatgptHookSettingsUrl } from '../shared/mcp-setup.js';
 import { defaultMessageDisplayContext } from '../core/message-presentation.js';
 import { wakeStockChat } from './codex-chat-wake.js';
 import {
@@ -318,7 +320,8 @@ function showWindow(tab?: string): void {
   owner.on('minimize', visibilityChanged);
   owner.on('restore', visibilityChanged);
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (isChatgptReleaseUrl(url, process.platform)) void shell.openExternal(url).catch(() => {});
+    if (url === chatgptHookSettingsUrl || isChatgptReleaseUrl(url, process.platform))
+      void shell.openExternal(url).catch(() => {});
     return { action: 'deny' };
   });
   window.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -356,6 +359,8 @@ function setupIpc(): void {
   );
   const mcpSetup = createMcpSetupHandler({
     runningCodexConfiguration,
+    codexSendHookStatus: (configuration) =>
+      inspectCodexSendHook(configuration, access.current().codexSendCommand()),
     createDesktopDelivery:
       !app.isPackaged || alternateUserData
         ? undefined

@@ -25,7 +25,7 @@ interface AuthorizedCall {
 const missingWitness = () =>
   new SendChatRequired(
     'send_chat_unverified',
-    'Check that the NCF send hook is enabled and trusted in the ChatGPT profile used by this chat.',
+    'Open Applications → ChatGPT in NCF Agent Interconnect and check the sending permission for this profile.',
   );
 const keyOf = (thread: string, turn: string, call: string) => JSON.stringify([thread, turn, call]);
 

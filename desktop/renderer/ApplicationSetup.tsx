@@ -1,3 +1,4 @@
+import { CodexSendHookStatus } from './CodexSendHookStatus.js';
 import { sessionDeliveryMessages } from './i18n/session-delivery.js';
 import { openCodeRuntimeText, type OpenCodeRuntimeSnapshot } from './i18n/opencode-runtime.js';
 import { configurationProfile } from '../shared/desktop-session-delivery.js';
@@ -1248,6 +1249,13 @@ export function ApplicationRows({
             />
           </Stack>
         </Box>
+        {client === 'codex' && !statuses.errors.codex && (
+          <CodexSendHookStatus
+            state={statuses.statuses.codex?.codexSendHook}
+            locale={locale}
+            refresh={statuses.refreshAll}
+          />
+        )}
         {client === 'codex' && chatgptDelivery.pendingAction && !chatgptWarning && (
           <ChatgptDeliveryIndicator locale={locale} action={chatgptDelivery.pendingAction} />
         )}

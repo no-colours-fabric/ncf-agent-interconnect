@@ -39,6 +39,8 @@ const configured = ['session-delivery','manual-choice','delivery-sync'].includes
 const status = {client:'codex', remembered:configured === 'configured', state:configured, files:[{...target,state:configured}]};
 const upgrade = sharedDelivery && query.has('upgrade');
 if (upgrade) { status.state = 'needs-update'; status.files[0].state = 'needs-update'; }
+if (query.get('hook')) status.codexSendHook=query.get('hook');
+window.fixture.setHookPermission=(value)=>{status.codexSendHook=value;};
 if (sharedDelivery) status.codexConnectRequired = true;
 const preview = {client:'codex',planId:'fixture-plan',requiresReplacement:surface==='restart-replacement-cancel',
   files:[{...target,action:'update',changes:[]}]};
@@ -489,6 +491,32 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
   const progress = page.getByRole('progressbar', { name: 'Disabling background delivery' });
   const openDelivery = (query = '') =>
     page.goto('http://ncf-setup.test/?surface=delivery-sync' + query);
+  await openDelivery('&state=enabled&upgrade=true');
+  const permissions = appSettings.getByTestId('codex-send-permission');
+  await openDelivery('&state=enabled&hook=review');
+  await permissions.getByText(/choose Trust/).waitFor();
+  assert.equal(await permissions.getByRole('link').getAttribute('href'), 'codex://settings');
+  await appSettings.getByTestId('application-manual-codex').click();
+  await permissions.getByText(/choose Trust/).waitFor();
+  await page.evaluate(() => window.fixture.setHookPermission('trusted'));
+  await permissions.getByRole('button', { name: 'Check status' }).click();
+  await appSettings
+    .getByText('ChatGPT has granted permission to send from this profile.')
+    .waitFor();
+  await page.evaluate(() => {
+    window.fixture.setHookPermission('review');
+    window.dispatchEvent(new Event('focus'));
+  });
+  await permissions.getByText(/choose Trust/).waitFor();
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.fixture.calls.filter(
+          (c) => c.method === 'mcpSetupApply' || c.method === 'agent_send',
+        ).length,
+    ),
+    0,
+  );
   await openDelivery('&state=enabled&upgrade=true');
   const upgradeRow = appSettings.getByTestId('application-row-codex');
   await upgradeRow.getByTestId('application-connect-codex').waitFor();

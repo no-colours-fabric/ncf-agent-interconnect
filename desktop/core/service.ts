@@ -4269,7 +4269,7 @@ export class NodeService extends EventEmitter {
       void job.finally(() => this.jobs.delete(job));
     }
   }
-  private codexSendCommand() {
+  codexSendCommand() {
     const script = fileURLToPath(
       new URL('../integrations/codex-send-hook.' + this.integrationExtension, import.meta.url),
     );

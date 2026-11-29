@@ -10,7 +10,12 @@ import {
 import { macSetupConfigurations, macShortcutDirectory } from './codex-shortcut-mac.js';
 import { McpSetupPaths } from '../core/mcp-setup-paths.js';
 import { openCodeV2TargetSchema } from '../core/opencode-v2-auth.js';
-import { mcpSetupClients, mcpSetupMethods, openCodeV2SetupMethods } from '../shared/mcp-setup.js';
+import {
+  type CodexSendHookState,
+  mcpSetupClients,
+  mcpSetupMethods,
+  openCodeV2SetupMethods,
+} from '../shared/mcp-setup.js';
 
 const clientSchema = z.enum(mcpSetupClients);
 const targetSchema = z
@@ -24,6 +29,7 @@ export function createMcpSetupHandler(
     dialog: Pick<Dialog, 'showOpenDialog'>;
     window: () => BrowserWindow | null;
     openPath: (filename: string) => Promise<string>;
+    codexSendHookStatus?: (configuration: string) => Promise<CodexSendHookState>;
     macSetupProfiles?: () => Promise<string[] | undefined>;
     createDesktopDelivery?: (
       selected: () => Promise<string | null>,
@@ -182,6 +188,10 @@ export function createMcpSetupHandler(
       const status = await setup.status(client);
       if (client === 'codex' && status.state === 'configured') {
         const { configurations, choose } = await quickProfiles();
+        if (options.codexSendHookStatus && !choose && configurations[0] === status.files[0]?.path)
+          status.codexSendHook = await options
+            .codexSendHookStatus(configurations[0])
+            .catch(() => 'unknown' as const);
         const delivery = await desktopDelivery?.('status').catch(
           () => ({ state: 'unavailable' }) as const,
         );

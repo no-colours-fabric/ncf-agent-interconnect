@@ -9,6 +9,8 @@ import path from 'node:path';
 import { Duplex, Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
+import { z } from 'zod';
+import type { CodexSendHookState } from '../shared/mcp-setup.js';
 import { NativeDiscoveryFiles } from './application-discovery-platforms.js';
 import type { AdapterProfile, AdapterState } from '../shared/contracts.js';
 import {
@@ -502,8 +504,14 @@ function connectWindowsControlSocket(home: string, signal: AbortSignal) {
   return stream as ReturnType<typeof createConnection>;
 }
 
-const sharedAppServerSession: QueueSession = async (profile, stopped, operation) => {
-  const home = await codexQueueHome(profile.socket);
+const sharedAppServerSession: QueueSession = async (profile, stopped, operation) =>
+  withSharedServer(await codexQueueHome(profile.socket), stopped, operation);
+
+async function withSharedServer<T>(
+  home: string,
+  stopped: AbortSignal,
+  operation: (call: QueueCall) => Promise<T>,
+): Promise<T> {
   const endpoint = process.platform === 'win32' ? undefined : await macControlSocket(home);
   const lifetime = new AbortController();
   const signal = AbortSignal.any([stopped, lifetime.signal, AbortSignal.timeout(operationTimeout)]);
@@ -545,7 +553,71 @@ const sharedAppServerSession: QueueSession = async (profile, stopped, operation)
     ws.terminate();
     lifetime.abort();
   }
-};
+}
+
+const hooksList = z.object({
+  data: z.array(
+    z.object({
+      cwd: z.string(),
+      errors: z.array(z.unknown()),
+      hooks: z.array(
+        z.object({
+          sourcePath: z.string(),
+          matcher: z.string().nullable(),
+          eventName: z.string(),
+          handlerType: z.string(),
+          command: z.string().optional(),
+          enabled: z.boolean(),
+          trustStatus: z.string(),
+        }),
+      ),
+    }),
+  ),
+});
+
+export function codexSendHookState(
+  result: unknown,
+  configuration: string,
+  command: string,
+): CodexSendHookState {
+  const parsed = hooksList.safeParse(result);
+  if (!parsed.success) return 'unknown';
+  const rows = parsed.data.data.filter((row) => row.cwd === path.dirname(configuration));
+  if (rows.length !== 1 || rows[0].errors.length) return 'unknown';
+  const matching = rows[0].hooks.filter(
+    (hook) =>
+      hook.sourcePath === configuration &&
+      hook.eventName === 'preToolUse' &&
+      hook.matcher === '^mcp__ncf_agent_interconnect__agent_send$' &&
+      hook.handlerType === 'command' &&
+      hook.command === command,
+  );
+  if (matching.length !== 1) return 'unknown';
+  const hook = matching[0];
+  if (hook.trustStatus === 'modified' || hook.trustStatus === 'untrusted') return 'review';
+  if (!hook.enabled) return 'disabled';
+  return hook.trustStatus === 'trusted' || hook.trustStatus === 'managed' ? 'trusted' : 'unknown';
+}
+
+/** Read vendor-owned hook status. Only ChatGPT can collect the owner's trust decision. */
+export async function inspectCodexSendHook(
+  configuration: string,
+  command: string,
+): Promise<CodexSendHookState> {
+  try {
+    if (
+      path.basename(configuration) !== 'config.toml' ||
+      (await realpath(configuration)) !== configuration
+    )
+      return 'unknown';
+    const home = path.dirname(configuration);
+    return await withSharedServer(home, AbortSignal.timeout(2500), async (call) =>
+      codexSendHookState(await call('hooks/list', { cwds: [home] }), configuration, command),
+    );
+  } catch {
+    return 'unknown';
+  }
+}
 
 export class CodexQueueAdapter implements AgentAdapter {
   readonly contentGate = true;

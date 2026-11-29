@@ -1,3 +1,4 @@
+import { CodexSendHookStatus } from './CodexSendHookStatus.js';
 import { DesktopSessionDeliveryControl } from './DesktopSessionDeliveryControl.js';
 import { configurationProfile, type DeliveryIssue } from '../shared/desktop-session-delivery.js';
 import { DesktopSessionDeliveryModel } from './desktop-session-delivery-model.js';
@@ -510,6 +511,13 @@ function ClientSetupDialog({
           state={shownState}
           messages={m}
         />
+        {client === 'codex' && status?.files[0]?.path === configuration && (
+          <CodexSendHookStatus
+            state={status?.codexSendHook}
+            locale={locale}
+            refresh={() => flow.refreshStatus()}
+          />
+        )}
         {hasUsableClientSetup(
           client,
           check?.status ?? status,

@@ -1,3 +1,4 @@
+import { CodexSendHookStatus } from './CodexSendHookStatus.js';
 import React from 'react';
 import {
   ChatgptCompatibilityNotice,
@@ -140,6 +141,9 @@ export function OverviewApplications({
           const configured = view.configured && !pending && !busy;
           const ready =
             view.adapterReady &&
+            (client !== 'codex' ||
+              !statuses.statuses.codex?.codexSendHook ||
+              statuses.statuses.codex.codexSendHook === 'trusted') &&
             view.configurationState !== 'needs-update' &&
             !pending &&
             !failed &&
@@ -209,6 +213,13 @@ export function OverviewApplications({
                   {status}
                 </Typography>
               </Stack>
+              {client === 'codex' && !statuses.errors.codex && (
+                <CodexSendHookStatus
+                  state={statuses.statuses.codex?.codexSendHook}
+                  locale={locale}
+                  refresh={statuses.refreshAll}
+                />
+              )}
               {client === 'codex' && chatgptDelivery.pendingAction && !compatibilityWarning && (
                 <ChatgptDeliveryIndicator locale={locale} action={chatgptDelivery.pendingAction} />
               )}

@@ -55,6 +55,7 @@ The computers must be able to reach each other at the address you use. Once pair
 
 1. Confirm that the NCF Agent Interconnect app is running on each involved computer.
 2. In **Applications**, check the selected profile. If the ChatGPT warning says background delivery is off, use its switch when available. If messages are still missing after a restart, open the connected chat. After a restart, send one ordinary message in the same previously connected Cursor chat and let that turn finish.
+   If ChatGPT receives messages but cannot send, open **Applications → ChatGPT** in NCF Agent Interconnect. If permission is pending, open ChatGPT settings, select **Hooks**, and review the NCF handler (`codex-send-hook.js`). Choose **Trust** if you approve it. Return to NCF Agent Interconnect to see the current permission for that profile.
 
    Without background delivery, incoming messages on ChatGPT versions newer than **26.1111.71704** may stay queued until the current reply ends or the next turn begins. See [ChatGPT compatibility and downloads](mcp-clients.md#codex-desktop).
 
