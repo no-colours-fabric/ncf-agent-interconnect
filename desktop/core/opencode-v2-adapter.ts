@@ -70,6 +70,7 @@ export interface OpenCodeV2Invocation {
 }
 export interface OpenCodeV2Identity extends OpenCodeV2Invocation {
   readonly bridge: Bridge;
+  readonly sessionFingerprint?: string;
 }
 async function boundedJSON(response: Response): Promise<unknown> {
   if (!response.ok || !response.body) throw new Error('V2_BRIDGE_UNAVAILABLE');
@@ -456,7 +457,18 @@ export class OpenCodeV2Bridges {
         throw new Error('V2_SESSION_AMBIGUOUS');
       }
     }
-    return identity;
+    return { ...identity, sessionFingerprint: result.sessionFingerprint };
+  }
+  isSoleRuntimeForLocation(identity: OpenCodeV2Identity): boolean {
+    identity.assertCurrent();
+    return ![...this.bridges.values()].some(
+      (other) =>
+        other !== identity.bridge &&
+        this.current(other) &&
+        other.scope.targetId === identity.scope.targetId &&
+        other.scope.generation === identity.scope.generation &&
+        other.registration.workspace === identity.bridge.registration.workspace,
+    );
   }
   listen(
     profile: AdapterProfile,

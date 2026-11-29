@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openCodeV2ProductFixture, Deferred } from './fixtures/opencode-v2-host.js';
+import {
+  OpenCodeV2HostFixture,
+  openCodeV2ProductFixture,
+  Deferred,
+} from './fixtures/opencode-v2-host.js';
+import { randomUUID } from 'node:crypto';
+import { startOpenCodeV2 } from '../desktop/integrations/opencode-v2.js';
+import { until } from './aionui-fixture.js';
 import type { NodeService } from '../desktop/core/service.js';
 import { openCodeV2PayloadHash } from '../desktop/core/opencode-v2-protocol.js';
 
@@ -236,4 +243,93 @@ test('v2 explicit MCP receipt first prevents later native release when idle arms
   host.status(id, 'idle');
   await changed(service, () => service.adapters.get(binding.adapterId).status().state === 'ready');
   assert.equal(host.prompts.length, 0);
+});
+
+test('v2 restores an exact saved sender after a plugin restart and rejects a different chat with the same ID', async (t) => {
+  const f = await openCodeV2ProductFixture(t);
+  const chat = f.host.addSession('ses_sender');
+  const connected = await f.call(chat, 'agent_connect', { nickname: 'Owner' });
+  assert.equal((connected.structuredContent as { status: string }).status, 'connected');
+  const persisted = structuredClone(f.host.sessions.get(chat)!);
+  await f.handle.dispose();
+  const host = new OpenCodeV2HostFixture();
+  host.context.options = f.host.context.options;
+  host.sessions.set(chat, {
+    ...persisted,
+    time: { ...persisted.time, created: persisted.time.created + 1 },
+  });
+  const handle = await startOpenCodeV2(host.context, f.provision);
+  t.after(() => handle.dispose());
+  const client = await f.connectHost(host);
+  const send = (id: string) =>
+    client.callTool({
+      name: 'agent_send',
+      arguments: {
+        id,
+        recipientNode: f.service.settings.value.nodeId,
+        recipientNickname: 'Destination',
+        text: 'After plugin restart',
+      },
+      _meta: { 'ai.opencode/sessionID': chat },
+    });
+  const refused = randomUUID();
+  assert.equal((await send(refused)).isError, true);
+  assert.equal(f.service.store.get(refused, 'out'), undefined);
+  host.sessions.set(chat, persisted);
+  const other = new OpenCodeV2HostFixture();
+  other.context.options = f.host.context.options;
+  const competing = await startOpenCodeV2(other.context, f.provision);
+  try {
+    const ambiguous = randomUUID();
+    assert.equal((await send(ambiguous)).isError, true);
+    assert.equal(f.service.store.get(ambiguous, 'out'), undefined);
+  } finally {
+    await competing.dispose();
+  }
+  await until(
+    () => f.service.opencodeV2.runtime().filter((x) => x.state === 'registered').length === 1,
+  );
+  const id = randomUUID();
+  assert.equal((await send(id)).isError, undefined);
+  assert.equal(f.service.store.get(id, 'out')?.envelope.fromNickname, 'Owner');
+  assert.equal(
+    f.service.store.history(f.service.store.keyForNickname('Owner')!).messages.length,
+    1,
+  );
+});
+test('v2 reattaches its private transport after the node restarts, before the next send', async (t) => {
+  const f = await openCodeV2ProductFixture(t);
+  const chat = f.host.addSession('ses_retained');
+  assert.equal(
+    (
+      (await f.call(chat, 'agent_connect', { nickname: 'Owner' })).structuredContent as {
+        status: string;
+      }
+    ).status,
+    'connected',
+  );
+  f.service.settings.value.mcpPort = Number(new URL(f.provision.nodeUrl).port);
+  await f.service.settings.save();
+  await f.service.stop();
+  await f.service.start();
+  const base = f.configuration.mcp.servers.ncf_agent_interconnect;
+  await until(() => Boolean(f.host.route(base).headers['x-ncf-opencode-epoch']));
+  const client = await f.connectHost(f.host);
+  const id = randomUUID();
+  const response = await client.callTool({
+    name: 'agent_send',
+    arguments: {
+      id,
+      recipientNode: f.service.settings.value.nodeId,
+      recipientNickname: 'Destination',
+      text: 'After NCF restart',
+    },
+    _meta: { 'ai.opencode/sessionID': chat },
+  });
+  assert.equal(response.isError, undefined);
+  assert.equal(f.service.store.get(id, 'out')?.envelope.fromNickname, 'Owner');
+  assert.equal(
+    f.service.store.history(f.service.store.keyForNickname('Owner')!).messages.length,
+    1,
+  );
 });

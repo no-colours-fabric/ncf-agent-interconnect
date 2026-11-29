@@ -38,6 +38,10 @@ export const adapterSchema = z
     hostPid: z.number().int().positive().optional(),
     released: z.boolean().optional(),
     setupTargetId: z.uuid().optional(),
+    openCodeV2ChatFingerprint: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
   })
   .strict()
   .superRefine((profile, ctx) => {

@@ -162,7 +162,7 @@ export function createAgentMcp(
             sessionID,
             openCodeV2.bootId,
             openCodeV2.admissionId,
-            name === 'agent_connect',
+            name === 'agent_connect' || name === 'agent_send',
           );
           if (handoff) {
             const detach = nativeIdentity.onRevoke(() => handoff.controller.abort());
@@ -537,19 +537,11 @@ export function createAgentMcp(
         binding = extra.handoff.manualSender.binding;
         verify = extra.handoff.manualSender.current;
       } else if (identity) {
-        identity.assertCurrent();
-        const profile = profiles.find(
-          (p) =>
-            p.kind === 'opencode-v2' &&
-            !p.released &&
-            p.setupTargetId === identity.scope.targetId &&
-            p.instanceId === identity.scope.bootId &&
-            p.sessionId === identity.sessionID,
-        );
-        binding = service.chatSender('OpenCode v2', identity.sessionID, profile);
+        const owner = service.openCodeV2SendOwner(identity);
+        binding = owner.binding;
+        await service.rememberOpenCodeV2Chat(owner.profile, identity);
         verify = () => {
-          identity.assertCurrent();
-          if (!profile || profile.released || !service.settings.value.adapters.includes(profile))
+          if (service.openCodeV2SendOwner(identity).binding.connectionId !== binding.connectionId)
             throw changed();
         };
       } else if (extra.claudePermit) {
@@ -776,8 +768,20 @@ export class McpEndpoint {
         if (res.destroyed) return;
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         res.end(JSON.stringify(result));
-      } catch {
-        if (!res.destroyed) reject(401, 'The OpenCode v2 integration could not be verified');
+      } catch (error) {
+        if (!res.destroyed) {
+          if (
+            error instanceof Error &&
+            [
+              'V2_NODE_UNAVAILABLE',
+              'V2_BRIDGE_REGISTERING',
+              'V2_BRIDGE_UNAVAILABLE',
+              'V2_BRIDGE_CAPACITY',
+            ].includes(error.message)
+          )
+            reject(503, 'The OpenCode v2 integration is temporarily unavailable');
+          else reject(401, 'The OpenCode v2 integration could not be verified');
+        }
       }
       return;
     }

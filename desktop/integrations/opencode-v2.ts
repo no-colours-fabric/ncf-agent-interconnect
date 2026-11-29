@@ -170,6 +170,7 @@ export type OpenCodeV2Evidence =
       sessionID: string;
       projectID: string;
       workspace: string;
+      sessionFingerprint?: string;
     })
   | (EvidenceBase & {
       kind: 'arming';
@@ -433,7 +434,14 @@ export function parseOpenCodeV2Evidence(value: unknown): OpenCodeV2Evidence {
   };
   const baseKeys = ['kind', 'scope', 'authorityRevision', 'receiveRevision'];
   if (raw.kind === 'identity') {
-    keys(raw, [...baseKeys, 'nonce', 'sessionID', 'projectID', 'workspace']);
+    keys(raw, [
+      ...baseKeys,
+      'nonce',
+      'sessionID',
+      'projectID',
+      'workspace',
+      ...(raw.sessionFingerprint !== undefined ? ['sessionFingerprint'] : []),
+    ]);
     return {
       ...base,
       kind: 'identity',
@@ -441,6 +449,9 @@ export function parseOpenCodeV2Evidence(value: unknown): OpenCodeV2Evidence {
       sessionID: session(raw.sessionID),
       projectID: text(raw.projectID),
       workspace: text(raw.workspace, 4000),
+      ...(raw.sessionFingerprint !== undefined && {
+        sessionFingerprint: hash(raw.sessionFingerprint),
+      }),
     };
   }
   const capturedOwner = owner(raw.owner);
@@ -566,6 +577,7 @@ async function registerNode(
       : AbortSignal.timeout(10_000),
     redirect: 'error',
   });
+  if (response.status === 401 || response.status === 403) fail('V2_REGISTRATION_DENIED');
   if (!response.ok) fail('V2_REGISTRATION_UNAVAILABLE');
   const reader = response.body?.getReader();
   if (!reader) fail('V2_REGISTRATION_UNAVAILABLE');
@@ -677,6 +689,8 @@ export async function startOpenCodeV2(
   let registration: Awaited<ReturnType<OpenCodeV2Context['rpc']['register']>> | undefined;
   let route: Awaited<ReturnType<OpenCodeV2Context['mcp']['transform']>> | undefined;
   let server: http.Server | undefined;
+  let reattach: (() => void) | undefined;
+  let reconnectTimer: NodeJS.Timeout | undefined;
   let closing: Promise<void> | undefined;
   let rejectBarrier: ((error: Error) => void) | undefined;
   let resolveBarrier: (() => void) | undefined;
@@ -942,6 +956,7 @@ export async function startOpenCodeV2(
   const dispose = (): Promise<void> => {
     if (closing) return closing;
     closed = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
     nativeArmed = false;
     rejectBarrier?.(new Error('V2_DISPOSED'));
     revokeAll('V2_DISPOSED');
@@ -1012,6 +1027,17 @@ export async function startOpenCodeV2(
         sessionID: command.sessionID,
         projectID: info.projectID,
         workspace,
+        sessionFingerprint: digest(
+          JSON.stringify([
+            provision.targetId,
+            provision.generation,
+            workspace,
+            info.location.workspaceID ?? null,
+            info.projectID,
+            info.id,
+            info.time.created,
+          ]),
+        ),
       };
       return result;
     }
@@ -1313,6 +1339,7 @@ export async function startOpenCodeV2(
             if (eventResponse !== response) return;
             eventResponse = undefined;
             revokeAll('V2_CHANNEL_ENDED');
+            reattach?.();
           });
           return;
         }
@@ -1344,56 +1371,101 @@ export async function startOpenCodeV2(
       bridgeCredential,
       instanceCredential: randomBytes(32).toString('hex'),
     };
-    let registered: OpenCodeV2Scope;
-    let registrationTimer: NodeJS.Timeout | undefined;
-    try {
-      registered = await Promise.race([
-        (dependencies.register ?? registerNode)(request, provision, abort.signal),
-        new Promise<never>((_, reject) => {
-          registrationTimer = setTimeout(
-            () => reject(new Error('V2_REGISTRATION_UNAVAILABLE')),
-            timeout,
-          );
-        }),
-      ]);
-    } catch {
-      fail('V2_REGISTRATION_UNAVAILABLE');
-    } finally {
-      if (registrationTimer) clearTimeout(registrationTimer);
-    }
-    currentScope = scope(registered);
-    if (
-      closed ||
-      !nativeArmed ||
-      currentScope.nodeId !== provision.nodeId ||
-      currentScope.targetId !== provision.targetId ||
-      currentScope.generation !== provision.generation ||
-      currentScope.bootId !== bootId
-    )
-      fail('V2_REGISTRATION_MISMATCH');
-    const endpoint =
-      provision.nodeUrl +
-      '/integrations/opencode-v2/' +
-      provision.targetId +
-      '/' +
-      provision.generation;
-    route = await context.mcp.transform((editor) => {
-      const name = 'ncf_agent_interconnect';
-      const entry = editor.get(name);
+    let streamRevision = 0;
+    const attach = async (restoring = false) => {
+      const revision = streamRevision;
+      let registered: OpenCodeV2Scope;
+      let registrationTimer: NodeJS.Timeout | undefined;
+      try {
+        registered = await Promise.race([
+          (dependencies.register ?? registerNode)(request, provision, abort.signal),
+          new Promise<never>((_, reject) => {
+            registrationTimer = setTimeout(
+              () => reject(new Error('V2_REGISTRATION_UNAVAILABLE')),
+              timeout,
+            );
+          }),
+        ]);
+      } catch (error) {
+        if (restoring && error instanceof Error && error.message === 'V2_REGISTRATION_DENIED')
+          fail('V2_REGISTRATION_DENIED');
+        fail('V2_REGISTRATION_UNAVAILABLE');
+      } finally {
+        if (registrationTimer) clearTimeout(registrationTimer);
+      }
+      const nextScope = scope(registered);
       if (
-        entry?.type !== 'remote' ||
-        entry.url !== endpoint + '/mcp' ||
-        entry.headers?.Authorization !== 'Bearer ' + provision.credential
+        closed ||
+        revision !== streamRevision ||
+        !nativeArmed ||
+        nextScope.nodeId !== provision.nodeId ||
+        nextScope.targetId !== provision.targetId ||
+        nextScope.generation !== provision.generation ||
+        nextScope.bootId !== bootId
       )
-        return;
-      editor.update(name, (remote) => {
-        remote.url = endpoint + '/' + bootId + '/mcp';
-        remote.headers = {
-          ...remote.headers,
-          'x-ncf-opencode-instance': request.instanceCredential!,
-        };
+        fail('V2_REGISTRATION_MISMATCH');
+      currentScope = nextScope;
+      const instanceCredential = request.instanceCredential!;
+      await route?.dispose();
+      const endpoint =
+        provision.nodeUrl +
+        '/integrations/opencode-v2/' +
+        provision.targetId +
+        '/' +
+        provision.generation;
+      const installed = await context.mcp.transform((editor) => {
+        const name = 'ncf_agent_interconnect';
+        const entry = editor.get(name);
+        if (
+          entry?.type !== 'remote' ||
+          entry.url !== endpoint + '/mcp' ||
+          entry.headers?.Authorization !== 'Bearer ' + provision.credential
+        )
+          return;
+        editor.update(name, (remote) => {
+          remote.url = endpoint + '/' + bootId + '/mcp';
+          remote.headers = {
+            ...remote.headers,
+            'x-ncf-opencode-instance': instanceCredential,
+            ...(restoring && { 'x-ncf-opencode-epoch': nextScope.nodeEpoch }),
+          };
+        });
       });
-    });
+      if (closed || revision !== streamRevision) await installed.dispose();
+      else route = installed;
+    };
+    let reconnecting = false;
+    let delay = 100;
+    const schedule = () => {
+      if (closed || !nativeArmed || reconnecting || reconnectTimer) return;
+      reconnectTimer = setTimeout(async () => {
+        reconnectTimer = undefined;
+        if (closed || !nativeArmed) return;
+        reconnecting = true;
+        try {
+          await attach(true);
+          delay = 100;
+        } catch (error) {
+          if (error instanceof Error && error.message === 'V2_REGISTRATION_DENIED') {
+            reattach = undefined;
+            return;
+          }
+          currentScope = undefined;
+          delay = Math.min(delay * 2, 30_000);
+        } finally {
+          reconnecting = false;
+          if (reattach && (!eventResponse || !currentScope)) schedule();
+        }
+      }, delay);
+      reconnectTimer.unref();
+    };
+    reattach = () => {
+      if (closed || !nativeArmed) return;
+      currentScope = undefined;
+      streamRevision++;
+      schedule();
+    };
+    await attach();
     return { dispose };
   } catch (error) {
     await dispose();

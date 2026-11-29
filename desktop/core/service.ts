@@ -1559,10 +1559,17 @@ export class NodeService extends EventEmitter {
         kind: 'opencode-v2',
         setupTargetId: identity.scope.targetId,
         instanceId: identity.scope.bootId,
+        ...(identity.bridge.registration.instanceCredential &&
+          identity.sessionFingerprint && {
+            openCodeV2ChatFingerprint: identity.sessionFingerprint,
+          }),
         workspace: identity.bridge.registration.workspace,
         sessionId: identity.sessionID,
       };
       await this.installAdapter(profile);
+      identity.assertCurrent();
+    } else {
+      await this.rememberOpenCodeV2Chat(profile, identity);
       identity.assertCurrent();
     }
     const previous = this.store.bindingForNickname(input.nickname);
@@ -3207,6 +3214,71 @@ export class NodeService extends EventEmitter {
     );
     if (delivered.size) this.emit('change');
     return delivered;
+  }
+  async rememberOpenCodeV2Chat(profile: AdapterProfile, identity: OpenCodeV2Identity) {
+    const fingerprint = identity.sessionFingerprint;
+    if (
+      !fingerprint ||
+      !identity.bridge.registration.instanceCredential ||
+      profile.instanceId !== identity.scope.bootId
+    )
+      return;
+    identity.assertCurrent();
+    if (profile.openCodeV2ChatFingerprint) {
+      if (profile.openCodeV2ChatFingerprint !== fingerprint)
+        throw new SendChatRequired(
+          'send_chat_changed',
+          'Reopen the previously connected OpenCode chat.',
+        );
+      return;
+    }
+    profile.openCodeV2ChatFingerprint = fingerprint;
+    try {
+      await this.settings.save();
+    } catch (error) {
+      if (profile.openCodeV2ChatFingerprint === fingerprint)
+        delete profile.openCodeV2ChatFingerprint;
+      throw error;
+    }
+  }
+  openCodeV2SendOwner(identity: OpenCodeV2Identity) {
+    identity.assertCurrent();
+    // A restarted plugin can prove the original session independently of its process.
+    // An older binding without that witness is usable only on its original boot.
+    const candidates = this.settings.value.adapters.filter(
+      (p) =>
+        p.kind === 'opencode-v2' &&
+        !p.released &&
+        p.setupTargetId === identity.scope.targetId &&
+        p.workspace === identity.bridge.registration.workspace &&
+        p.sessionId === identity.sessionID &&
+        this.store.bindingForChat('OpenCode v2', identity.sessionID, p.id),
+    );
+    if (candidates.length === 0)
+      throw new SendChatRequired(
+        'send_chat_unbound',
+        'Connect this chat with the name chosen by its owner.',
+      );
+    const owners = candidates.filter((p) =>
+      p.openCodeV2ChatFingerprint
+        ? p.openCodeV2ChatFingerprint === identity.sessionFingerprint
+        : p.instanceId === identity.scope.bootId,
+    );
+    if (owners.length !== 1)
+      throw new SendChatRequired(
+        'send_chat_unverified',
+        'Connect this chat in its originally configured OpenCode instance to verify its saved binding.',
+      );
+    const profile = owners[0];
+    if (
+      profile.instanceId !== identity.scope.bootId &&
+      !this.opencodeV2.isSoleRuntimeForLocation(identity)
+    )
+      throw new SendChatRequired(
+        'send_chat_unverified',
+        'Close the other OpenCode instance using this same workspace before restoring this chat.',
+      );
+    return { profile, binding: this.chatSender('OpenCode v2', identity.sessionID, profile) };
   }
   chatSender(client: string, chatId: string, profile: AdapterProfile | undefined) {
     const binding =

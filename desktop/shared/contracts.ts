@@ -175,6 +175,7 @@ export interface AdapterProfile {
     | 'aionui'
     | 'claude-code';
   setupTargetId?: string;
+  openCodeV2ChatFingerprint?: string;
   aionConnectionId?: string;
   baseUrl?: string;
   sessionId?: string;
