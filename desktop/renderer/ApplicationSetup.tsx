@@ -597,7 +597,7 @@ export function setupView(
     delivery.known.profile === configurationProfile(configuration);
   return {
     state,
-    configured,
+    configured: configured && status?.state !== 'needs-update',
     hasBoundAdapter,
     adapterReady: hasBoundAdapter && (client !== 'codex' || matchingDelivery),
     selectedConfigurationChanged:
@@ -625,6 +625,7 @@ export function applicationSetupAction(
     checking,
     hasStatus,
     selectedConfigurationChanged,
+    configurationState,
     adapterReady,
   }: ReturnType<typeof setupView>,
   locale: Locale,
@@ -634,7 +635,9 @@ export function applicationSetupAction(
   const pending = hasPendingSetupResult(state);
   const retry = state.phase === 'failed' || pending;
   if (
-    ((configured || adapterReady) && !retry && !selectedConfigurationChanged) ||
+    ((configured || (adapterReady && configurationState !== 'needs-update')) &&
+      !retry &&
+      !selectedConfigurationChanged) ||
     (!automatic && !retry)
   )
     return undefined;
@@ -949,14 +952,16 @@ function ApplicationCompactList({
   );
 }
 
-function ConfiguredApplicationStatus({
+function ApplicationStatusPanel({
   client,
   snapshot,
   locale,
   deliveryPaused,
+  configurationState,
 }: Pick<SetupProps, 'snapshot' | 'locale'> & {
   client: ApplicationSetupClient;
   deliveryPaused?: boolean;
+  configurationState: ReturnType<typeof setupView>['configurationState'];
 }) {
   const m = mcpSetupMessages(locale);
 
@@ -965,7 +970,7 @@ function ConfiguredApplicationStatus({
       spacing={1.25}
       data-testid="client-status-panel"
       data-client={client}
-      data-status="configured"
+      data-status={configurationState ?? 'unknown'}
       sx={{
         mt: 2,
         pt: 1.75,
@@ -996,11 +1001,13 @@ function ConfiguredApplicationStatus({
             {client === 'codex' || client === 'aionui' ? m.statusMcpConfig : m.statusOpencodeConfig}
           </Typography>
           <Stack component="dd" direction="row" spacing={1} sx={{ m: 0, alignItems: 'flex-start' }}>
-            <CheckCircleOutlineOutlined
-              sx={{ fontSize: 18, color: 'success.main', flexShrink: 0, mt: '1px' }}
-            />
+            {configurationState === 'configured' && (
+              <CheckCircleOutlineOutlined
+                sx={{ fontSize: 18, color: 'success.main', flexShrink: 0, mt: '1px' }}
+              />
+            )}
             <Typography variant="body2" component="span" data-testid="mcp-settings-status">
-              {m.configured}
+              {configurationState ? m[configurationState] : m.statusUnknown}
             </Typography>
           </Stack>
         </Box>
@@ -1100,7 +1107,7 @@ export function ApplicationRows({
       state.result?.cursorPermission?.state === 'unconfirmed';
     const deliveryIssue = client === 'codex' && 'deliveryIssue' in state && state.deliveryIssue;
     const showStatus =
-      configured &&
+      (configured || view.hasBoundAdapter) &&
       !busy &&
       !checking &&
       (!needsRetry || !!deliveryIssue) &&
@@ -1281,7 +1288,8 @@ export function ApplicationRows({
           />
         )}
         {showStatus && (
-          <ConfiguredApplicationStatus
+          <ApplicationStatusPanel
+            configurationState={configured ? 'configured' : configurationState}
             client={client}
             snapshot={snapshot}
             locale={locale}

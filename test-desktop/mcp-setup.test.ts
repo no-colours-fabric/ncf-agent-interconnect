@@ -123,6 +123,62 @@ test('Codex migrates the previous send hook once and keeps inbound delivery and 
   assert.equal(editMcpConfiguration('codex', migration.content, wanted).content, migration.content);
 });
 
+test('upgrading a working Codex entry adds the missing transport header and hook without replacing owner settings', async (t) => {
+  const server = instructions('codex').configuration.split(
+    '[mcp_servers.ncf_agent_interconnect_inbox]',
+  )[0];
+  const original = server + 'tools.agent_read.approval_mode = "ask"\n';
+  const wanted = mcpInstructions(
+    url,
+    token,
+    'codex',
+    plugin,
+    undefined,
+    undefined,
+    undefined,
+    "ELECTRON_RUN_AS_NODE=1 '/qa/runtime' '/qa/codex-send-hook.js' '/qa/Integrations'",
+    'fixture-transport',
+  ).configuration;
+  const edit = editMcpConfiguration('codex', original, wanted);
+  assert.equal(edit.requiresReplacement, false);
+  const result = parseToml(edit.content);
+  assert.equal(result.mcp_servers.ncf_agent_interconnect.tools.agent_read.approval_mode, 'ask');
+  assert.equal(result.mcp_servers.ncf_agent_interconnect_inbox, undefined);
+  assert.equal(
+    result.mcp_servers.ncf_agent_interconnect.http_headers['X-NCF-Codex-Transport'],
+    'fixture-transport',
+  );
+  assert.equal(result.hooks.PreToolUse.length, 1);
+  assert.equal(editMcpConfiguration('codex', edit.content, wanted).content, edit.content);
+  let clientConfig = original;
+  const { directory, service } = await fixture(t, {
+    instructions: () => ({ ...instructions('codex'), configuration: clientConfig }),
+  });
+  const profile = path.join(await realpath(directory), 'work');
+  await mkdir(profile);
+  const filename = path.join(profile, 'config.toml');
+  await writeFile(filename, original);
+  const targets = [{ id: 'configuration' as const, path: filename }];
+  const saved = await service.preview(owner, 'codex', targets);
+  assert.equal((await service.apply(owner, saved.planId, false)).status, 'unchanged');
+  clientConfig = wanted;
+  assert.equal((await service.status('codex')).state, 'needs-update');
+  const preview = await service.preview(owner, 'codex', targets);
+  assert.equal(preview.requiresReplacement, false);
+  assert.equal(await readFile(filename, 'utf8'), original);
+  assert.equal((await service.apply(owner, preview.planId, false)).status, 'applied');
+  assert.equal(await readFile(filename, 'utf8'), edit.content);
+  assert.equal((await service.status('codex')).state, 'configured');
+  for (const changed of [
+    original + 'env_http_headers = { x-ncf-codex-transport = "OWNER_KEY" }\n',
+    original.replace(token, 'foreign-credential'),
+    original.replace(url, url + '/different'),
+    original.replace('Authorization =', 'x-ncf-codex-transport = "custom", Authorization ='),
+    original.replace('Authorization =', 'X-NCF-Codex-Transport = "old", Authorization ='),
+  ])
+    assert.equal(editMcpConfiguration('codex', changed, wanted).requiresReplacement, true);
+});
+
 const instructionsWithCursorPlugin = (client: McpSetupClient) => {
   const base = instructions(client);
   if (client !== 'cursor') return base;

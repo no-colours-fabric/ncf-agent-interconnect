@@ -39,6 +39,7 @@ export function DesktopSessionDeliveryControl({
   locale,
   configuration,
   configured,
+  savedTarget,
   pending,
   onPendingChange,
   applyIssue,
@@ -49,6 +50,7 @@ export function DesktopSessionDeliveryControl({
   locale: Locale;
   configuration: string;
   configured: boolean;
+  savedTarget: boolean;
   pending: boolean;
   onPendingChange: (value: boolean) => void;
   applyIssue?: DeliveryIssue;
@@ -68,8 +70,9 @@ export function DesktopSessionDeliveryControl({
   useEffect(() => model.load(), [model]);
   if (notice === 'unsupported' || (!known && !notice && !pendingAction)) return null;
   const profile = configurationProfile(configuration);
-  const staged = !configured;
-  if (staged && notice !== 'conflict')
+  const liveTarget = known?.profile === profile && (savedTarget || known?.state === 'enabled');
+  const staged = !configured && !liveTarget;
+  if (staged && (!notice || notice === 'configuration-required') && !issue && !applyIssue)
     return (
       <Box sx={{ mt: 1 }}>
         <FormControlLabel
@@ -96,7 +99,7 @@ export function DesktopSessionDeliveryControl({
   return (
     <Box sx={{ gridColumn: '1 / -1', mt: 1 }}>
       {!known && progress}
-      {known && (
+      {known && !staged && (
         <>
           <FormControlLabel
             control={

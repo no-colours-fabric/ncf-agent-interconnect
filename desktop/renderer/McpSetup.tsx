@@ -420,10 +420,8 @@ function ClientSetupDialog({
   );
   const [deliveryIssue, setDeliveryIssue] = useState<DeliveryIssue>();
   const [deliveryBusy, setDeliveryBusy] = useState(false);
-  const verifiedConfiguration =
-    state.status?.remembered &&
-    state.status.state === 'configured' &&
-    state.status.files.some((file) => file.path === configuration);
+  const savedTarget =
+    state.status?.remembered && state.status.files.some((file) => file.path === configuration);
   const apply = async () => {
     if (result) await flow.begin();
     await flow.apply(!result && replaceConfirmed);
@@ -732,7 +730,8 @@ function ClientSetupDialog({
             model={chatDelivery}
             locale={locale}
             configuration={configuration}
-            configured={!!verifiedConfiguration}
+            configured={!!savedTarget && state.status?.state === 'configured'}
+            savedTarget={!!savedTarget}
             pending={!!pendingConfiguration && pendingConfiguration === configuration}
             onPendingChange={(value) => setPendingConfiguration(value ? configuration : undefined)}
             applyIssue={deliveryIssue}

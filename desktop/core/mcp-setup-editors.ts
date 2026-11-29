@@ -11,6 +11,7 @@ import {
 import { claudeSetupAllowRules } from './instructions.js';
 
 const serverName = 'ncf_agent_interconnect';
+const codexTransportHeader = 'X-NCF-Codex-Transport';
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const own = (value: Record<string, unknown>, key: string) =>
@@ -358,7 +359,7 @@ export function codexMcpConfigurationMatches(source: string, configuration: stri
     const installed = readServer(source);
     const intended = readServer(configuration);
     if (object(intended) && object(intended.http_headers))
-      delete intended.http_headers['X-NCF-Codex-Transport'];
+      delete intended.http_headers[codexTransportHeader];
     return (
       object(installed) &&
       installed.enabled !== false &&
@@ -435,6 +436,29 @@ export function editMcpConfiguration(
           delete retained.bearer_token_env_var;
         }
         updates[serverName] = Object.assign(retained, next, { http_headers: headers });
+        // Dropping only the new header must reconstruct the complete old entry.
+        const priorHeaders = Object.assign(Object.create(null), headers);
+        delete priorHeaders[codexTransportHeader];
+        const withoutTransport = Object.assign(Object.create(null), updates[serverName], {
+          http_headers: priorHeaders,
+        });
+        const environmentHeaders = previous.env_http_headers;
+        if (
+          typeof next.http_headers[codexTransportHeader] === 'string' &&
+          isDeepStrictEqual(withoutTransport, previous) &&
+          !(
+            object(environmentHeaders) &&
+            Object.keys(environmentHeaders).some(
+              (name) => name.toLowerCase() === codexTransportHeader.toLowerCase(),
+            )
+          )
+        ) {
+          changes[0].action = 'unchanged';
+          changes.push({
+            scope: parent + '.' + serverName + '.http_headers.' + codexTransportHeader,
+            action: 'add',
+          });
+        }
       } else updates[serverName] = next;
     }
     const inbox = 'ncf_agent_interconnect_inbox';

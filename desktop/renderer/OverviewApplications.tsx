@@ -138,7 +138,12 @@ export function OverviewApplications({
           const failed = state.phase === 'failed';
           const busy = flow.busy(client);
           const configured = view.configured && !pending && !busy;
-          const ready = view.adapterReady && !pending && !failed && !busy;
+          const ready =
+            view.adapterReady &&
+            view.configurationState !== 'needs-update' &&
+            !pending &&
+            !failed &&
+            !busy;
           const action = applicationSetupAction(view, locale, busy, anyBusy);
           const status = configured
             ? copy.configuredStatus
@@ -146,8 +151,9 @@ export function OverviewApplications({
               ? setupCopy.statusUnknown
               : ready
                 ? t(locale, 'clientsConnected')
-                : view.configurationState === 'not-configured'
-                  ? setupCopy['not-configured']
+                : view.configurationState === 'not-configured' ||
+                    view.configurationState === 'needs-update'
+                  ? setupCopy[view.configurationState]
                   : active && !view.detected
                     ? setupCopy.statusUnknown
                     : copy.detected;

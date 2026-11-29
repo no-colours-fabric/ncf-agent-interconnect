@@ -37,6 +37,8 @@ const profileTargets = ['/fixture/Home/config.toml', '/fixture/Work/config.toml'
 const target = {id: 'configuration', path: '/fixture/work/config.toml'};
 const configured = ['session-delivery','manual-choice','delivery-sync'].includes(surface) ? 'configured' : 'not-configured';
 const status = {client:'codex', remembered:configured === 'configured', state:configured, files:[{...target,state:configured}]};
+const upgrade = sharedDelivery && query.has('upgrade');
+if (upgrade) { status.state = 'needs-update'; status.files[0].state = 'needs-update'; }
 if (sharedDelivery) status.codexConnectRequired = true;
 const preview = {client:'codex',planId:'fixture-plan',requiresReplacement:surface==='restart-replacement-cancel',
   files:[{...target,action:'update',changes:[]}]};
@@ -63,7 +65,7 @@ const invoke = async (method, params) => {
     }
     if (sharedDelivery || requiredDelivery) {
       if (query.get('state') === 'unavailable') return {state:'unavailable'};
-      if (status.state !== 'configured') return {state:'configuration-required'};
+      if (!upgrade && status.state !== 'configured') return {state:'configuration-required'};
       if (params.action !== 'status') {
         if (query.get('delay') === params.action) await new Promise((resolve) => {
           window.fixture.finishDelivery = resolve;
@@ -487,6 +489,45 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
   const progress = page.getByRole('progressbar', { name: 'Disabling background delivery' });
   const openDelivery = (query = '') =>
     page.goto('http://ncf-setup.test/?surface=delivery-sync' + query);
+  await openDelivery('&state=enabled&upgrade=true');
+  const upgradeRow = appSettings.getByTestId('application-row-codex');
+  await upgradeRow.getByTestId('application-connect-codex').waitFor();
+  await upgradeRow.getByText('Settings need updating', { exact: true }).waitFor();
+  assert.equal(await upgradeRow.getByTestId('application-agent-count').innerText(), '1');
+  await upgradeRow.getByTestId('application-manual-codex').click();
+  await dialogToggle.waitFor();
+  assert.equal(await dialogToggle.isChecked(), true);
+  await dialogToggle.click();
+  await dismissQueue.click();
+  assert.equal(await dialogToggle.isChecked(), false);
+  await dialogToggle.click();
+  assert.deepEqual(
+    (await deliveryCalls()).filter((c) => c.action !== 'status'),
+    [
+      { action: 'disable', profile: '/fixture/work' },
+      { action: 'enable', profile: '/fixture/work' },
+    ],
+  );
+  assert.equal(
+    await page.evaluate(() => window.fixture.calls.some((c) => c.method === 'mcpSetupApply')),
+    false,
+  );
+  await appSettings.getByTestId('mcp-apply').click();
+  await page.waitForFunction(() => window.fixture.calls.some((c) => c.method === 'mcpSetupApply'));
+  await openDelivery('&state=enabled&upgrade=true');
+  await upgradeRow.getByTestId('application-connect-codex').click();
+  await acknowledge.click();
+  const upgradeCalls = await page.evaluate(() => window.fixture.calls);
+  assert.deepEqual(
+    upgradeCalls.filter((c) => c.method === 'mcpSetupApply').map((c) => c.params),
+    [{ planId: 'fixture-plan', confirmReplace: false }],
+  );
+  assert.equal(
+    upgradeCalls.filter(
+      (c) => c.method === 'desktopSessionDelivery' && c.params.action !== 'status',
+    ).length,
+    0,
+  );
   for (const width of [560, 1280]) {
     await page.setViewportSize({ width, height: 1000 });
     await openDelivery();
