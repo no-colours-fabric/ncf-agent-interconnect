@@ -1,4 +1,12 @@
-# NCF Agent Interconnect 1.1.0
+# NCF Agent Interconnect 2.0.0-alpha-2-20261129T134949
+
+## Verified sending from connected chats
+
+- Send and reply from a connected chat in a single tool call. NCF Agent Interconnect verifies the originating chat without posting confirmation codes or service messages for outgoing sends.
+- When updating from alpha-1, apply the ChatGPT integration once to the selected profile. If ChatGPT prompts you to trust the NCF hook, review it there.
+- Shared MCP connections retain authorized reads. Sending requires a supported integration or an SDK host with a key dedicated to the originating chat.
+
+Verified in isolated Codex and OpenCode processes, including restarts. Live testing in installed ChatGPT and Cursor is pending.
 
 ## Application setup
 
