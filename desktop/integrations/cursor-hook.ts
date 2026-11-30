@@ -38,23 +38,33 @@ async function descriptor(filename: string): Promise<z.infer<typeof descriptorSc
   return parsed;
 }
 
+// Use only fixed stage names and HTTP status codes in the native hook log.
+class CursorHookFailure extends Error {}
+
+async function readHookSecret(nodeFile: string) {
+  try {
+    const value = await readFile(path.join(path.dirname(nodeFile), 'cursor-send.key'), 'utf8');
+    return z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .parse(JSON.parse(value));
+  } catch {
+    throw new CursorHookFailure('hook key unavailable or invalid');
+  }
+}
+
 async function post(
   nodeFile: string,
   route: string,
   body: unknown,
   timeout?: number,
 ): Promise<Record<string, unknown>> {
-  const node = await descriptor(nodeFile);
+  const node = await descriptor(nodeFile).catch(() => {
+    throw new CursorHookFailure('node descriptor unavailable or invalid');
+  });
   const hookSecret =
     route === '/integrations/cursor/context' || route === '/integrations/cursor/send'
-      ? z
-          .string()
-          .regex(/^[0-9a-f]{64}$/)
-          .parse(
-            JSON.parse(
-              await readFile(path.join(path.dirname(nodeFile), 'cursor-send.key'), 'utf8'),
-            ),
-          )
+      ? await readHookSecret(nodeFile)
       : undefined;
   const url = new URL(route, node.url);
   return new Promise<Record<string, unknown>>((resolve, reject) => {
@@ -79,12 +89,13 @@ async function post(
         });
         response.on('error', reject);
         response.on('end', () => {
-          if (response.statusCode !== 200) reject(new Error('Cursor hook request failed'));
+          if (response.statusCode !== 200)
+            reject(new CursorHookFailure('HTTP ' + response.statusCode));
           else {
             try {
               resolve(JSON.parse(result || '{}') as Record<string, unknown>);
-            } catch (error) {
-              reject(error);
+            } catch {
+              reject(new CursorHookFailure('invalid node response'));
             }
           }
         });
@@ -202,7 +213,19 @@ export async function runCursorHook(
           isError: outcome.isError === true,
         },
       };
-    } catch {
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      const reason =
+        error instanceof CursorHookFailure
+          ? error.message
+          : code === 'ABORT_ERR'
+            ? 'local request deadline'
+            : code === 'ECONNREFUSED'
+              ? 'connection refused'
+              : code === 'ECONNRESET'
+                ? 'connection reset'
+                : 'local request failed';
+      process.stderr.write(`NCF Cursor ${event}: ${reason}\n`);
       if (before)
         return {
           permission: 'deny',

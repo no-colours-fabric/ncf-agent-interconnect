@@ -444,3 +444,14 @@ test('legacy queued envelopes preserve uppercase message IDs and reply linkage a
     /reply address must match|different content/,
   );
 });
+
+test('idle and presence events do not aggregate completed message histories', async (t) => {
+  const service = await fixture(t);
+  for (let i = 0; i < 38; i++) service.connect({ nickname: 'Client ' + i, client: 'Fixture' });
+  const list = t.mock.method(service.store, 'list');
+  for (let i = 0; i < 38; i++) {
+    service.adapters.emit('change');
+    service.adapters.emit('idle');
+  }
+  assert.equal(list.mock.callCount(), 0);
+});

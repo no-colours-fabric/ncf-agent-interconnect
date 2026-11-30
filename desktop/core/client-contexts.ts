@@ -297,13 +297,7 @@ export class ClientContexts {
         candidate.kind === 'cursor-hook' && candidate.sessionId === input.conversationId,
     );
     if (!profile) return {};
-    const bound = this.service.store
-      .list()
-      .some(
-        (agent) =>
-          agent.binding?.adapterId === profile.id && agent.binding.chatId === input.conversationId,
-      );
-    if (!bound) return {};
+    if (!this.service.store.bindingForChat('Cursor', input.conversationId, profile.id)) return {};
     const adapter = this.cursorAdapter(profile);
     if (input.event === 'beforeSubmitPrompt') {
       if (input.admissionId) adapter.acknowledge(input.admissionId);

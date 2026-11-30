@@ -102,6 +102,7 @@ export class AgentStore {
       CREATE TABLE IF NOT EXISTS transfers (id TEXT PRIMARY KEY, key TEXT NOT NULL, generation INTEGER NOT NULL, requester TEXT NOT NULL, details TEXT NOT NULL, expires INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'transfer');
       CREATE TABLE IF NOT EXISTS messages (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, local_key TEXT NOT NULL, direction TEXT NOT NULL, envelope TEXT NOT NULL, state TEXT NOT NULL, error TEXT, UNIQUE(id,direction));
       CREATE INDEX IF NOT EXISTS inbox ON messages(local_key,state,sequence);
+      CREATE INDEX IF NOT EXISTS message_summary ON messages(local_key,direction,state,json_extract(envelope,'$.createdAt'));
       CREATE TABLE IF NOT EXISTS cleared_messages (id TEXT NOT NULL, direction TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(id,direction));
       CREATE TABLE IF NOT EXISTS file_cleanup (message_id TEXT PRIMARY KEY, files TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS timeline (cursor INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT NOT NULL, direction TEXT NOT NULL, UNIQUE(message_id,direction));
@@ -616,16 +617,40 @@ export class AgentStore {
       throw new Error('The transfer request expired. Reconnect.');
     return JSON.parse(String(row.details)) as { client: string; chatId: string; adapterId: string };
   }
+  boundMailboxes() {
+    const rows = this.db
+      .prepare(
+        `SELECT a.key,a.nickname,a.binding,EXISTS(SELECT 1 FROM messages m
+       WHERE m.local_key=a.key AND m.direction='in' AND m.state='ready') AS unread
+       FROM agents a WHERE a.binding IS NOT NULL ORDER BY a.nickname`,
+      )
+      .all() as Row[];
+    return rows.map((row) => ({
+      key: String(row.key),
+      nickname: String(row.nickname),
+      binding: JSON.parse(String(row.binding)) as Binding,
+      unread: Boolean(row.unread),
+    }));
+  }
+  totalUnread(): number {
+    const row = this.db
+      .prepare(
+        `SELECT SUM((SELECT COUNT(*) FROM messages m WHERE m.local_key=a.key
+       AND m.direction='in' AND m.state='ready')) AS unread FROM agents a`,
+      )
+      .get();
+    return Number(row?.unread ?? 0);
+  }
   list(): AgentIdentity[] {
     return (
       this.db
         .prepare(
-          `SELECT c.*,COUNT(m.id) AS message_count,
+          `SELECT c.*,COUNT(m.local_key) AS message_count,
            SUM(CASE WHEN m.direction='in' AND m.state='ready' THEN 1 ELSE 0 END) AS unread,
            SUM(CASE WHEN m.direction='in' THEN 1 ELSE 0 END) AS incoming_count,
            SUM(CASE WHEN m.direction='out' THEN 1 ELSE 0 END) AS outgoing_count,
            MAX(json_extract(m.envelope,'$.createdAt')) AS last_message_at
-           FROM agents c LEFT JOIN messages m ON m.local_key=c.key GROUP BY c.key ORDER BY c.nickname`,
+           FROM agents c LEFT JOIN messages m INDEXED BY message_summary ON m.local_key=c.key GROUP BY c.key ORDER BY c.nickname`,
         )
         .all() as Row[]
     ).map((r) => ({

@@ -186,3 +186,48 @@ test('received file copies preserve extension and cannot corrupt the immutable t
   assert.equal(await files.hash(recovered), attachment.id);
   await assert.rejects(() => files.snapshot(path.join(os.tmpdir(), '..', 'outside.txt')));
 });
+
+test('delivery mailboxes and the tray follow current receipts and bindings across restart', async (t) => {
+  const f = await fixture(t);
+  const sender = f.store.connect(bind('Source'));
+  const receiver = f.store.connect(bind('Receiver'));
+  if (sender.status !== 'connected' || receiver.status !== 'connected') throw new Error();
+  const node = randomUUID();
+  const message = { ...envelope('Receiver'), fromNickname: 'Source', fromNode: node, toNode: node };
+  const verify = () => {
+    const agents = f.store.list();
+    assert.equal(
+      f.store.totalUnread(),
+      agents.reduce((sum, agent) => sum + agent.unread, 0),
+    );
+    assert.deepEqual(
+      f.store.boundMailboxes(),
+      agents
+        .filter((a) => a.binding)
+        .map(({ key, nickname, binding, unread }) => ({
+          key,
+          nickname,
+          binding,
+          unread: unread > 0,
+        })),
+    );
+  };
+  f.store.insert(message, 'out');
+  f.store.insert(message, 'in');
+  verify();
+  f.store.ready(message.id);
+  assert.equal(f.store.totalUnread(), 1);
+  verify();
+  f.reopen();
+  verify();
+  f.store.recordDelivery(receiver.binding.connectionId, [message.id]);
+  assert.equal(f.store.totalUnread(), 0);
+  verify();
+  const pending = envelope('Receiver');
+  f.store.insert(pending, 'in');
+  f.store.ready(pending.id);
+  f.store.disconnect(receiver.binding.connectionId);
+  verify();
+  assert.equal(f.store.totalUnread(), 1);
+  assert.equal(f.store.boundMailboxes().length, 1);
+});

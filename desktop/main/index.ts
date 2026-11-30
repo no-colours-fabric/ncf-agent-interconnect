@@ -60,6 +60,7 @@ let window: BrowserWindow | null = null,
   tray: Tray | null = null,
   service: NodeService | null = null,
   quitting = false;
+let trayRunning: boolean | undefined;
 let opening: Promise<void> | null = null;
 let pairingApprovalWindow: PairingApprovalWindow | undefined;
 let acknowledgeInstallationRestart: (() => Promise<void>) | null = null;
@@ -211,10 +212,17 @@ else {
           })
           .catch(() => {});
       }
+      let presentationPending = false;
       service.on('change', () => {
         pairingApprovalWindow?.sync();
-        updateTray();
-        window?.webContents.send('interconnect:change');
+        if (presentationPending) return;
+        presentationPending = true;
+        setImmediate(() => {
+          presentationPending = false;
+          if (quitting) return;
+          updateTray();
+          window?.webContents.send('interconnect:change');
+        });
       });
       if (process.platform === 'darwin' && !alternateUserData) {
         const stopWatching = watchMacChatLaunches(app.getAppPath(), () =>
@@ -247,21 +255,23 @@ else {
 }
 function updateTray(): void {
   if (quitting || !service || !tray) return;
-  const state = service.snapshot(),
-    unread = state.agents.reduce((sum, c) => sum + c.unread, 0);
+  const running = service.running;
+  const unread = service.store.totalUnread();
   tray.setToolTip(
-    `NCF Agent Interconnect — ${state.running ? 'running' : 'stopped'}${unread ? `, new messages: ${unread}` : ''}`,
+    `NCF Agent Interconnect — ${running ? 'running' : 'stopped'}${unread ? `, new messages: ${unread}` : ''}`,
   );
+  if (trayRunning === running) return;
+  trayRunning = running;
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: state.running ? 'Node running' : 'Node stopped', enabled: false },
+      { label: running ? 'Node running' : 'Node stopped', enabled: false },
       { label: 'Open app', click: () => show() },
       { label: 'Settings and MCP setup', click: () => show('settings') },
       {
-        label: state.running ? 'Stop messaging' : 'Start messaging',
+        label: running ? 'Stop messaging' : 'Start messaging',
         click: () => {
           void service!
-            .userCall(state.running ? 'stop' : 'start')
+            .userCall(running ? 'stop' : 'start')
             .catch((e) => dialog.showErrorBox('Messaging node', (e as Error).message));
         },
       },

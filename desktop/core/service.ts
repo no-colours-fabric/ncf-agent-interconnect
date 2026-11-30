@@ -959,12 +959,10 @@ export class NodeService extends EventEmitter {
   }
   private refreshPresence(): void {
     if (!this.store || !this.network) return;
+    const adapters = new Map(this.adapters.states().map((state) => [state.id, state]));
     const changed = this.presence.update(
-      this.store.list().flatMap((agent) => {
-        if (!agent.binding) return [];
-        const adapter = this.adapters
-          .states()
-          .find((value) => value.id === agent.binding!.adapterId);
+      this.store.boundMailboxes().map((agent) => {
+        const adapter = adapters.get(agent.binding.adapterId);
         const application = agentApplicationSchema.safeParse(adapter?.kind).data;
         const cursor = adapter?.kind === 'cursor-hook';
         const adapterInstance = cursor ? this.adapters.get(agent.binding.adapterId) : undefined;
@@ -977,19 +975,17 @@ export class NodeService extends EventEmitter {
           adapter?.state === 'ready' &&
           adapter.capabilities.wakeIdle &&
           (!cursor || cursorActive === true);
-        return [
-          {
-            nickname: agent.nickname,
-            ...(application ? { application } : {}),
-            availability: online ? ('online' as const) : ('unknown' as const),
-            delivery:
-              adapter?.kind === 'claude-code' || !online
-                ? ('unknown' as const)
-                : automatic
-                  ? ('automatic' as const)
-                  : ('mcp' as const),
-          },
-        ];
+        return {
+          nickname: agent.nickname,
+          ...(application ? { application } : {}),
+          availability: online ? ('online' as const) : ('unknown' as const),
+          delivery:
+            adapter?.kind === 'claude-code' || !online
+              ? ('unknown' as const)
+              : automatic
+                ? ('automatic' as const)
+                : ('mcp' as const),
+        };
       }),
     );
     if (!changed) return;
@@ -3904,7 +3900,7 @@ export class NodeService extends EventEmitter {
       this.jobs.add(job);
       void job.finally(() => this.jobs.delete(job));
     }
-    const identities = this.store.list();
+    const identities = this.store.boundMailboxes();
     const active = new Map(identities.map((identity) => [identity.key, identity.binding]));
     for (const [key, snapshot] of this.claudeDispatchSnapshots) {
       const binding = active.get(key);
@@ -3920,7 +3916,6 @@ export class NodeService extends EventEmitter {
         this.claudeDispatchSnapshots.delete(key);
     }
     for (const identity of identities) {
-      if (!identity.binding) continue;
       const binding = identity.binding,
         dispatchKey = identity.key + ':' + identity.binding.connectionId,
         adapter = this.adapters.get(binding.adapterId);
@@ -3973,6 +3968,7 @@ export class NodeService extends EventEmitter {
         for (const attempt of this.store.pendingCodexQueueDeliveries(binding.connectionId))
           this.observeCodexProjection(adapter, attempt);
       }
+      if (!identity.unread && !(adapter instanceof ClaudeCodeAdapter)) continue;
       if (adapter instanceof ClaudeCodeAdapter && !adapter.nativeIncomingAvailable) {
         // No content stream can take this mailbox. A bounded private lookup
         // records waiting without materializing files or censusing the backlog.

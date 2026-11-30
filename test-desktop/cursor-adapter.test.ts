@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -387,6 +387,27 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
       .permission,
     'deny',
   );
+  // A rejected installation credential is distinguishable from a deadline in
+  // the native log; neither credentials nor the message body enter that log.
+  const staleFolder = path.join(directory, 'stale-hook');
+  await mkdir(staleFolder);
+  const staleFile = path.join(staleFolder, 'node.json');
+  await copyFile(nodeFile, staleFile);
+  await writeFile(path.join(staleFolder, 'cursor-send.key'), JSON.stringify('a'.repeat(64)));
+  const log = t.mock.method(process.stderr, 'write', () => true);
+  try {
+    const denied = await runCursorHook(staleFile, 'beforeMCPExecution', {
+      ...sendEvent(conversationId, direct),
+      command: realCommand.replace(nodeFile, staleFile),
+    });
+    assert.equal(denied.permission, 'deny');
+    assert.deepEqual(
+      log.mock.calls.map((call) => call.arguments[0]),
+      ['NCF Cursor beforeMCPExecution: HTTP 403\n'],
+    );
+  } finally {
+    log.mock.restore();
+  }
   const unknownId = randomUUID();
   const unknown = await cycle(randomUUID(), { ...direct, id: unknownId });
   assert.equal(unknown.data.status, 'send_chat_unbound');
