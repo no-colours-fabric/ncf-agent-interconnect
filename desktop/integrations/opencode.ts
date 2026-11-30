@@ -230,6 +230,19 @@ export const NCFAgentInterconnect = async (context: Context, options?: { descrip
       ...(rename ? { rename } : {}),
       ...(sendHash ? { sendHash } : {}),
     });
+  const restoringChats = new Map<string, Promise<void>>();
+  const restoreChat = (id: string) => {
+    const current = restoringChats.get(id);
+    if (current) return current;
+    const work = (async () => {
+      await sessionGet(id);
+      if (stopped) return;
+      sessions.add(id);
+      await register(id);
+    })().finally(() => restoringChats.delete(id));
+    restoringChats.set(id, work);
+    return work;
+  };
   const restore = (): Promise<void> => {
     if (!restoring)
       restoring = (async () => {
@@ -239,10 +252,7 @@ export const NCFAgentInterconnect = async (context: Context, options?: { descrip
         for (const id of result.sessions ?? []) {
           if (stopped) return;
           try {
-            await sessionGet(id);
-            if (stopped) return;
-            sessions.add(id);
-            await register(id);
+            await restoreChat(id);
           } catch (error) {
             // Deleted/foreign chats stay untouched. A temporary host/API failure
             // must not silently finish recovery or prevent other chats restoring.
@@ -263,6 +273,7 @@ export const NCFAgentInterconnect = async (context: Context, options?: { descrip
     stopped = true;
     clearTimeout(retry);
     await restoring?.catch(() => {});
+    await Promise.allSettled(restoringChats.values());
     await nodeCall('/integrations/opencode/release', { instanceId }).catch(() => {});
     for (const response of streams) response.end();
     server.closeAllConnections();
@@ -276,6 +287,17 @@ export const NCFAgentInterconnect = async (context: Context, options?: { descrip
       if (input.tool === 'ncf_agent_interconnect_agent_send') {
         delete output.args.ncfSendProof;
         await sessionGet(input.sessionID);
+        if (!sessions.has(input.sessionID)) {
+          const saved = await register();
+          if (!saved.sessions?.includes(input.sessionID))
+            throw new Error(
+              'No message was sent. Connect this OpenCode chat with the name chosen by its owner.',
+            );
+          await restoreChat(input.sessionID);
+        } else {
+          await restoringChats.get(input.sessionID);
+        }
+        if (stopped) throw new Error('No message was sent. Send from the running OpenCode chat.');
         const result = await register(input.sessionID, undefined, sendInputHash(output.args));
         if (!result.contextToken)
           throw new Error('The OpenCode plugin could not verify this send.');

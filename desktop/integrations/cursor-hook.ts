@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
-import { sendInputHash } from './send-hash.js';
+import { cursorSendPending, sendInputSchema } from '../shared/send-input.js';
 import path from 'node:path';
+import { nativeMessageId } from './send-hash.js';
 import { request } from 'node:http';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
 
 const descriptorSchema = z
@@ -10,7 +11,7 @@ const descriptorSchema = z
   .strict();
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const contextTool =
-  /^(?:MCP:)?(?:(?:ncf_agent_interconnect[:_])?(agent_connect)|ncf_agent_interconnect[:_](agent_rename|agent_send))$/;
+  /^(?:MCP:)?(?:(?:ncf_agent_interconnect[:_])?(agent_connect)|ncf_agent_interconnect[:_](agent_rename))$/;
 
 async function input(): Promise<Record<string, unknown>> {
   let value = '';
@@ -45,7 +46,7 @@ async function post(
 ): Promise<Record<string, unknown>> {
   const node = await descriptor(nodeFile);
   const hookSecret =
-    route === '/integrations/cursor/context'
+    route === '/integrations/cursor/context' || route === '/integrations/cursor/send'
       ? z
           .string()
           .regex(/^[0-9a-f]{64}$/)
@@ -131,6 +132,100 @@ export async function runCursorHook(
   const conversationId = raw.conversation_id ?? raw.session_id;
   if (typeof conversationId !== 'string')
     return event === 'beforeSubmitPrompt' ? { continue: true } : {};
+  if (event === 'beforeMCPExecution' || event === 'postToolUse') {
+    const before = event === 'beforeMCPExecution';
+    const ignore = before ? { permission: 'allow' } : {};
+    const tool = String(raw.tool_name ?? '').replace(/^MCP:/, '');
+    if (
+      ![
+        'agent_send',
+        'ncf_agent_interconnect_agent_send',
+        'ncf_agent_interconnect:agent_send',
+      ].includes(tool)
+    )
+      return ignore;
+    if (before) {
+      const bridge = fileURLToPath(
+        new URL('./cursor' + path.extname(fileURLToPath(import.meta.url)), import.meta.url),
+      );
+      const command = [process.execPath, bridge, '--node-file', nodeFile].join(' ');
+      if (
+        !['ncf_agent_interconnect', 'user-ncf_agent_interconnect'].includes(
+          String(raw.mcp_server_name),
+        ) ||
+        raw.command !== command ||
+        raw.url ||
+        raw.mcp_server_url
+      )
+        return ignore;
+    } else {
+      const output = toolInput(raw.tool_output);
+      if (
+        !output ||
+        output.isError !== true ||
+        !Array.isArray(output.content) ||
+        output.content.length !== 1 ||
+        output.content[0]?.type !== 'text' ||
+        output.content[0]?.text !== cursorSendPending
+      )
+        return {};
+    }
+    const args = toolInput(raw.tool_input);
+    const parsed = sendInputSchema.safeParse(args);
+    if (!parsed.success || typeof raw.tool_use_id !== 'string' || !raw.tool_use_id.length) {
+      if (!before) return {};
+      return {
+        permission: 'deny',
+        user_message:
+          args && Object.hasOwn(args, 'connectionId')
+            ? 'No message was sent. Call agent_send again without connectionId.'
+            : 'No message was sent. Check the agent_send arguments and Cursor integration.',
+      };
+    }
+    try {
+      const outcome = await post(
+        nodeFile,
+        '/integrations/cursor/send',
+        {
+          event,
+          conversationId,
+          callId: raw.tool_use_id,
+          args: parsed.data,
+        },
+        before ? 10000 : 55000,
+      );
+      if (before) return { permission: 'allow' };
+      if (!outcome.result) return {};
+      return {
+        updated_mcp_tool_output: {
+          content: [{ type: 'text', text: JSON.stringify(outcome.result) }],
+          isError: outcome.isError === true,
+        },
+      };
+    } catch {
+      if (before)
+        return {
+          permission: 'deny',
+          user_message:
+            'No message was sent. Check that NCF Agent Interconnect is running and Cursor setup is applied.',
+        };
+      const id = parsed.data.id ?? nativeMessageId('cursor-send', conversationId, raw.tool_use_id);
+      return {
+        updated_mcp_tool_output: {
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text:
+                'The result of sending message ' +
+                id +
+                ' is unknown. Check outgoing history before another send.',
+            },
+          ],
+        },
+      };
+    }
+  }
   if (event === 'preToolUse') {
     const toolName = typeof raw.tool_name === 'string' ? raw.tool_name : '';
     const args = toolInput(raw.tool_input);
@@ -145,7 +240,6 @@ export async function runCursorHook(
           conversationId,
           workspaceRoots: Array.isArray(raw.workspace_roots) ? raw.workspace_roots : [],
           toolName: operation,
-          ...(operation === 'agent_send' && { sendHash: sendInputHash(args) }),
           ...(operation === 'agent_rename'
             ? { rename: { connectionId: args.connectionId, nickname: args.nickname } }
             : {}),
@@ -153,14 +247,8 @@ export async function runCursorHook(
         10000,
       );
       const contextToken = z.uuid().parse(ticket.contextToken);
-      if (operation === 'agent_send')
-        return { permission: 'allow', updated_input: { ...args, ncfSendProof: contextToken } };
       return { permission: 'allow', updated_input: { ...args, contextToken } };
     } catch {
-      if (operation === 'agent_send') {
-        const { ncfSendProof: _discarded, ...input } = args;
-        return { permission: 'allow', updated_input: input };
-      }
       if (operation === 'agent_rename') {
         const { contextToken: _discarded, ...input } = args;
         return { permission: 'allow', updated_input: input };

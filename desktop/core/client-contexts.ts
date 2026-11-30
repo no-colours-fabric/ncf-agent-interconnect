@@ -1,4 +1,7 @@
-import { SendChatRequired } from './mcp-agent-guidance.js';
+import { nativeMessageId, sendInputHash } from '../integrations/send-hash.js';
+import { sendInputSchema } from '../shared/send-input.js';
+import { changedSender, sendFromChat } from './chat-send.js';
+import { agentToolFailure, presentAgentResult, SendChatRequired } from './mcp-agent-guidance.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { NodeService } from './service.js';
@@ -42,6 +45,14 @@ const cursorContext = z
       .optional(),
   })
   .strict();
+const cursorSendEvent = z
+  .object({
+    event: z.enum(['beforeMCPExecution', 'postToolUse']),
+    conversationId: z.uuid(),
+    callId: z.string().min(1).max(512),
+    args: sendInputSchema,
+  })
+  .strict();
 const cursorHook = z
   .object({
     event: z.enum(['beforeSubmitPrompt', 'stop', 'sessionEnd']),
@@ -75,6 +86,70 @@ export class ClientContexts {
       incarnation: string;
     }
   >();
+  private readonly cursorCalls = new Map<
+    string,
+    {
+      token: string;
+      hash: string;
+      expires: number;
+      current?: () => boolean;
+      result?: ReturnType<typeof sendFromChat>;
+    }
+  >();
+
+  // Cursor supplies the same native call ID before and after running the actual MCP server.
+  // The ordinary tool arguments and the bridge response each carry no sender authority.
+  async cursorSend(raw: unknown) {
+    const input = cursorSendEvent.parse(raw);
+    const id = nativeMessageId('cursor-send', input.conversationId, input.callId);
+    const hash = sendInputHash(input.args);
+    const now = Date.now();
+    for (const [key, value] of this.cursorCalls)
+      if (value.expires <= now) this.cursorCalls.delete(key);
+    const pending = this.cursorCalls.get(id);
+    if (input.event === 'beforeMCPExecution') {
+      if (pending && pending.hash === hash) return { prepared: true };
+      if (!this.service.integrationsReady || pending || this.cursorCalls.size >= 512)
+        throw changedSender();
+      const profile = this.service.settings.value.adapters.find(
+        (p) => p.kind === 'cursor-hook' && p.sessionId === input.conversationId,
+      );
+      const ticket = this.issueSend(
+        { client: 'Cursor', chatId: input.conversationId },
+        profile,
+        hash,
+      );
+      this.cursorCalls.set(id, { token: ticket.contextToken, hash, expires: now + 60_000 });
+      return { prepared: true };
+    }
+    if (!pending) return {};
+    try {
+      if (pending.hash !== hash) throw changedSender();
+      const verify = () => {
+        if (pending.expires <= Date.now() || !pending.current?.()) throw changedSender();
+      };
+      if (!pending.result) {
+        const native = this.consumeSend(pending.token, 'Cursor', hash);
+        if (!native) throw changedSender();
+        pending.current = native.current;
+        const profile = this.service.settings.value.adapters.find(
+          (p) => p.id === native.context.adapterId,
+        );
+        const binding = this.service.chatSender('Cursor', input.conversationId, profile);
+        pending.result = sendFromChat(
+          this.service,
+          binding,
+          { ...input.args, id: input.args.id ?? id },
+          verify,
+        );
+      }
+      const result = await pending.result;
+      verify();
+      return { result: presentAgentResult('agent_send', result) };
+    } catch (error) {
+      return { result: agentToolFailure('agent_send', error, input.args, true), isError: true };
+    }
+  }
   private setup: Promise<unknown> = Promise.resolve();
   constructor(private readonly service: NodeService) {}
   /** A one-use ticket for context that the node has already verified itself. */
@@ -171,16 +246,6 @@ export class ClientContexts {
     if (!this.service.integrationsReady)
       throw new Error('The node is not ready to accept connections');
     const input = cursorContext.parse(raw);
-    if (input.toolName === 'agent_send' && input.sendHash && !input.rename) {
-      const profile = this.service.settings.value.adapters.find(
-        (p) => p.kind === 'cursor-hook' && p.sessionId === input.conversationId,
-      );
-      return this.issueSend(
-        { client: 'Cursor', chatId: input.conversationId },
-        profile,
-        input.sendHash,
-      );
-    }
     if (input.sendHash) throw new Error('Invalid Cursor send context');
     if (input.toolName === 'agent_rename' && input.rename) {
       const profile = this.service.settings.value.adapters.find(
@@ -478,5 +543,6 @@ export class ClientContexts {
   clear(): void {
     this.tickets.clear();
     this.sendTickets.clear();
+    this.cursorCalls.clear();
   }
 }

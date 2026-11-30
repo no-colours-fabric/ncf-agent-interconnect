@@ -1,3 +1,4 @@
+import { sendInputSchema } from '../shared/send-input.js';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { McpServer, type ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -287,7 +288,14 @@ export function createAgentMcp(
       name,
       {
         description: describeAgentTool(name, description),
-        inputSchema: z.object(inputSchema).strict(),
+        inputSchema: z.strictObject(inputSchema, {
+          error: (issue) =>
+            name === 'agent_send' &&
+            issue.code === 'unrecognized_keys' &&
+            issue.keys?.includes('connectionId')
+              ? 'Unrecognized key "connectionId". No message was sent. Retry the same agent_send without connectionId. The integration identifies this chat.'
+              : undefined,
+        }),
         annotations: { readOnlyHint, destructiveHint, openWorldHint: !readOnlyHint },
       },
       callback as ToolCallback<z.ZodObject<T>>,
@@ -501,25 +509,7 @@ export function createAgentMcp(
   register(
     'agent_send',
     'Durably queue text and permitted local files for the explicit recipientNode UUID and recipientNickname. Get node UUIDs from node_peers. The local UUID explicitly selects a local mailbox, even before its chat connects. A configured offline peer keeps its remote queue; no local fallback occurs. accepted means saved, not received by the agent; delivery reports queued, accepted_by_node or received_by_agent. attachmentTransfer peer_size_limit means the message remains queued because the destination cannot accept its attachment size. For replies, use replyRef from Reply-To instead of the address fields, or copy all parameters from legacy Reply-To JSON. Reuse the message UUID only for identical retries. Use attachment_stage for a file created solely for transfer. NCF cannot clean up sources outside an issued slot. If you created a temporary source elsewhere, delete it yourself only after agent_history reports received_by_agent and you no longer need it for a retry. Preserve ordinary files. This chat must still be connected as the sending agent.',
-    {
-      recipientNode: z
-        .uuid()
-        .describe('Explicit local or configured remote node UUID; required without replyRef.')
-        .optional(),
-      recipientNickname: nicknameSchema
-        .describe('User-chosen nickname of the recipient agent.')
-        .optional(),
-      replyRef: z
-        .string()
-        .describe(
-          'Short Reply-To reference from an incoming message. Use instead of all address fields.',
-        )
-        .optional(),
-      text: z.string().min(1).max(65536),
-      id: z.uuid().optional(),
-      replyTo: z.uuid().nullable().optional(),
-      files: z.array(z.string()).max(16).default([]),
-    },
+    sendInputSchema.shape,
     false,
     async (args, extra) => {
       const host = { client: mcp.server.getClientVersion()?.name ?? '', meta: extra._meta };
@@ -850,6 +840,7 @@ export class McpEndpoint {
         '/integrations/aionui/context',
         '/integrations/codex/send',
         '/integrations/cursor/context',
+        '/integrations/cursor/send',
         '/integrations/cursor/hook',
       ].includes(req.url ?? '') &&
       req.method === 'POST'
@@ -858,7 +849,12 @@ export class McpEndpoint {
       const chunks: Buffer[] = [];
       for await (const chunk of req) {
         size += (chunk as Buffer).length;
-        if (size > (req.url === '/integrations/codex/send' ? 1024 * 1024 : 16384)) {
+        if (
+          size >
+          (req.url === '/integrations/codex/send' || req.url === '/integrations/cursor/send'
+            ? 1024 * 1024
+            : 16384)
+        ) {
           reject(413, 'Request too large');
           return;
         }
@@ -883,10 +879,16 @@ export class McpEndpoint {
         return;
       }
       if (
-        req.url === '/integrations/cursor/context' &&
+        (req.url === '/integrations/cursor/context' || req.url === '/integrations/cursor/send') &&
         !secretMatches(req.headers['x-ncf-cursor-hook'], this.service.cursorHookSecret)
       ) {
         reject(403, 'The installed Cursor hook is required to verify this send.');
+        return;
+      }
+      if (req.url === '/integrations/cursor/send') {
+        const result = await this.service.contexts.cursorSend(body);
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(result));
         return;
       }
       if (req.url!.startsWith('/integrations/claude/') && !this.service.integrationsReady) {

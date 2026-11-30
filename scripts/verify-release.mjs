@@ -287,7 +287,7 @@ try {
   assert.deepEqual(cursorConfig.args, [cursorBridge, '--node-file', cursorNodeFile]);
   assert.deepEqual(cursorConfig.env, expectedCursorEnvironment);
   const hookConfiguration = JSON.parse(cursorInstructions.managedFiles.find(file => file.id === 'cursor-plugin-hooks').content);
-  assert.deepEqual(Object.keys(hookConfiguration.hooks).sort(), ['beforeSubmitPrompt', 'preToolUse', 'sessionEnd', 'stop']);
+  assert.deepEqual(Object.keys(hookConfiguration.hooks).sort(), ['beforeMCPExecution', 'beforeSubmitPrompt', 'postToolUse', 'preToolUse', 'sessionEnd', 'stop']);
   assert.ok(hookConfiguration.hooks.stop[0].command.includes(cursorHook));
   const coldEnvironment = { ...process.env, ...cursorConfig.env };
   // Cursor IDE resolves missing AionUi environment references to empty strings.
@@ -352,6 +352,21 @@ try {
   assert.ok(Number.isInteger(restoredCursorTransport.pid));
   assert.notEqual(restoredCursorTransport.pid, previousCursorPid);
   await restoredCursor.listTools();
+  const nativeCall = randomUUID();
+  const cursorReply = { replyRef: followup.followup_message.match(/replyRef="(r[0-9a-z]+)"/)[1], text: 'Cursor reply — Ё / Ω' };
+  const before = await invokeCursorHook('beforeMCPExecution', {conversation_id:conversationId, tool_name:'agent_send', tool_input:JSON.stringify(cursorReply), tool_use_id:nativeCall, mcp_server_name:'user-ncf_agent_interconnect', command:[cursorConfig.command,...cursorConfig.args].join(' ')});
+  assert.equal(before.permission, 'allow');
+  const wire = await restoredCursor.callTool({name:'agent_send',arguments:cursorReply});
+  const nativeResult = await invokeCursorHook('postToolUse', {conversation_id:conversationId, tool_name:'MCP:agent_send', tool_input:cursorReply, tool_use_id:nativeCall, tool_output:JSON.stringify({content:wire.content,isError:wire.isError})});
+  const visible = nativeResult.updated_mcp_tool_output;
+  assert.equal(visible.isError, false);
+  const receipt = JSON.parse(visible.content[0].text);
+  assert.equal(receipt.accepted, true);
+  const outgoing = cursorService.store.get(receipt.id,'out').envelope;
+  assert.equal(outgoing.replyTo, cursorMessage.id);
+  assert.equal(outgoing.fromNickname, 'Package Cursor');
+  assert.equal(outgoing.text, cursorReply.text);
+
   const restoredCursorMessage = await cursorService.send({ connectionId: cursorSender.binding.connectionId, recipientNode: cursorService.settings.value.nodeId, recipientNickname: 'Package Cursor', text: 'Cursor backlog after persisted restart 漢字' });
   assert.equal(cursorService.store.get(restoredCursorMessage.id, 'in').state, 'ready');
   await invokeCursorHook('beforeSubmitPrompt', { conversation_id: conversationId, prompt: 'Continue the current task.' });
@@ -425,7 +440,9 @@ try {
   assert.equal(v2Lines.slice(4).join(String.fromCharCode(10)), ['', 'Packaged v2 full input 漢字', '', 'Reply-To "Package V2 sender": ' + v2ReplyRef, 'Use agent_send(replyRef="' + v2ReplyRef + '", text) to reply.'].join(String.fromCharCode(10)));
   const v2Reply = await v2Client.callTool({ name: 'agent_send', arguments: { replyRef: v2ReplyRef, text: 'Packaged v2 reply' }, _meta: { 'ai.opencode/sessionID': v2Session } }); assert.ok(!v2Reply.isError);
   const codexPackage = await verifyCodexPackage();
-  console.log(JSON.stringify({ ...codexPackage, electron: process.versions.electron, node: process.versions.node, installedPlugin: true, nicknameOnlyConnect: true, explicitRecipientNode: true, fullReplyAddress: true, compactReplyReference: true, exactLocalDelivery: true, directMessageBody: true, automaticReceipt: true, coldHostStartup: true, savedChatRestoredWithoutUi: true, originalBindingPreserved: true, packagedCursorBridge: true, packagedCursorHook: true, cursorExactContext: true, cursorCorrelatedAdmission: true, cursorReceiptAfterCallbackOnly: true, cursorPersistedRestartRecovery: true, cursorRecoveryWithoutConnectOrRead: true, cursorRecoveringUntilStop: true, cursorRestoredWaitDiscoverable: true, cursorEndedWaitUnavailable: true, cursorOwnAsar: true, openCodeV2OwnAsar: true, openCodeV2InstalledPlugin: true, openCodeV2CommittedProjectionSynthetic: true, openCodeV2PinnedContractFixture: '2.3.0', openCodeV2LiveClientTested: false, mcpToolCount: tools.tools.length, independentOfCheckout: true, liveAgentsContacted: false, nativeUiTested: false }));
+  console.log(JSON.stringify({ ...codexPackage, electron: process.versions.electron, node: process.versions.node, installedPlugin: true, nicknameOnlyConnect: true, explicitRecipientNode: true, fullReplyAddress: true, compactReplyReference: true, exactLocalDelivery: true, directMessageBody: true, automaticReceipt: true, coldHostStartup: true, savedChatRestoredWithoutUi: true, originalBindingPreserved: true, packagedCursorBridge: true, packagedCursorHook: true, cursorExactContext: true, cursorCorrelatedAdmission: true, cursorReceiptAfterCallbackOnly: true, cursorPersistedRestartRecovery: true, cursorRecoveryWithoutConnectOrRead: true, cursorRecoveringUntilStop: true, cursorRestoredWaitDiscoverable: true, cursorEndedWaitUnavailable: true, cursorOwnAsar: true,
+    cursorSenderAfterRestartSynthetic: true,
+    cursorLiveClientTested: false, openCodeV2OwnAsar: true, openCodeV2InstalledPlugin: true, openCodeV2CommittedProjectionSynthetic: true, openCodeV2PinnedContractFixture: '2.3.0', openCodeV2LiveClientTested: false, mcpToolCount: tools.tools.length, independentOfCheckout: true, liveAgentsContacted: false, nativeUiTested: false }));
 } finally {
   if (v2Cleanup) await v2Cleanup();
   if (host) await host.event({ event: { type: 'server.instance.disposed' } });

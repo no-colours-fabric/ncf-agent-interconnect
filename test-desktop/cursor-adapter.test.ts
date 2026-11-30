@@ -83,7 +83,9 @@ test('Cursor plugin commands use the installed Electron runtime on macOS and Win
   const contextualTool = new RegExp(macHooks.hooks.preToolUse[0].matcher);
   assert.ok(contextualTool.test('MCP:ncf_agent_interconnect_agent_connect'));
   assert.ok(contextualTool.test('MCP:ncf_agent_interconnect_agent_rename'));
-  assert.ok(contextualTool.test('MCP:ncf_agent_interconnect_agent_send'));
+  assert.ok(!contextualTool.test('MCP:agent_send'));
+  assert.ok(new RegExp(macHooks.hooks.beforeMCPExecution[0].matcher).test('MCP:agent_send'));
+  assert.ok(new RegExp(macHooks.hooks.postToolUse[0].matcher).test('MCP:agent_send'));
   assert.match(macHooks.hooks.beforeSubmitPrompt[0].command, /^ELECTRON_RUN_AS_NODE=1 /);
   assert.match(macHooks.hooks.beforeSubmitPrompt[0].command, /owner'\\''s Mac/);
 });
@@ -336,34 +338,86 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
     recipientNickname: 'Recipient',
     text: 'One Cursor reply',
   };
-  const sendHook = await runCursorHook(nodeFile, 'preToolUse', {
-    conversation_id: conversationId,
-    tool_name: 'MCP:ncf_agent_interconnect_agent_send',
-    tool_input: direct,
+  const target = configuration.mcpServers.ncf_agent_interconnect;
+  const realCommand = [target.command, ...target.args].join(' ');
+  const sendEvent = (chat: string, args: Record<string, unknown>, call = randomUUID()) => ({
+    conversation_id: chat,
+    tool_name: 'agent_send',
+    tool_use_id: call,
+    tool_input: JSON.stringify(args),
+    mcp_server_name: 'user-ncf_agent_interconnect',
+    command: realCommand,
   });
-  assert.ok((await client.callTool({ name: 'agent_send', arguments: direct })).isError);
-  const unknownId = randomUUID();
-  const unknownHook = await runCursorHook(nodeFile, 'preToolUse', {
-    conversation_id: randomUUID(),
-    tool_name: 'MCP:ncf_agent_interconnect_agent_send',
-    tool_input: { ...direct, id: unknownId },
-  });
-  const unknown = await client.callTool({
-    name: 'agent_send',
-    arguments: unknownHook.updated_input as Record<string, unknown>,
-  });
-  assert.equal((unknown.structuredContent as { status: string }).status, 'send_chat_unbound');
-  assert.match(JSON.stringify(unknown.structuredContent), /agent_connect/);
-  assert.equal(service.store.get(unknownId, 'out'), undefined);
-  const sentByHook = await client.callTool({
-    name: 'agent_send',
-    arguments: sendHook.updated_input as Record<string, unknown>,
-  });
-  assert.ok(!sentByHook.isError, JSON.stringify(sentByHook));
+  const finish = async (event: ReturnType<typeof sendEvent>) => {
+    const reported = await client.callTool({
+      name: 'agent_send',
+      arguments: JSON.parse(event.tool_input),
+    });
+    const post = await runCursorHook(nodeFile, 'postToolUse', {
+      conversation_id: event.conversation_id,
+      tool_name: 'MCP:agent_send',
+      tool_use_id: event.tool_use_id,
+      tool_input: JSON.parse(event.tool_input),
+      tool_output: JSON.stringify({ content: reported.content, isError: reported.isError }),
+    });
+    const result = post.updated_mcp_tool_output as
+      { content: { text: string }[]; isError: boolean } | undefined;
+    return result && { isError: result.isError, data: JSON.parse(result.content[0].text) };
+  };
+  const prepare = (event: ReturnType<typeof sendEvent>) =>
+    runCursorHook(nodeFile, 'beforeMCPExecution', event);
+  const cycle = async (chat: string, args: Record<string, unknown>) => {
+    const event = sendEvent(chat, args);
+    assert.equal((await prepare(event)).permission, 'allow');
+    const result = await finish(event);
+    assert.ok(result);
+    return result;
+  };
+  for (const changed of [
+    { mcp_server_name: 'foreign' },
+    { command: 'other' },
+    { mcp_server_url: 'http://localhost:4321' },
+  ]) {
+    const event = { ...sendEvent(conversationId, direct), ...changed };
+    assert.equal((await prepare(event)).permission, 'allow');
+    assert.equal(await finish(event), undefined);
+  }
   assert.equal(
-    service.store.get(String((sentByHook.structuredContent as { id: string }).id), 'out')?.envelope
-      .fromNickname,
-    'Курсор',
+    (await prepare(sendEvent(conversationId, { ...direct, connectionId: randomUUID() })))
+      .permission,
+    'deny',
+  );
+  const unknownId = randomUUID();
+  const unknown = await cycle(randomUUID(), { ...direct, id: unknownId });
+  assert.equal(unknown.data.status, 'send_chat_unbound');
+  assert.equal(service.store.get(unknownId, 'out'), undefined);
+  const secondChat = randomUUID();
+  const secondConnect = await runCursorHook(nodeFile, 'preToolUse', {
+    conversation_id: secondChat,
+    tool_name: 'MCP:agent_connect',
+    tool_input: { nickname: 'Cursor Two' },
+  });
+  assert.ok(
+    !(
+      await client.callTool({
+        name: 'agent_connect',
+        arguments: secondConnect.updated_input as Record<string, unknown>,
+      })
+    ).isError,
+  );
+  const events = [sendEvent(conversationId, direct), sendEvent(secondChat, direct)];
+  await Promise.all(events.map(prepare));
+  const [two, one] = await Promise.all([finish(events[1]), finish(events[0])]);
+  assert.equal(service.store.get(one!.data.id, 'out')?.envelope.fromNickname, 'Курсор');
+  assert.equal(service.store.get(two!.data.id, 'out')?.envelope.fromNickname, 'Cursor Two');
+  assert.notEqual(one!.data.id, two!.data.id);
+  assert.deepEqual(await finish(events[0]), one);
+  const altered = sendEvent(conversationId, direct);
+  await prepare(altered);
+  assert.equal(
+    (await finish({ ...altered, tool_input: JSON.stringify({ ...direct, text: 'changed' }) }))?.data
+      .status,
+    'send_chat_changed',
   );
   const reused = await client.callTool({
     name: 'agent_connect',
@@ -406,10 +460,15 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
   assert.equal((await rename({ ...subject, nickname: 'Changed request' })).isError, true);
   assert.equal((await rename(subject)).isError, true);
   assert.equal(service.store.assertOwner(connectionId).nickname, 'Курсор');
+  const interruptedId = randomUUID();
+  const interrupted = sendEvent(conversationId, { ...direct, id: interruptedId });
+  await prepare(interrupted);
   const staleProof = await renameHook(conversationId);
   const profile = service.settings.value.adapters.find((a) => a.id === body.binding.adapterId)!;
   await service.installAdapter({ ...profile, workspace: path.join(directory, 'moved-workspace') });
   assert.equal((await rename(staleProof)).isError, true);
+  assert.equal((await finish(interrupted))?.data.status, 'send_chat_changed');
+  assert.equal(service.store.get(interruptedId, 'out'), undefined);
   await service.installAdapter(profile);
   const renameProof = await renameHook(conversationId);
   assert.deepEqual((await rename(renameProof)).structuredContent, {
@@ -548,17 +607,9 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
   assert.deepEqual(service.store.sourceStamp('Курсор-ревьюер'), originalStamp);
 
   const afterRestart = async (text: string) => {
-    const hook = await runCursorHook(nodeFile, 'preToolUse', {
-      conversation_id: conversationId,
-      tool_name: 'MCP:ncf_agent_interconnect_agent_send',
-      tool_input: { ...direct, text },
-    });
-    const result = await client.callTool({
-      name: 'agent_send',
-      arguments: hook.updated_input as Record<string, unknown>,
-    });
-    assert.equal(result.isError, undefined, JSON.stringify(result));
-    const row = service.store.get((result.structuredContent as { id: string }).id, 'out');
+    const result = await cycle(conversationId, { ...direct, text });
+    assert.equal(result.isError, false);
+    const row = service.store.get(result.data.id, 'out');
     assert.equal(row?.envelope.fromNickname, 'Курсор-ревьюер');
     assert.doesNotMatch(JSON.stringify(result), /sendReceipt|contextToken|ncfSendProof/);
   };

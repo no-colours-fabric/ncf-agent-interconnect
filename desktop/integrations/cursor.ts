@@ -1,4 +1,5 @@
 import { mcpTransportIdentity } from './mcp-generation.js';
+import { cursorSendPending } from '../shared/send-input.js';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -111,7 +112,10 @@ export async function startCursorBridge(nodeFile: string): Promise<{ close: () =
     }
   });
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    let submitted = false;
+    // The native hook completes this call after Cursor confirms which server actually ran.
+    // Until then, keep the result inconclusive even if a hook is missing or interrupted.
+    if (request.params.name === 'agent_send')
+      return { isError: true, content: [{ type: 'text', text: cursorSendPending }] };
     try {
       if (
         (request.params.name === 'agent_connect' || request.params.name === 'agent_rename') &&
@@ -121,7 +125,6 @@ export async function startCursorBridge(nodeFile: string): Promise<{ close: () =
           'Cursor did not provide the current chat. Check that the NCF Agent Interconnect Cursor plugin is enabled, then send the request again.',
         );
       const client = await connect();
-      submitted = true;
       return await client.callTool(request.params);
     } catch (error) {
       const previous = remote;
@@ -131,9 +134,7 @@ export async function startCursorBridge(nodeFile: string): Promise<{ close: () =
       const message =
         error instanceof Error && error.message.startsWith('Cursor did not provide')
           ? error.message
-          : !submitted || request.params.name !== 'agent_send'
-            ? 'Reconnect the Cursor MCP integration to the local NCF Agent Interconnect node.'
-            : 'The send was submitted and its result is unknown. Check outgoing history before another send.';
+          : 'Reconnect the Cursor MCP integration to the local NCF Agent Interconnect node.';
       return { isError: true, content: [{ type: 'text', text: message }] };
     }
   });

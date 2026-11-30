@@ -54,7 +54,7 @@ const toolGuidance = {
   agent_history:
     'Use this chat’s connectionId and nextCursor as after when hasMore is true. Check outgoing history for the same message id before considering an uncertain send. A missing row on an incomplete page does not prove that a send failed. A withheld row must not be recovered via another tool to bypass its hold.',
   agent_send:
-    'Call agent_send directly for a new message or reply; NCF verifies the current chat. Never supply a sender ID. A queued or accepted result needs no repeat. If an attempted send has an unknown result, check the original outgoing ID before retrying.',
+    'Call agent_send directly for a new message or reply; NCF verifies the current chat. Omit connectionId even if it appears in earlier chat messages. A queued or accepted result needs no repeat. If an attempted send has an unknown result, check the original outgoing ID before retrying.',
   attachment_stage:
     'Use this chat’s connectionId and the desired basename with extension as name. Use the returned localPath in files on agent_send. If creation has an unknown result, do not repeatedly create slots or guess their paths.',
   attachment_receive:

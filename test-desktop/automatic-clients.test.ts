@@ -142,12 +142,66 @@ test('OpenCode v1 binds a send to a single native hook invocation', async (t) =>
     (await f.client.callTool({ name: 'agent_send', arguments: { ...proof, text: 'Changed' } }))
       .isError,
   );
+  const stale = await f.client.callTool({
+    name: 'agent_send',
+    arguments: { ...(await hook()), connectionId: owner.binding.connectionId },
+  });
+  assert.ok(stale.isError);
+  assert.match(JSON.stringify(stale.content), /No message was sent.*without connectionId/);
+  assert.equal(f.service.store.get(args.id, 'out'), undefined);
   const fresh = await hook();
   const result = await f.client.callTool({ name: 'agent_send', arguments: fresh });
   assert.ok(!result.isError, JSON.stringify(result));
   assert.ok((await f.client.callTool({ name: 'agent_send', arguments: fresh })).isError);
   assert.equal(f.service.store.get(args.id, 'out')?.envelope.fromNickname, owner.nickname);
 });
+test('OpenCode v1 first send during host restoration uses the saved binding', async (t) => {
+  const f = await fixture(t);
+  const original = connected(await f.connect('ses_first', 'First sender')).binding;
+  let signalRestore!: () => void, resumeRestore!: () => void;
+  const reached = new Promise<void>((resolve) => {
+    signalRestore = resolve;
+  });
+  const resumed = new Promise<void>((resolve) => {
+    resumeRestore = resolve;
+  });
+  const registration = f.service.contexts.registerOpenCode.bind(f.service.contexts);
+  t.mock.method(f.service.contexts, 'registerOpenCode', async (raw: unknown) => {
+    const request = raw as { sessionId?: string; sendHash?: string };
+    if (request.sessionId === 'ses_first' && !request.sendHash) {
+      signalRestore();
+      await resumed;
+    }
+    return registration(raw);
+  });
+  await f.restartHost();
+  await reached;
+  const args = {
+    id: randomUUID(),
+    recipientNode: f.service.settings.value.nodeId,
+    recipientNickname: 'Recipient',
+    text: 'First message Ω',
+  };
+  const out = { args: { ...args } as Record<string, unknown> };
+  const send = f.host['tool.execute.before'](
+    { tool: 'ncf_agent_interconnect_agent_send', sessionID: 'ses_first' },
+    out,
+  ).then(() => f.client.callTool({ name: 'agent_send', arguments: out.args }));
+  // Keep the old host released until the new host's restore is allowed to commit.
+  const premature = await Promise.race([
+    send.then(() => true),
+    new Promise<false>((resolve) => setTimeout(() => resolve(false), 100)),
+  ]).finally(resumeRestore);
+  assert.equal(premature, false);
+  const receipt = await send;
+  assert.ok(!receipt.isError, JSON.stringify(receipt));
+  assert.equal(f.service.store.get(args.id, 'out')?.envelope.fromNickname, 'First sender');
+  assert.deepEqual(
+    f.service.store.bindingForChat('OpenCode', 'ses_first', original.adapterId),
+    original,
+  );
+});
+
 test('OpenCode v1 hook authorizes renaming only the exact bound native chat', async (t) => {
   const f = await fixture(t);
   const a = connected(await f.connect('ses_first', 'Old v1 name'));

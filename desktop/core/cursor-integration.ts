@@ -100,9 +100,19 @@ export function cursorIntegration(
                 preToolUse: [
                   {
                     command: command('preToolUse'),
-                    matcher: 'MCP:.*agent_(connect|rename|send)$',
+                    matcher: 'MCP:.*agent_(connect|rename)$',
                     timeout: 15,
                   },
+                ],
+                beforeMCPExecution: [
+                  {
+                    command: command('beforeMCPExecution'),
+                    matcher: 'MCP:.*agent_send$',
+                    timeout: 15,
+                  },
+                ],
+                postToolUse: [
+                  { command: command('postToolUse'), matcher: 'MCP:.*agent_send$', timeout: 60 },
                 ],
                 beforeSubmitPrompt: [{ command: command('beforeSubmitPrompt'), timeout: 10 }],
                 stop: [
