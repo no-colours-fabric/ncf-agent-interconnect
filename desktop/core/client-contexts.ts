@@ -57,7 +57,10 @@ const cursorHook = z
   .object({
     event: z.enum(['beforeSubmitPrompt', 'stop', 'sessionEnd']),
     conversationId: z.uuid(),
-    admissionId: z.uuid().optional(),
+    promptHash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
     status: z.enum(['completed', 'aborted', 'error']).optional(),
   })
   .strict();
@@ -300,8 +303,7 @@ export class ClientContexts {
     if (!this.service.store.bindingForChat('Cursor', input.conversationId, profile.id)) return {};
     const adapter = this.cursorAdapter(profile);
     if (input.event === 'beforeSubmitPrompt') {
-      if (input.admissionId) adapter.acknowledge(input.admissionId);
-      else adapter.recover();
+      if (!adapter.acknowledge(input.promptHash)) adapter.recover();
       return {};
     }
     if (input.event === 'sessionEnd') {

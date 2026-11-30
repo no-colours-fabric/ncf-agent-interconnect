@@ -879,10 +879,12 @@ export class McpEndpoint {
         return;
       }
       if (
-        (req.url === '/integrations/cursor/context' || req.url === '/integrations/cursor/send') &&
+        (req.url === '/integrations/cursor/context' ||
+          req.url === '/integrations/cursor/send' ||
+          req.url === '/integrations/cursor/hook') &&
         !secretMatches(req.headers['x-ncf-cursor-hook'], this.service.cursorHookSecret)
       ) {
-        reject(403, 'The installed Cursor hook is required to verify this send.');
+        reject(403, 'The installed Cursor hook is required.');
         return;
       }
       if (req.url === '/integrations/cursor/send') {

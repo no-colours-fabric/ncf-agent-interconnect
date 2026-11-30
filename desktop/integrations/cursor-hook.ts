@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { cursorSendPending, sendInputSchema } from '../shared/send-input.js';
 import path from 'node:path';
@@ -9,7 +10,6 @@ import { z } from 'zod';
 const descriptorSchema = z
   .object({ url: z.url(), token: z.string().regex(/^[a-f0-9]{64}$/) })
   .strict();
-const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const contextTool =
   /^(?:MCP:)?(?:(?:ncf_agent_interconnect[:_])?(agent_connect)|ncf_agent_interconnect[:_](agent_rename))$/;
 
@@ -62,10 +62,7 @@ async function post(
   const node = await descriptor(nodeFile).catch(() => {
     throw new CursorHookFailure('node descriptor unavailable or invalid');
   });
-  const hookSecret =
-    route === '/integrations/cursor/context' || route === '/integrations/cursor/send'
-      ? await readHookSecret(nodeFile)
-      : undefined;
+  const hookSecret = await readHookSecret(nodeFile);
   const url = new URL(route, node.url);
   return new Promise<Record<string, unknown>>((resolve, reject) => {
     const client = request(
@@ -74,7 +71,7 @@ async function post(
         method: 'POST',
         headers: {
           authorization: 'Bearer ' + node.token,
-          ...(hookSecret && { 'x-ncf-cursor-hook': hookSecret }),
+          'x-ncf-cursor-hook': hookSecret,
           'content-type': 'application/json',
         },
         ...(timeout ? { signal: AbortSignal.timeout(timeout) } : {}),
@@ -282,13 +279,10 @@ export async function runCursorHook(
   const base = { event, conversationId };
   if (event === 'beforeSubmitPrompt') {
     const prompt = typeof raw.prompt === 'string' ? raw.prompt : '';
-    const admission = prompt.match(new RegExp(`\\n\\nNCF-Admission-ID: (${uuid})\\s*$`, 'i'));
-    await post(
-      nodeFile,
-      '/integrations/cursor/hook',
-      { ...base, ...(admission ? { admissionId: admission[1] } : {}) },
-      5000,
-    ).catch(() => {});
+    const promptHash = createHash('sha256').update(prompt).digest('hex');
+    await post(nodeFile, '/integrations/cursor/hook', { ...base, promptHash }, 5000).catch(
+      () => {},
+    );
     return { continue: true };
   }
   if (event === 'sessionEnd') {

@@ -1,3 +1,4 @@
+import { contentHash } from '../desktop/core/delivery-attempt.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -201,19 +202,44 @@ test('Cursor hook adapter admits only the matching exact-chat follow-up confirma
   };
   const delivery = adapter.deliver(exact);
   const output = await wait;
-  assert.match(output.followup_message!, /^R-0011 Cursor body\n\nNCF-Admission-ID: /);
+  assert.equal(output.followup_message, 'R-0011 Cursor body');
   assert.equal(presentationCalls, 1);
-  const admissionId = output.followup_message!.match(/NCF-Admission-ID: ([0-9a-f-]+)/)![1];
-  adapter.acknowledge(randomUUID());
+  const promptHash = contentHash(output.followup_message!);
+  assert.equal(adapter.acknowledge(contentHash(output.followup_message + 'x')), false);
   let settled = false;
   void delivery.then(() => {
     settled = true;
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(settled, false);
-  adapter.acknowledge(admissionId);
+  adapter.acknowledge(promptHash);
   assert.equal((await delivery).state, 'admitted');
   assert.ok(idle >= 2);
+  await adapter.stop();
+});
+
+test('Cursor distinguishes identical user text by its existing Reply-To and ignores an old callback', async () => {
+  const adapter = new CursorHookAdapter(
+    { id: randomUUID(), label: 'Cursor', kind: 'cursor-hook', sessionId: conversationId },
+    () => {},
+    () => {},
+  );
+  await adapter.start();
+  const first = event();
+  const second = { ...event(), replyRef: 'r4' };
+  const wait = () => adapter.wait('completed', new AbortController().signal);
+  const ready = wait();
+  const delivery = adapter.deliver(first);
+  const previous = (await ready).followup_message!;
+  assert.equal(adapter.acknowledge(contentHash(previous)), true);
+  assert.equal((await delivery).state, 'admitted');
+  const next = wait();
+  const nextDelivery = adapter.deliver(second);
+  const nextText = (await next).followup_message!;
+  assert.notEqual(nextText, previous);
+  assert.equal(adapter.acknowledge(contentHash(previous)), true);
+  assert.equal(adapter.acknowledge(contentHash(nextText)), true);
+  assert.equal((await nextDelivery).state, 'admitted');
   await adapter.stop();
 });
 
@@ -233,9 +259,9 @@ test('Cursor admission is revoked when the binding moves before native submissio
   const wait = adapter.wait('completed', new AbortController().signal);
   const delivery = adapter.deliver(event(() => current));
   const output = await wait;
-  const admissionId = output.followup_message!.match(/NCF-Admission-ID: ([0-9a-f-]+)/)![1];
+  const promptHash = contentHash(output.followup_message!);
   current = false;
-  adapter.acknowledge(admissionId);
+  adapter.acknowledge(promptHash);
   assert.equal((await delivery).state, 'revoked');
   await adapter.stop();
 });
@@ -512,6 +538,22 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
     text: 'Первое сообщение',
   });
   const firstPrompt = await firstWait;
+  assert.doesNotMatch(String(firstPrompt.followup_message), /NCF-Admission-ID/);
+  const forged = await fetch(new URL('/integrations/cursor/hook', service.snapshot().mcpUrl), {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + service.settings.value.localToken,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      event: 'beforeSubmitPrompt',
+      conversationId,
+      promptHash: contentHash(String(firstPrompt.followup_message)),
+    }),
+  });
+  assert.equal(forged.status, 403);
+  assert.notEqual(service.store.get(first.id, 'in')?.state, 'processed');
+
   assert.match(String(firstPrompt.followup_message), /Первое сообщение/);
   await runCursorHook(nodeFile, 'beforeSubmitPrompt', {
     conversation_id: randomUUID(),

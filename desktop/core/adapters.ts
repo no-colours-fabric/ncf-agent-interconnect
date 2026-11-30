@@ -1,6 +1,6 @@
 import { agentReplyInstruction } from './agent-reply-instruction.js';
 import { EventEmitter } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { contentHash } from './delivery-attempt.js';
 import type {
   AdapterProfile,
   AdapterState,
@@ -132,7 +132,7 @@ type CursorWaiter = {
   resolve: (value: CursorHookResponse) => void;
 };
 type CursorAdmission = {
-  id: string;
+  promptHash: string;
   isCurrent?: () => boolean;
   resolve: (value: Admission) => void;
   timer: NodeJS.Timeout;
@@ -144,6 +144,7 @@ export class CursorHookAdapter implements AgentAdapter {
   private state: AdapterState;
   private waiter?: CursorWaiter;
   private admission?: CursorAdmission;
+  private lastConfirmedPrompt?: string;
   private stopped = false;
   constructor(
     readonly profile: AdapterProfile,
@@ -193,16 +194,19 @@ export class CursorHookAdapter implements AgentAdapter {
     this.state.error = null;
     if (changed || wasActive) this.changed();
   }
-  acknowledge(admissionId?: string): void {
-    if (!admissionId || this.admission?.id !== admissionId) return;
+  acknowledge(promptHash?: string): boolean {
+    if (!promptHash) return false;
+    if (this.admission?.promptHash !== promptHash) return this.lastConfirmedPrompt === promptHash;
     this.activate();
     const admission = this.admission;
     this.admission = undefined;
     clearTimeout(admission.timer);
+    this.lastConfirmedPrompt = promptHash;
     admission.resolve(
       admission.isCurrent && !admission.isCurrent() ? { state: 'revoked' } : { state: 'admitted' },
     );
     this.idle();
+    return true;
   }
   wait(status: string | undefined, signal: AbortSignal): Promise<CursorHookResponse> {
     if (status !== 'completed' || this.stopped || signal.aborted) {
@@ -258,13 +262,13 @@ export class CursorHookAdapter implements AgentAdapter {
     const waiter = this.waiter;
     this.waiter = undefined;
     this.changed();
-    const admissionId = randomUUID();
-    const text = `${agentMessageText(input)}\n\nNCF-Admission-ID: ${admissionId}`;
+    const text = agentMessageText(input);
+    const promptHash = contentHash(text);
     const response = { followup_message: text };
     const representation = JSON.stringify(response);
     return new Promise<Admission>((resolve) => {
       const timer = setTimeout(() => {
-        if (this.admission?.id !== admissionId) return;
+        if (this.admission?.promptHash !== promptHash) return;
         this.admission = undefined;
         resolve({
           state: 'uncertain',
@@ -272,7 +276,7 @@ export class CursorHookAdapter implements AgentAdapter {
         });
       }, 30000);
       timer.unref();
-      this.admission = { id: admissionId, isCurrent: input.isCurrent, resolve, timer };
+      this.admission = { promptHash, isCurrent: input.isCurrent, resolve, timer };
       try {
         input.beforeRelease?.(representation);
       } catch (error) {

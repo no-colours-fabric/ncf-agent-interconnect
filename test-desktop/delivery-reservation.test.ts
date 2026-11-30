@@ -1,3 +1,4 @@
+import { contentHash } from '../desktop/core/delivery-attempt.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -495,7 +496,7 @@ for (const deny of [false, true])
     } else {
       assert.deepEqual(JSON.parse(representation), followup);
       assert.match(followup.followup_message!, /Gate body 漢字/);
-      adapter.acknowledge(followup.followup_message!.match(/NCF-Admission-ID: (.*)$/)![1]);
+      adapter.acknowledge(contentHash(followup.followup_message!));
       assert.equal((await delivery).state, 'admitted');
     }
     assert.equal(gates, 1);
