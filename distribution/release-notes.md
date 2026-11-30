@@ -1,6 +1,10 @@
-# NCF Agent Interconnect 2.0.0-alpha-6-20261130T120546
+# NCF Agent Interconnect 2.0.0-alpha-7-20261130T130015
 
 ## Mac test build
+
+- Chat delivery stays responsive while many connected chats report activity. Cursor records a short diagnostic in its hook log if it cannot prepare an outgoing message.
+
+## Earlier Mac test builds
 
 - In **Applications → Cursor → Manual setup**, apply the updated integration and restart Cursor. A connected chat can send and reply when Cursor identifies the local NCF tool. If the sender cannot be verified, no outgoing message is saved.
 - OpenCode v1 can finish restoring a previously connected chat when its first send arrives during startup.

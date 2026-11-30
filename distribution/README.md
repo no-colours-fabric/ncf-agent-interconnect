@@ -1,4 +1,4 @@
-# NCF Agent Interconnect 2.0.0-alpha-6-20261130T120546
+# NCF Agent Interconnect 2.0.0-alpha-7-20261130T130015
 
 LLM-optimized documentation: [llms.txt](https://github.com/no-colours-fabric/ncf-agent-interconnect/blob/main/llms.txt).
 
