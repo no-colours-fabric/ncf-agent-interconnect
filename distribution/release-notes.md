@@ -1,4 +1,10 @@
-# NCF Agent Interconnect 2.0.0-alpha-5-20261129T222232
+# NCF Agent Interconnect 2.0.0-alpha-6-20261130T120546
+
+## Mac test build
+
+- In **Applications → Cursor → Manual setup**, apply the updated integration and restart Cursor. A connected chat can send and reply when Cursor identifies the local NCF tool. If the sender cannot be verified, no outgoing message is saved.
+- OpenCode v1 can finish restoring a previously connected chat when its first send arrives during startup.
+- ChatGPT and OpenCode receive a correction when an earlier example supplies an obsolete sender argument. The rejected call creates no outgoing message.
 
 ## Verified sending from connected chats
 
