@@ -28,6 +28,7 @@ import { useApplicationDiscovery } from ${JSON.stringify(path.join(root, 'deskto
 const query = new URLSearchParams(location.search);
 const surface = query.get('surface');
 const sharedDelivery = surface === 'delivery-sync';
+const layout = query.has('layout');
 const requiredDelivery = surface === 'delivery-required';
 const windowsDelivery = query.get('platform') === 'win32';
 const calls = [];
@@ -112,7 +113,7 @@ const invoke = async (method, params) => {
 const flow = new ApplicationSetupFlow(invoke);
 window.fixture.snapshot=flow.getSnapshot;
 const cursor={client:'cursor',state:'missing',remembered:false,files:[]};
-const bound = sharedDelivery ? {
+const bound = sharedDelivery && !query.has('unbound') ? {
   adapters:[{id:'fixture-adapter',kind:'codex-desktop',state:'ready',error:null,
     capabilities:{wakeIdle:true,exactSession:true},lastOwnerVerifiedAt:'2026-11-22T00:00:00.000Z'}],
   agents:[{key:'fixture-agent',nickname:'Fixture',unread:0,binding:{adapterId:'fixture-adapter'}}],
@@ -121,9 +122,9 @@ const props = {flow, invoke, locale:'en', snapshot:bound,
   statuses:{statuses:{codex:status,...(restartFixture?{cursor}:{})},errors:{},refreshAll:async()=>{}},
   discovery:{busy:false,failed:false,offers:['codex'],snapshot:{
     platform:windowsDelivery||['restart-unsupported','restart-backend'].includes(surface)?'win32':'darwin',
-    applications:[{client:'codex',status:'detected'},...(restartFixture?[{client:'cursor',status:'detected'}]:[])],
+    applications:[{client:'codex',status:'detected'},...(restartFixture || layout ? [{client:'cursor',status:'detected'}] : [])],
     chatgptCompatibility:{status:'unknown',version:
-      surface==='restart-profile'||sharedDelivery||requiredDelivery
+      surface==='restart-profile'||sharedDelivery||requiredDelivery||layout
         ? query.get('version') === 'unknown' ? undefined : query.get('version') ?? '26.1120.50957'
         : '26.1111.71704'},
     offers:['codex']},refresh:async()=>{},acknowledge:async()=>{}},
@@ -148,7 +149,7 @@ function Fixture({discovery=props.discovery}) {
   const confirm = <ApplicationSetupConfirmation flow={flow} locale="en"/>;
   const overview = <OverviewApplications {...props} discovery={discovery} states={states}/>;
   const applications = <McpSetup client="codex" onClientChange={()=>{}} invoke={invoke} discovery={discovery} setupFlow={flow} setupStatuses={props.statuses} snapshot={props.snapshot}/>;
-  if (sharedDelivery || requiredDelivery) return <><section data-testid="delivery-overview">{overview}</section>
+  if (sharedDelivery || requiredDelivery) return <><section data-testid="delivery-overview" style={layout ? {width:744} : undefined}>{overview}</section>
     <section data-testid="delivery-applications">{applications}</section>
     {query.get('mirror')==='true' && <section data-testid="delivery-manual">
       <CodexSetupDialog invoke={invoke} inline messages={mcpSetupEnglish} chatDelivery={flow.chatDelivery}/>
@@ -491,7 +492,78 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
   const progress = page.getByRole('progressbar', { name: 'Disabling background delivery' });
   const openDelivery = (query = '') =>
     page.goto('http://ncf-setup.test/?surface=delivery-sync' + query);
-  await openDelivery('&state=enabled&upgrade=true');
+  async function cardWidths(grid, card, columns, span) {
+    const { gridWidth, cardWidth, gap } = await card.evaluate((element) => ({
+      gridWidth: element.parentElement.getBoundingClientRect().width,
+      cardWidth: element.getBoundingClientRect().width,
+      gap: Number.parseFloat(getComputedStyle(element.parentElement).columnGap),
+    }));
+    const track = (gridWidth - (columns - 1) * gap) / columns;
+    const expected = span * track + (span - 1) * gap;
+    assert.ok(
+      Math.abs(cardWidth - expected) < 1,
+      JSON.stringify({ gridWidth, cardWidth, expected }),
+    );
+    const cursor = grid.getByTestId('overview-application-cursor');
+    if (await cursor.count()) {
+      const size = await cursor.boundingBox();
+      assert.ok(Math.abs(size.width - track) < 1, JSON.stringify({ cursor: size.width, track }));
+    }
+  }
+
+  const overviewGrid = page.getByTestId('overview-applications-grid');
+  for (const [label, query, hookWarning, deliveryWarning] of [
+    ['hook only', '&state=enabled&hook=review', true, false],
+    ['delivery only', '&hook=trusted', false, true],
+    ['both', '&hook=disabled', true, true],
+    ['neither', '&state=enabled&hook=trusted', false, false],
+    ['hook status unknown', '&state=enabled&hook=unknown&unbound', true, false],
+  ]) {
+    await openDelivery('&layout' + query);
+    await overviewCard.waitFor();
+    await page.waitForFunction(() =>
+      window.fixture.calls.some((call) => call.method === 'desktopSessionDelivery'),
+    );
+    await overviewCard
+      .getByTestId('codex-send-permission')
+      .waitFor({ state: hookWarning ? 'visible' : 'hidden' });
+    await overviewWarning.waitFor({ state: deliveryWarning ? 'visible' : 'hidden' });
+    for (const [width, columns] of [
+      [359, 1],
+      [360, 2],
+      [743, 2],
+      [744, 3],
+      [912, 4],
+      [1056, 6],
+    ]) {
+      await summary.evaluate((element, width) => (element.style.width = width + 'px'), width);
+      await cardWidths(
+        overviewGrid,
+        overviewCard,
+        columns,
+        columns >= 3 && (hookWarning || deliveryWarning) ? 2 : 1,
+      );
+    }
+    process.stdout.write('Overview layout: ' + label + ' passed at 1/2/3/4/6 columns.\n');
+  }
+
+  const startupGrid = page.getByTestId('startup-application-grid');
+  const startupCard = page.getByTestId('startup-application-codex');
+  for (const [state, span] of [
+    ['ready', 2],
+    ['enabled', 1],
+  ]) {
+    await page.setViewportSize({ width: 1100, height: 840 });
+    await page.goto('http://ncf-setup.test/?surface=startup&layout&state=' + state);
+    await startupCard
+      .getByTestId(warning)
+      .waitFor({ state: state === 'ready' ? 'visible' : 'hidden' });
+    await cardWidths(startupGrid, startupCard, 4, span);
+    await page.setViewportSize({ width: 640, height: 840 });
+    await cardWidths(startupGrid, startupCard, 2, 1);
+    process.stdout.write('Startup layout: ' + state + ' passed at 2/4 columns.\n');
+  }
+  await page.setViewportSize({ width: 1024, height: 840 });
   const permissions = appSettings.getByTestId('codex-send-permission');
   await openDelivery('&state=enabled&hook=review');
   await permissions.getByText(/choose Trust/).waitFor();

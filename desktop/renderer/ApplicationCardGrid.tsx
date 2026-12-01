@@ -13,7 +13,7 @@ export function ApplicationCardGrid({ children, testId }: { children: ReactNode;
           },
           '@container (min-width: 744px)': {
             '--application-card-width': 'calc((100% - 32px) / 3)',
-            '& > [data-compatibility-warning="true"]': {
+            '& > [data-compatibility-warning="true"], & > :has([data-chatgpt-hook-warning])': {
               flexBasis: 'calc(var(--application-card-width) * 2 + 16px)',
             },
           },

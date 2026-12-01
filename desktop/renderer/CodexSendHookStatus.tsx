@@ -32,7 +32,11 @@ export function CodexSendHookStatus({
       </Typography>
     );
   return (
-    <Alert severity={state === 'unknown' ? 'info' : 'warning'} data-testid="codex-send-permission">
+    <Alert
+      severity={state === 'unknown' ? 'info' : 'warning'}
+      data-testid="codex-send-permission"
+      data-chatgpt-hook-warning=""
+    >
       {copy[state]}
       <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', mt: 1 }}>
         <Button
