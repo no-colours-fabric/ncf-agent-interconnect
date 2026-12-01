@@ -54,6 +54,8 @@ export interface McpSetupApplyResult {
     error?: string;
   }[];
   error?: string;
+  /** ChatGPT's selected file changed before Apply created any backup or wrote any file. */
+  failureReason?: 'stale-configuration';
   warning?: string;
   cursorPermission?: CursorPermissionSetup;
 }

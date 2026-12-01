@@ -407,8 +407,9 @@ function ClientSetupDialog({
     [client, invoke, providedFlow],
   );
   const copy = applicationSetupMessages(locale);
-  const [replaceConfirmed, setReplaceConfirmed] = useState(false);
+  const [confirmedPlanId, setConfirmedPlanId] = useState<string>();
   const state = useSyncExternalStore(flow.subscribe, flow.getSnapshot, flow.getSnapshot);
+  const replaceConfirmed = !!state.preview && state.preview.planId === confirmedPlanId;
   const result: McpSetupApplyResult | undefined =
     state.result ?? (state.verified ? { status: 'unchanged', files: [] } : undefined);
   const checkingOriginalResult =
@@ -467,7 +468,6 @@ function ClientSetupDialog({
   useEffect(() => {
     if (inline) void flow.begin();
   }, [flow, inline]);
-  useEffect(() => setReplaceConfirmed(false), [state.preview?.planId]);
   useEffect(() => {
     if (
       !state.open ||
@@ -747,12 +747,17 @@ function ClientSetupDialog({
             formBusy={state.busy || deliveryBusy || !!setupBusy}
           />
         )}
+        {state.previewRefreshed && state.preview && !result && (
+          <Alert severity="warning">{copy.reviewHelp}</Alert>
+        )}
         {(state.preview?.requiresReplacement || state.reviewRequired) && !result && (
           <FormControlLabel
             control={
               <Checkbox
                 checked={replaceConfirmed}
-                onChange={(_event, checked) => setReplaceConfirmed(checked)}
+                onChange={(_event, checked) =>
+                  setConfirmedPlanId(checked ? state.preview?.planId : undefined)
+                }
               />
             }
             label={state.reviewRequired ? copy.reviewHelp : copy.confirmHelp}

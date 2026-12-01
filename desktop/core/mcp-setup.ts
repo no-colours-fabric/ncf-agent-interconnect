@@ -43,6 +43,11 @@ const lifetime = 10 * 60 * 1000;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const errno = (error: unknown) => (error as NodeJS.ErrnoException).code;
 class SetupError extends Error {}
+class StaleSetupFile extends SetupError {
+  constructor(readonly fileId: string) {
+    super('The configuration changed after preview; prepare a new preview');
+  }
+}
 class V2SetupUnavailable extends SetupError {
   constructor(
     readonly reason: Extract<OpenCodeV2SetupAvailability, { state: 'unavailable' }>['reason'],
@@ -572,6 +577,14 @@ export class McpSetupService {
     } catch (error) {
       result.status = 'failed';
       result.error = safeError(error);
+      if (
+        plan.client === 'codex' &&
+        error instanceof StaleSetupFile &&
+        error.fileId === 'configuration' &&
+        !written.length &&
+        !plan.files.some((file) => file.backupWritten)
+      )
+        result.failureReason = 'stale-configuration';
       for (const file of written.reverse()) {
         const item = result.files.find((item) => item.path === file.path)!;
         try {
@@ -682,8 +695,7 @@ export class McpSetupService {
     if ((await this.canonicalPath(file.path)) !== file.path)
       throw new SetupError('The configuration directory changed; prepare a new preview');
     const current = await this.readSource(file.path);
-    if (current.stamp !== file.source.stamp)
-      throw new SetupError('The configuration changed after preview; prepare a new preview');
+    if (current.stamp !== file.source.stamp) throw new StaleSetupFile(file.id);
     if (file.content !== file.source.content) {
       let parent = path.dirname(file.path);
       for (;;) {

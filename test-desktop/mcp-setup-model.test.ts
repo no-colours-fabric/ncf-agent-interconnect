@@ -331,3 +331,52 @@ test('manual setup still requires confirmation after a failed write and returnin
   assert.equal(applies.length, 2);
   assert.equal(flow.getSnapshot().reviewRequired, false);
 });
+
+test('only a typed stale ChatGPT Apply refreshes the selected preview without applying it', async () => {
+  for (const stale of [true, false]) {
+    const path = '/isolated/Work/config.toml';
+    const applies: unknown[] = [];
+    const targets: unknown[] = [];
+    const flow = new McpSetupFlow('codex', (async (method: string, params: unknown) => {
+      if (method === 'mcpSetupDefaults')
+        return {
+          client: 'codex',
+          files: [{ id: 'configuration', path, format: 'toml', alternatives: [] }],
+        };
+      if (method === 'mcpSetupPreview') {
+        targets.push(params);
+        return {
+          ...plan('plan-' + targets.length, true),
+          client: 'codex',
+          files: [{ ...plan('fixture').files[0], path }],
+        };
+      }
+      if (method === 'mcpSetupApply') {
+        applies.push(params);
+        return applies.length === 1
+          ? {
+              status: 'failed',
+              files: [],
+              error: 'The configuration changed after preview; prepare a new preview',
+              failureReason: stale ? 'stale-configuration' : undefined,
+            }
+          : { status: 'applied', files: [] };
+      }
+      return {};
+    }) as McpSetupInvoke);
+    await flow.begin();
+    await flow.apply(true);
+    assert.equal(flow.getSnapshot().open, true);
+    assert.equal(flow.getSnapshot().preview?.planId, stale ? 'plan-2' : 'plan-1');
+    assert.equal(flow.getSnapshot().result?.status, stale ? undefined : 'failed');
+    assert.equal(targets.length, stale ? 2 : 1);
+    assert.deepEqual(targets.at(-1), { client: 'codex', files: [{ id: 'configuration', path }] });
+    await flow.apply();
+    assert.deepEqual(applies, [{ planId: 'plan-1', confirmReplace: true }]);
+    if (stale) {
+      await flow.apply(true);
+      assert.deepEqual(applies[1], { planId: 'plan-2', confirmReplace: true });
+      assert.equal(flow.getSnapshot().result?.status, 'applied');
+    }
+  }
+});

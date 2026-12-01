@@ -20,6 +20,7 @@ export interface McpSetupState {
   status?: McpSetupStatus;
   verified?: boolean;
   reviewRequired?: boolean;
+  previewRefreshed?: boolean;
   uncertain?: { preview: McpSetupPreview; files: McpSetupTarget[]; error: string };
 }
 
@@ -61,6 +62,7 @@ export class McpSetupFlow {
       error: undefined,
       verified: false,
       reviewRequired,
+      previewRefreshed: false,
     });
     try {
       const defaults = draft.length
@@ -99,6 +101,7 @@ export class McpSetupFlow {
       verified: false,
       error: undefined,
       reviewRequired: this.state.reviewRequired || !!this.state.uncertain,
+      previewRefreshed: false,
     });
   }
   async refreshStatus(): Promise<void> {
@@ -141,8 +144,16 @@ export class McpSetupFlow {
     if (this.state.busy || this.state.result || this.state.verified || !this.state.files.length)
       return;
     const revision = ++this.revision;
+    this.set({ busy: true });
+    try {
+      await this.preparePreview(revision);
+    } finally {
+      if (revision === this.revision) this.set({ busy: false });
+    }
+  }
+  private async preparePreview(revision: number): Promise<void> {
     this.discard(this.state.preview);
-    this.set({ busy: true, preview: undefined, error: undefined });
+    this.set({ preview: undefined, error: undefined });
     try {
       const preview = await this.invoke<McpSetupPreview>('mcpSetupPreview', {
         client: this.client,
@@ -159,8 +170,6 @@ export class McpSetupFlow {
         });
     } catch (error) {
       if (revision === this.revision) this.set({ error: (error as Error).message });
-    } finally {
-      if (revision === this.revision) this.set({ busy: false });
     }
   }
   async apply(confirmReplace = false): Promise<void> {
@@ -201,8 +210,21 @@ export class McpSetupFlow {
       });
       if (!result) return;
       if (revision === this.revision) {
-        this.set({ result, reviewRequired: result.status === 'failed' });
-        await this.refreshStatus();
+        if (
+          this.client === 'codex' &&
+          result.status === 'failed' &&
+          result.failureReason === 'stale-configuration'
+        ) {
+          this.set({
+            reviewRequired: false,
+            previewRefreshed: true,
+            uncertain: uncertain?.preview.planId === preview.planId ? undefined : uncertain,
+          });
+          await this.preparePreview(revision);
+        } else {
+          this.set({ result, reviewRequired: result.status === 'failed' });
+        }
+        if (revision === this.revision) await this.refreshStatus();
       }
     } catch (error) {
       // A new owner retry must inspect the selected target before using this operation again.
