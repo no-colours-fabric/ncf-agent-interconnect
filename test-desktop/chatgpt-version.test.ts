@@ -12,6 +12,7 @@ import {
   ChatgptCompatibilityNotice,
   chatgptCompatibilityWarning,
 } from '../desktop/renderer/ChatgptCompatibilityNotice.js';
+import { ChatgptBrowserNotice } from '../desktop/renderer/ChatgptBrowserNotice.js';
 import { DesktopSessionDeliveryModel } from '../desktop/renderer/desktop-session-delivery-model.js';
 import { sessionDeliveryMessages } from '../desktop/renderer/i18n/session-delivery.js';
 import { supportedLocales } from '../desktop/renderer/i18n/index.js';
@@ -199,13 +200,19 @@ test('off delivery warns above the cutoff and conditionally when the version is 
   );
 });
 
-test('all 15 locales render the new warning and an accessible switch without a download link', () => {
+test('all 15 locales render browser and queue warnings with the existing queue switch', () => {
   const model = new DesktopSessionDeliveryModel(async () =>
     assert.fail('Static render cannot invoke IPC'),
   );
   assert.equal(supportedLocales.length, 15);
   for (const locale of supportedLocales) {
     const copy = sessionDeliveryMessages[locale];
+    const browserHtml = renderToStaticMarkup(createElement(ChatgptBrowserNotice, { locale }));
+    assert.ok(textOnly(browserHtml).includes(copy.browserUnavailable), locale);
+    assert.match(browserHtml, /role="alert"/);
+    assert.doesNotMatch(browserHtml, /role="switch"|href=/);
+    if (locale !== 'en')
+      assert.notEqual(copy.browserUnavailable, sessionDeliveryMessages.en.browserUnavailable);
     for (const warning of ['off', 'version-unknown'] as const) {
       const html = renderToStaticMarkup(
         createElement(ChatgptCompatibilityNotice, { model, locale, warning, showSwitch: true }),

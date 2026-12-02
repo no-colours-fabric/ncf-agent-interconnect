@@ -5,6 +5,7 @@ import {
   ChatgptDeliveryIndicator,
   useChatgptDeliveryPresentation,
 } from './ChatgptCompatibilityNotice.js';
+import { ChatgptBrowserNotice } from './ChatgptBrowserNotice.js';
 import { ApplicationCardGrid } from './ApplicationCardGrid.js';
 import { Alert, Box, Button, Stack, Tooltip, Typography } from '@mui/material';
 import ForumOutlined from '@mui/icons-material/ForumOutlined';
@@ -222,6 +223,9 @@ export function OverviewApplications({
               )}
               {client === 'codex' && chatgptDelivery.pendingAction && !compatibilityWarning && (
                 <ChatgptDeliveryIndicator locale={locale} action={chatgptDelivery.pendingAction} />
+              )}
+              {client === 'codex' && chatgptDelivery.known?.state === 'enabled' && (
+                <ChatgptBrowserNotice locale={locale} />
               )}
               {compatibilityWarning && (
                 <ChatgptCompatibilityNotice

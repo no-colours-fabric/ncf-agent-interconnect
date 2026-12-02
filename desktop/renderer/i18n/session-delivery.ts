@@ -2,6 +2,8 @@ import type { Locale } from './index.js';
 
 export const sessionDeliveryMessages = {
   en: {
+    browserUnavailable:
+      'Because of a ChatGPT limitation, the built-in browser is unavailable while background delivery is on. Your agent can still use an external browser.',
     unknownVersionWarning:
       'If your ChatGPT version is newer than {version}, messages may stay in the queue.',
     disabling: 'Disabling background delivery',
@@ -25,6 +27,8 @@ export const sessionDeliveryMessages = {
       'Could not verify the ChatGPT configuration. Check the profile selected in Applications.',
   },
   ru: {
+    browserUnavailable:
+      'Из-за ограничения ChatGPT при включённой фоновой доставке встроенный браузер недоступен. Агент по-прежнему может пользоваться внешним браузером.',
     unknownVersionWarning:
       'Если ваша версия ChatGPT новее {version}, сообщения могут оставаться в очереди.',
     disabling: 'Отключение фоновой доставки',
@@ -50,6 +54,8 @@ export const sessionDeliveryMessages = {
       'Не удалось проверить настройки ChatGPT. Проверьте выбранный профиль в разделе «Приложения».',
   },
   'zh-CN': {
+    browserUnavailable:
+      '受 ChatGPT 限制，开启后台投递时无法使用内置浏览器。你的智能体仍可使用外部浏览器。',
     unknownVersionWarning: '如果你的 ChatGPT 版本高于 {version}，消息可能会留在队列中。',
     disabling: '正在关闭后台投递',
     queueWarningTitle: '消息可能会留在队列中',
@@ -71,6 +77,8 @@ export const sessionDeliveryMessages = {
     unavailable: '无法验证 ChatGPT 配置。请在“应用程序”中检查所选配置文件。',
   },
   fr: {
+    browserUnavailable:
+      'En raison d’une limitation de ChatGPT, le navigateur intégré est indisponible lorsque la livraison en arrière-plan est activée. Votre agent peut toujours utiliser un navigateur externe.',
     unknownVersionWarning:
       'Si votre version de ChatGPT est plus récente que la version {version}, les messages peuvent rester en file d’attente.',
     disabling: 'Désactivation de la livraison en arrière-plan',
@@ -98,6 +106,8 @@ export const sessionDeliveryMessages = {
       'Impossible de vérifier la configuration de ChatGPT. Vérifiez le profil sélectionné dans Applications.',
   },
   de: {
+    browserUnavailable:
+      'Aufgrund einer Einschränkung von ChatGPT ist der integrierte Browser bei aktivierter Hintergrundzustellung nicht verfügbar. Ihr Agent kann weiterhin einen externen Browser verwenden.',
     unknownVersionWarning:
       'Wenn Ihre ChatGPT-Version neuer als {version} ist, können Nachrichten in der Warteschlange bleiben.',
     disabling: 'Hintergrundzustellung wird deaktiviert',
@@ -124,6 +134,8 @@ export const sessionDeliveryMessages = {
       'Die ChatGPT-Konfiguration konnte nicht geprüft werden. Prüfen Sie das unter Anwendungen ausgewählte Profil.',
   },
   it: {
+    browserUnavailable:
+      'Per una limitazione di ChatGPT, il browser integrato non è disponibile quando la consegna in background è attiva. Il tuo agente può comunque usare un browser esterno.',
     unknownVersionWarning:
       'Se la tua versione di ChatGPT è più recente della {version}, i messaggi potrebbero rimanere in coda.',
     disabling: 'Disattivazione della consegna in background',
@@ -151,6 +163,8 @@ export const sessionDeliveryMessages = {
       'Impossibile verificare la configurazione di ChatGPT. Controlla il profilo selezionato in Applicazioni.',
   },
   es: {
+    browserUnavailable:
+      'Por una limitación de ChatGPT, el navegador integrado no está disponible mientras la entrega en segundo plano esté activada. Tu agente puede seguir usando un navegador externo.',
     unknownVersionWarning:
       'Si tu versión de ChatGPT es posterior a la {version}, los mensajes pueden quedar en cola.',
     disabling: 'Desactivando la entrega en segundo plano',
@@ -179,6 +193,8 @@ export const sessionDeliveryMessages = {
       'No se ha podido verificar la configuración de ChatGPT. Comprueba el perfil seleccionado en Aplicaciones.',
   },
   kk: {
+    browserUnavailable:
+      'ChatGPT шектеуіне байланысты фондық жеткізу қосылған кезде кіріктірілген браузер қолжетімсіз болады. Агент сыртқы браузерді пайдалана алады.',
     unknownVersionWarning:
       'ChatGPT нұсқаңыз {version} нұсқасынан жаңарақ болса, хабарлар кезекте қалуы мүмкін.',
     disabling: 'Фондық жеткізу өшіріліп жатыр',
@@ -205,6 +221,8 @@ export const sessionDeliveryMessages = {
       'ChatGPT параметрлерін тексеру мүмкін болмады. «Қолданбалар» бөлімінде таңдалған профильді тексеріңіз.',
   },
   ja: {
+    browserUnavailable:
+      'ChatGPT の制約により、バックグラウンド配信がオンの間は内蔵ブラウザーを利用できません。エージェントは引き続き外部ブラウザーを利用できます。',
     unknownVersionWarning:
       'お使いの ChatGPT がバージョン {version} より新しい場合、メッセージがキューに残ることがあります。',
     disabling: 'バックグラウンド配信をオフにしています',
@@ -232,6 +250,8 @@ export const sessionDeliveryMessages = {
       'ChatGPT の設定を確認できませんでした。「アプリケーション」で選択したプロファイルを確認してください。',
   },
   'pt-BR': {
+    browserUnavailable:
+      'Devido a uma limitação do ChatGPT, o navegador integrado fica indisponível enquanto a entrega em segundo plano está ativada. Seu agente ainda pode usar um navegador externo.',
     unknownVersionWarning:
       'Se sua versão do ChatGPT for mais recente que a {version}, as mensagens podem ficar na fila.',
     disabling: 'Desativando a entrega em segundo plano',
@@ -258,6 +278,8 @@ export const sessionDeliveryMessages = {
       'Não foi possível verificar a configuração do ChatGPT. Confira o perfil selecionado em Aplicativos.',
   },
   ko: {
+    browserUnavailable:
+      'ChatGPT의 제한으로 백그라운드 전달이 켜져 있으면 내장 브라우저를 사용할 수 없습니다. 에이전트는 계속 외부 브라우저를 사용할 수 있습니다.',
     unknownVersionWarning:
       '사용 중인 ChatGPT 버전이 {version}보다 최신이면 메시지가 대기열에 남을 수 있습니다.',
     disabling: '백그라운드 전달을 끄는 중',
@@ -281,6 +303,8 @@ export const sessionDeliveryMessages = {
     unavailable: 'ChatGPT 설정을 확인할 수 없습니다. 애플리케이션에서 선택한 프로필을 확인하세요.',
   },
   tr: {
+    browserUnavailable:
+      'ChatGPT’nin bir kısıtlaması nedeniyle arka planda teslim etkin olduğunda yerleşik tarayıcı kullanılamaz. Ajanınız harici bir tarayıcı kullanmaya devam edebilir.',
     unknownVersionWarning:
       'ChatGPT sürümünüz {version} sürümünden yeniyse iletiler kuyrukta kalabilir.',
     disabling: 'Arka planda teslim kapatılıyor',
@@ -306,6 +330,8 @@ export const sessionDeliveryMessages = {
       'ChatGPT yapılandırması doğrulanamadı. Uygulamalar bölümünde seçili profili kontrol edin.',
   },
   pl: {
+    browserUnavailable:
+      'Ze względu na ograniczenie ChatGPT wbudowana przeglądarka jest niedostępna, gdy dostarczanie w tle jest włączone. Twój agent nadal może korzystać z zewnętrznej przeglądarki.',
     unknownVersionWarning:
       'Jeśli Twoja wersja ChatGPT jest nowsza niż {version}, wiadomości mogą pozostawać w kolejce.',
     disabling: 'Wyłączanie dostarczania w tle',
@@ -330,6 +356,8 @@ export const sessionDeliveryMessages = {
       'Nie udało się sprawdzić konfiguracji ChatGPT. Sprawdź profil wybrany w sekcji Aplikacje.',
   },
   nl: {
+    browserUnavailable:
+      'Door een beperking van ChatGPT is de ingebouwde browser niet beschikbaar zolang bezorging op de achtergrond aanstaat. Je agent kan wel een externe browser gebruiken.',
     unknownVersionWarning:
       'Als je ChatGPT-versie nieuwer is dan {version}, kunnen berichten in de wachtrij blijven.',
     disabling: 'Bezorging op de achtergrond wordt uitgeschakeld',
@@ -357,6 +385,8 @@ export const sessionDeliveryMessages = {
       'De ChatGPT-configuratie kon niet worden gecontroleerd. Controleer het gekozen profiel onder Apps.',
   },
   uk: {
+    browserUnavailable:
+      'Через обмеження ChatGPT вбудований браузер недоступний, коли ввімкнено фонову доставку. Агент і далі може користуватися зовнішнім браузером.',
     unknownVersionWarning:
       'Якщо ваша версія ChatGPT новіша за {version}, повідомлення можуть залишатися в черзі.',
     disabling: 'Вимкнення фонової доставки',
@@ -388,6 +418,7 @@ export const sessionDeliveryMessages = {
     | 'connectRestart'
     | 'connectRestartTitle'
     | 'restartInstruction'
+    | 'browserUnavailable'
     | 'offWarning'
     | 'unknownVersionWarning'
     | 'disabling'

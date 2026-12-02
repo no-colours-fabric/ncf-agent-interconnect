@@ -51,6 +51,7 @@ import {
   ChatgptDeliveryIndicator,
   useChatgptDeliveryPresentation,
 } from './ChatgptCompatibilityNotice.js';
+import { ChatgptBrowserNotice } from './ChatgptBrowserNotice.js';
 import { ChatgptDeliveryDialogs } from './ChatgptDeliveryDialogs.js';
 import type { DesktopSessionDeliveryModel } from './desktop-session-delivery-model.js';
 import { ApplicationCardGrid } from './ApplicationCardGrid.js';
@@ -664,7 +665,7 @@ function ApplicationCompactList({
   context: 'application' | 'startup' | 'overview';
 }) {
   const states = useSyncExternalStore(flow.subscribe, flow.getSnapshot, flow.getSnapshot);
-  const { warning: chatgptWarning } = useChatgptDeliveryPresentation(
+  const { warning: chatgptWarning, state: chatgptDelivery } = useChatgptDeliveryPresentation(
     flow.chatDelivery,
     discovery.snapshot,
   );
@@ -883,6 +884,9 @@ function ApplicationCompactList({
             testId={context + '-manual-' + client}
             sx={{ gridColumn: 3, alignSelf: 'start', justifySelf: 'end' }}
           />
+        )}
+        {client === 'codex' && chatgptDelivery.known?.state === 'enabled' && (
+          <ChatgptBrowserNotice locale={locale} />
         )}
         {client === 'codex' && chatgptWarning && (
           <ChatgptCompatibilityNotice
@@ -1259,6 +1263,9 @@ export function ApplicationRows({
         {client === 'codex' && chatgptDelivery.pendingAction && !chatgptWarning && (
           <ChatgptDeliveryIndicator locale={locale} action={chatgptDelivery.pendingAction} />
         )}
+        {client === 'codex' && chatgptDelivery.known?.state === 'enabled' && (
+          <ChatgptBrowserNotice locale={locale} marginTop="12px" />
+        )}
         {client === 'codex' && chatgptWarning && (
           <ChatgptCompatibilityNotice
             model={flow.chatDelivery}
@@ -1511,7 +1518,7 @@ export function ApplicationSetup({
   startup,
 }: SetupProps & { startup: ApplicationStartup }) {
   const states = useSyncExternalStore(flow.subscribe, flow.getSnapshot, flow.getSnapshot);
-  const { warning: chatgptWarning } = useChatgptDeliveryPresentation(
+  const { warning: chatgptWarning, state: chatgptDelivery } = useChatgptDeliveryPresentation(
     flow.chatDelivery,
     discovery.snapshot,
   );
@@ -1700,6 +1707,9 @@ export function ApplicationSetup({
                       void connect(client);
                     }}
                   >
+                    {client === 'codex' && chatgptDelivery.known?.state === 'enabled' && (
+                      <ChatgptBrowserNotice locale={locale} />
+                    )}
                     {client === 'codex' && chatgptWarning && (
                       <ChatgptCompatibilityNotice
                         model={flow.chatDelivery}
@@ -1740,6 +1750,9 @@ export function ApplicationSetup({
                 compact
                 onManualSetup={client === 'aionui' ? () => manual('aionui') : undefined}
               />
+              {client === 'codex' && chatgptDelivery.known?.state === 'enabled' && (
+                <ChatgptBrowserNotice locale={locale} marginTop="12px" />
+              )}
               {client !== 'codex' && <SetupDetails state={states[client]} locale={locale} />}
             </Box>
           ))}

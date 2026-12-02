@@ -200,6 +200,10 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     });
   });
 
+  const browserNoticeId = 'chatgpt-browser-unavailable';
+  const browserNotice = page.getByTestId(browserNoticeId);
+  const browserText =
+    'Because of a ChatGPT limitation, the built-in browser is unavailable while background delivery is on. Your agent can still use an external browser.';
   for (const surface of ['applications', 'overview', 'startup', 'manual']) {
     await page.goto('http://ncf-setup.test/?surface=' + surface);
     const action =
@@ -213,6 +217,7 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
             }[surface],
           );
     await action.waitFor();
+    assert.equal(await browserNotice.count(), 0, surface);
     if (surface === 'manual')
       assert.equal(await page.getByRole('switch', { name: 'Background chat delivery' }).count(), 0);
     assert.equal(await page.getByRole('button', { name: /shortcut/i }).count(), 0);
@@ -226,8 +231,16 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     );
     if (surface !== 'manual') {
       const restartDialog = page.getByRole('dialog', { name: 'Restart ChatGPT' });
+      await restartDialog.getByTestId(browserNoticeId).getByText(browserText).waitFor();
       await restartDialog.getByRole('button', { name: 'Got it' }).click();
       await restartDialog.waitFor({ state: 'hidden' });
+      const surfaceNotice =
+        surface === 'startup'
+          ? page.getByTestId('application-startup-setup').getByTestId(browserNoticeId)
+          : browserNotice;
+      await surfaceNotice.getByText(browserText).waitFor();
+    } else {
+      assert.equal(await browserNotice.count(), 0);
     }
     const calls = await page.evaluate(() => window.fixture.calls);
     assert.deepEqual(
@@ -558,6 +571,9 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     await startupCard
       .getByTestId(warning)
       .waitFor({ state: state === 'ready' ? 'visible' : 'hidden' });
+    await startupCard
+      .getByTestId(browserNoticeId)
+      .waitFor({ state: state === 'enabled' ? 'visible' : 'hidden' });
     await cardWidths(startupGrid, startupCard, 4, span);
     await page.setViewportSize({ width: 640, height: 840 });
     await cardWidths(startupGrid, startupCard, 2, 1);
@@ -673,6 +689,7 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
   await dialogToggle.press('Space');
   await queue.waitFor();
   assert.equal(await queue.getByRole('switch').count(), 0);
+  assert.equal(await queue.getByTestId(browserNoticeId).count(), 0);
   assert.equal(await restart.count(), 0);
   await dismissQueue.press('Enter');
   await queue.waitFor({ state: 'hidden' });
@@ -711,6 +728,7 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
   assert.equal(await queue.getByRole('switch').count(), 0);
   await dismissQueue.press('Enter');
   await restart.waitFor();
+  assert.equal(await restart.getByTestId(browserNoticeId).count(), 0);
   await overviewWarning.waitFor();
   await acknowledge.press('Enter');
   await restart.waitFor({ state: 'hidden' });
@@ -721,6 +739,7 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
   await appWarning.waitFor();
   await appWarning.getByRole('switch', switchName).press('Space');
   await restart.waitFor();
+  await restart.getByTestId(browserNoticeId).getByText(browserText).waitFor();
   await appWarning.waitFor({ state: 'hidden' });
   await overviewWarning.waitFor({ state: 'hidden' });
   await acknowledge.press('Enter');
@@ -742,6 +761,9 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
       `&mirror=true&delay=${action}${enabled ? '&state=enabled' : ''}${refused ? '&platform=win32&gui=open' : ''}`,
     );
     await manualToggle.waitFor();
+    for (const surface of [summary, appSettings, manual]) {
+      await surface.getByTestId(browserNoticeId).waitFor({ state: enabled ? 'visible' : 'hidden' });
+    }
     const control = source.getByRole('switch', switchName);
     assert.equal(await control.isChecked(), enabled);
     await control.press('Space');
@@ -776,6 +798,12 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     }
     const finalEnabled = refused ? enabled : !enabled;
     assert.equal(await manualToggle.isChecked(), finalEnabled);
+    for (const surface of [summary, appSettings, manual]) {
+      await surface
+        .getByTestId(browserNoticeId)
+        .getByText(browserText)
+        .waitFor({ state: finalEnabled ? 'visible' : 'hidden' });
+    }
     if (finalEnabled) {
       await overviewWarning.waitFor({ state: 'hidden' });
       await appWarning.waitFor({ state: 'hidden' });
@@ -790,7 +818,7 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     assert.equal(await restart.count(), 0);
   }
   process.stdout.write(
-    'Pending delivery replaced switches on all three surfaces for enable and disable, preserving success and refusal states.\n',
+    'Browser notice and pending delivery controls passed initial, enable, disable and refusal states on all three mounted surfaces.\n',
   );
 
   for (const query of [
@@ -804,6 +832,14 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     await appSettings.getByTestId('application-manual-codex').waitFor();
     assert.equal(await overviewWarning.count(), 0, query);
     assert.equal(await appWarning.count(), 0, query);
+  }
+
+  for (const version of ['26.1111.71703', '26.1111.71704', 'unknown']) {
+    await openDelivery('&state=enabled&version=' + version);
+    for (const area of [summary, appSettings]) {
+      await area.getByTestId(browserNoticeId).getByText(browserText).waitFor();
+      assert.equal(await area.getByTestId(warning).count(), 0);
+    }
   }
 
   await openDelivery('&version=unknown&gui=closed&platform=win32');

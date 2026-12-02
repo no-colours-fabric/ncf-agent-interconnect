@@ -7,6 +7,7 @@ import {
   DialogTitle,
   Typography,
 } from '@mui/material';
+import { ChatgptBrowserNotice } from './ChatgptBrowserNotice.js';
 import type { ApplicationSetupFlow } from './application-setup-model.js';
 import type { Locale } from './i18n/index.js';
 import { installationRestartMessages } from './i18n/installation-restart.js';
@@ -22,7 +23,7 @@ export function ChatgptDeliveryDialogs({
   connectRestartPending: boolean;
 }) {
   const model = flow.chatDelivery;
-  const { queueWarningPending, restartPending } = useSyncExternalStore(
+  const { known, queueWarningPending, restartPending } = useSyncExternalStore(
     model.subscribe,
     model.getSnapshot,
     model.getSnapshot,
@@ -51,6 +52,7 @@ export function ChatgptDeliveryDialogs({
     title: string,
     body: string,
     acknowledge: () => void,
+    showBrowserNotice = false,
   ) => (
     <Dialog
       open={open}
@@ -66,6 +68,7 @@ export function ChatgptDeliveryDialogs({
         <Typography id={id + '-body'} variant="body2" color="text.secondary">
           {body}
         </Typography>
+        {showBrowserNotice && <ChatgptBrowserNotice locale={locale} marginTop="12px" />}
       </DialogContent>
       <DialogActions>
         <Button autoFocus variant="contained" onClick={acknowledge}>
@@ -92,6 +95,7 @@ export function ChatgptDeliveryDialogs({
           model.acknowledgeRestart();
           flow.acknowledgeCodexRestart();
         },
+        known?.state === 'enabled',
       )}
     </>
   );

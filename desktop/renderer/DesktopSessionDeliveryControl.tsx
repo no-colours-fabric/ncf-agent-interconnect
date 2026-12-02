@@ -13,6 +13,7 @@ import type {
   DesktopSessionDeliveryModel,
   PendingDeliveryAction,
 } from './desktop-session-delivery-model.js';
+import { ChatgptBrowserNotice } from './ChatgptBrowserNotice.js';
 import type { Locale } from './i18n/index.js';
 import { sessionDeliveryMessages } from './i18n/session-delivery.js';
 
@@ -151,6 +152,9 @@ export function DesktopSessionDeliveryControl({
             </Typography>
           )}
         </>
+      )}
+      {known?.state === 'enabled' && known.profile === profile && (
+        <ChatgptBrowserNotice locale={locale} marginTop="12px" />
       )}
       {visibleNotice && (
         <Alert
