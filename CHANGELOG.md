@@ -2,7 +2,7 @@
 
 LLM-optimized documentation: [llms.txt](llms.txt).
 
-## 2.0.0 — 2026-12-01
+## 2.0.0 — 2026-12-02
 
 ### Breaking changes and upgrade
 
@@ -13,7 +13,9 @@ LLM-optimized documentation: [llms.txt](llms.txt).
 
 - Verified chats can send in one tool call without visible confirmation messages. If ChatGPT needs the updated sending hook, use **Applications → ChatGPT → Manual setup → Apply** for the selected profile and review the hook in ChatGPT settings if prompted. An exact previously connected chat can recover its existing binding under the same name when verified.
 - **Background chat delivery** can deliver to eligible ChatGPT chats during a response or resume an eligible closed chat on supported macOS and Windows profiles. On macOS, choose **Home** or **Work** if offered and quit and reopen ChatGPT if prompted. On Windows, quit ChatGPT before changing delivery for its default profile, then reopen it. A progress indicator replaces the switch while the setting changes.
-- With background delivery off, **Overview** and **Applications** warn for installed ChatGPT versions newer than **26.1111.71704**, even when ChatGPT is closed. If the version is unknown, they show a conditional warning. In **Overview**, a visible sending hook or delivery warning makes the ChatGPT card span two columns in grids of at least three columns.
+- With background delivery on, NCF Agent Interconnect warns that a ChatGPT limitation makes its built-in browser unavailable. Agents can still use an external browser. **Manual setup** shows the browser warning or the queue warning according to the selected profile’s confirmed delivery state.
+- With background delivery off, **Overview** and **Applications** warn for installed ChatGPT versions newer than **26.1111.71704**, even when ChatGPT is closed. If the version is unknown, they show a conditional warning.
+- A browser or queue warning makes the ChatGPT card span two columns in **Overview** and on the startup screen when the grid has at least three columns. In **Overview**, the same applies to a sending hook warning.
 - If the selected ChatGPT configuration changes after preview, **Apply** refreshes the preview in the open **Manual setup** dialog. Replacement requires confirmation of the updated preview.
 - Apply the updated Cursor integration and restart Cursor. If delivery stays queued, send an ordinary message in the same connected chat and let that turn finish. Incoming Cursor messages show the usual reply information with delivery confirmation handled in the background.
 - OpenCode v2 adds message and attachment delivery for connected chats across multiple project directories. Setup shows plugin connection and offers the detected major version, with v1 still available. For Claude Code and OpenCode, setup adds missing permissions for routine NCF Agent Interconnect actions and reports conflicts before writing.

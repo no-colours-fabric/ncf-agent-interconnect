@@ -19,8 +19,10 @@ Existing names, history, attachments and pairings carry over. If an integration 
 - Use **Applications → ChatGPT → Connect** or the **Background chat delivery** switch for the selected profile. On macOS, choose **Home** or **Work** if offered. If you see **Restart ChatGPT**, choose **Got it**, quit ChatGPT completely and reopen it. On Windows, use the default profile and quit ChatGPT completely before changing background delivery. Reopen it after the change.
 - A progress indicator replaces the switch while the setting changes. **Overview** and **Applications** reflect the confirmed state. After turning delivery off, NCF Agent Interconnect explains that messages may queue.
 - With background delivery off, ChatGPT versions newer than **26.1111.71704** may leave incoming messages queued until the current reply ends or the next turn begins. **Overview** and **Applications** show the warning based on the installed version, even when ChatGPT is closed. If the version is unknown, they show a conditional warning. Open the connected chat if messages stay queued.
+- With **Background chat delivery** on, **Overview** and **Applications** warn that a ChatGPT limitation makes its built-in browser unavailable. Agents can still use an external browser.
+- For the selected profile, **Manual setup** shows the browser warning while background delivery is on and warns that messages may stay queued while it is off.
 - If **Apply** detects that the selected ChatGPT configuration file changed after preview, **Manual setup** stays open and refreshes the preview for that file. Review it and confirm again before replacing the configuration.
-- In **Overview**, the ChatGPT card spans two columns in a grid of at least three columns when a sending hook or background delivery warning is visible.
+- In **Overview** and on the startup screen, a visible browser or queue warning makes the ChatGPT card span two columns in a grid of three or more columns. In **Overview**, sending hook warnings follow the same rule.
 
 ## Other client updates
 
@@ -40,5 +42,7 @@ Existing names, history, attachments and pairings carry over. If an integration 
 ## What was verified
 
 In the Apple Silicon Mac alpha-8 field check, connected ChatGPT, Cursor, OpenChamber and AionUi chats returned linked replies after restart. A Cursor chat needed an ordinary message to resume delivery, and a second Cursor profile still had queued messages. Alpha-9 covered the revised ChatGPT setup and warnings on Apple Silicon using focused UI and setup checks, package verification and owner acceptance. These checks cover the tested chats and builds.
+
+On Apple Silicon, alpha-11 passed an isolated packaged launch check. Chromium tests with simulated IPC covered the ChatGPT warnings, profile selection, delivery-setting changes and refusals, and card layout at 1, 2, 3, 4 and 6 columns. The alpha-11 checks did not cover live ChatGPT or other platforms.
 
 OpenCode v2 message and attachment delivery was checked separately with the official CLI in isolated Apple Silicon macOS and emulated Linux environments. Those checks did not cover the Windows CLI or OpenCode Desktop. Background delivery and sending behavior depend on the client, profile and integration in use.
