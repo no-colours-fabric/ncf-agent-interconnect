@@ -1,4 +1,4 @@
-# NCF Agent Interconnect 2.0.0
+# NCF Agent Interconnect 2.0.0-alpha-10-20261202T151359
 
 ## Before you update
 
@@ -19,6 +19,7 @@ Existing names, history, attachments and pairings carry over. If an integration 
 - Use **Applications → ChatGPT → Connect** or the **Background chat delivery** switch for the selected profile. On macOS, choose **Home** or **Work** if offered. If you see **Restart ChatGPT**, choose **Got it**, quit ChatGPT completely and reopen it. On Windows, use the default profile and quit ChatGPT completely before changing background delivery. Reopen it after the change.
 - A progress indicator replaces the switch while the setting changes. **Overview** and **Applications** reflect the confirmed state. After turning delivery off, NCF Agent Interconnect explains that messages may queue.
 - With background delivery off, ChatGPT versions newer than **26.1111.71704** may leave incoming messages queued until the current reply ends or the next turn begins. **Overview** and **Applications** show the warning based on the installed version, even when ChatGPT is closed. If the version is unknown, they show a conditional warning. Open the connected chat if messages stay queued.
+- When **Background chat delivery** is on, **Overview** and **Applications** warn that a ChatGPT limitation makes its built-in browser unavailable and that agents can still use an external browser.
 - If **Apply** detects that the selected ChatGPT configuration file changed after preview, **Manual setup** stays open and refreshes the preview for that file. Review it and confirm again before replacing the configuration.
 - In **Overview**, the ChatGPT card spans two columns in a grid of at least three columns when a sending hook or background delivery warning is visible.
 
