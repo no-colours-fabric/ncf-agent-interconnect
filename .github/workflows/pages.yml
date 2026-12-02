@@ -41,6 +41,19 @@ jobs:
         run: npm ci --prefix scripts/pages --ignore-scripts
       - name: Build static documentation
         run: node scripts/pages/build.mjs
+      - name: Add IndexNow verification file
+        shell: bash
+        env:
+          INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}
+        run: |
+          if [[ -z "$INDEXNOW_KEY" ]]; then
+            exit 0
+          fi
+          if [[ ! "$INDEXNOW_KEY" =~ ^[A-Za-z0-9-]{8,128}$ ]]; then
+            echo 'Invalid IndexNow verification key format.' >&2
+            exit 1
+          fi
+          printf '%s' "$INDEXNOW_KEY" > ".local/pages-artifact/${INDEXNOW_KEY}.txt"
       - uses: actions/upload-pages-artifact@v4
         with:
           path: .local/pages-artifact

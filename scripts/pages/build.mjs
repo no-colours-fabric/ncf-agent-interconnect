@@ -52,6 +52,12 @@ const pageTitles = {
   'README.md': 'Product overview',
   'distribution/README.md': 'Packaged release guide',
 };
+const pageDescriptions = {
+  'README.md':
+    'See how the AI chats you choose can exchange messages and files, use each other’s work, and continue a shared task.',
+  'docs/mcp-clients.md':
+    'Set up ChatGPT, Cursor, OpenCode, Claude Code, or AionUi with Cursor Agent and check how each app delivers messages to connected chats.',
+};
 const legacyHeadingIds = {
   'docs/mcp-clients.md': {
     'aionui-with-cursor-agent': 'aionui',
@@ -208,7 +214,7 @@ function documentPage(source, markdown) {
   const tokens = md.parse(markdown, {});
   const heading = tokens.findIndex((token) => token.type === 'heading_open' && token.tag === 'h1');
   const title = pageTitles[source] || (heading >= 0 ? textFromInline(tokens[heading + 1]) : source);
-  const description = `Read the complete ${title} documentation.`;
+  const description = pageDescriptions[source] ?? `Read the complete ${title} documentation.`;
   const raw = `${base}raw/${source}`;
   const html = `<div class="docs-breadcrumb"><a href="${base}docs/">Documentation</a><span aria-hidden="true">/</span><span>${escapeHtml(title)}</span></div>
     <div class="docs-layout"><article class="docs-article">${md.renderer.render(tokens, md.options, {})}</article>
