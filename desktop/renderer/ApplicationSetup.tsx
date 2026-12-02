@@ -1665,6 +1665,8 @@ export function ApplicationSetup({
                 const name = setupApplicationName(client, locale);
                 const action = applicationSetupAction(view, locale, busy, operationBusy);
                 const openCode = client === 'opencode' || client === 'opencode-v2';
+                const browserWarning =
+                  client === 'codex' && chatgptDelivery.known?.state === 'enabled';
                 const confirmedMajor = discovery.snapshot?.applications
                   .find((app) => app.client === 'opencode')
                   ?.instances.some(
@@ -1693,7 +1695,9 @@ export function ApplicationSetup({
                             : copy.detected
                     }
                     busy={busy}
-                    compatibilityWarning={client === 'codex' && !!chatgptWarning}
+                    compatibilityWarning={
+                      browserWarning || (client === 'codex' && !!chatgptWarning)
+                    }
                     action={manualOnly ? { label: copy.manual, disabled: operationBusy } : action}
                     onConnect={() => {
                       if (manualOnly) {
@@ -1707,9 +1711,7 @@ export function ApplicationSetup({
                       void connect(client);
                     }}
                   >
-                    {client === 'codex' && chatgptDelivery.known?.state === 'enabled' && (
-                      <ChatgptBrowserNotice locale={locale} />
-                    )}
+                    {browserWarning && <ChatgptBrowserNotice locale={locale} />}
                     {client === 'codex' && chatgptWarning && (
                       <ChatgptCompatibilityNotice
                         model={flow.chatDelivery}

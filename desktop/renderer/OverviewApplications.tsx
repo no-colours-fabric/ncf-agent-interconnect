@@ -163,6 +163,8 @@ export function OverviewApplications({
                     ? setupCopy.statusUnknown
                     : copy.detected;
           const compatibilityWarning = client === 'codex' ? chatgptWarning : undefined;
+          const browserWarning = client === 'codex' && chatgptDelivery.known?.state === 'enabled';
+          const expandForWarning = !!compatibilityWarning || browserWarning;
           const actionButton = action && (
             <Button
               variant="contained"
@@ -224,9 +226,7 @@ export function OverviewApplications({
               {client === 'codex' && chatgptDelivery.pendingAction && !compatibilityWarning && (
                 <ChatgptDeliveryIndicator locale={locale} action={chatgptDelivery.pendingAction} />
               )}
-              {client === 'codex' && chatgptDelivery.known?.state === 'enabled' && (
-                <ChatgptBrowserNotice locale={locale} />
-              )}
+              {browserWarning && <ChatgptBrowserNotice locale={locale} />}
               {compatibilityWarning && (
                 <ChatgptCompatibilityNotice
                   model={flow.chatDelivery}
@@ -268,7 +268,7 @@ export function OverviewApplications({
               <Box
                 key={client}
                 data-testid={testId}
-                data-compatibility-warning={!!compatibilityWarning || undefined}
+                data-compatibility-warning={expandForWarning || undefined}
                 data-chatgpt-restart-focus={client === 'codex' ? '' : undefined}
                 aria-label={client === 'codex' ? name : undefined}
                 tabIndex={client === 'codex' ? -1 : undefined}
@@ -289,7 +289,7 @@ export function OverviewApplications({
               key={client}
               data-testid={testId}
               data-connected={ready || undefined}
-              data-compatibility-warning={!!compatibilityWarning || undefined}
+              data-compatibility-warning={expandForWarning || undefined}
               data-chatgpt-restart-focus={client === 'codex' ? '' : undefined}
               aria-label={client === 'codex' ? name : undefined}
               tabIndex={client === 'codex' ? -1 : undefined}

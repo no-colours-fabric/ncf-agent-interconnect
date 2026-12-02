@@ -524,13 +524,23 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     }
   }
 
+  const columnWidths = [
+    [359, 1],
+    [360, 2],
+    [743, 2],
+    [744, 3],
+    [912, 4],
+    [1056, 6],
+  ];
   const overviewGrid = page.getByTestId('overview-applications-grid');
-  for (const [label, query, hookWarning, deliveryWarning] of [
-    ['hook only', '&state=enabled&hook=review', true, false],
-    ['delivery only', '&hook=trusted', false, true],
-    ['both', '&hook=disabled', true, true],
-    ['neither', '&state=enabled&hook=trusted', false, false],
-    ['hook status unknown', '&state=enabled&hook=unknown&unbound', true, false],
+  for (const [label, query, hook, delivery, browser] of [
+    ['hook only', '&version=26.1111.71704&hook=review', true, false, false],
+    ['queue only', '&hook=trusted', false, true, false],
+    ['hook and queue', '&hook=disabled', true, true, false],
+    ['browser only', '&state=enabled&hook=trusted', false, false, true],
+    ['hook and browser', '&state=enabled&hook=review', true, false, true],
+    ['no alert', '&version=26.1111.71704&hook=trusted', false, false, false],
+    ['unknown hook and browser', '&state=enabled&hook=unknown&unbound', true, false, true],
   ]) {
     await openDelivery('&layout' + query);
     await overviewCard.waitFor();
@@ -539,22 +549,19 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     );
     await overviewCard
       .getByTestId('codex-send-permission')
-      .waitFor({ state: hookWarning ? 'visible' : 'hidden' });
-    await overviewWarning.waitFor({ state: deliveryWarning ? 'visible' : 'hidden' });
-    for (const [width, columns] of [
-      [359, 1],
-      [360, 2],
-      [743, 2],
-      [744, 3],
-      [912, 4],
-      [1056, 6],
-    ]) {
+      .waitFor({ state: hook ? 'visible' : 'hidden' });
+    await overviewWarning.waitFor({ state: delivery ? 'visible' : 'hidden' });
+    if (delivery) assert.equal(await overviewWarning.getAttribute('role'), 'group');
+    await overviewCard
+      .getByTestId(browserNoticeId)
+      .waitFor({ state: browser ? 'visible' : 'hidden' });
+    for (const [width, columns] of columnWidths) {
       await summary.evaluate((element, width) => (element.style.width = width + 'px'), width);
       await cardWidths(
         overviewGrid,
         overviewCard,
         columns,
-        columns >= 3 && (hookWarning || deliveryWarning) ? 2 : 1,
+        columns >= 3 && (hook || delivery || browser) ? 2 : 1,
       );
     }
     process.stdout.write('Overview layout: ' + label + ' passed at 1/2/3/4/6 columns.\n');
@@ -562,22 +569,34 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
 
   const startupGrid = page.getByTestId('startup-application-grid');
   const startupCard = page.getByTestId('startup-application-codex');
-  for (const [state, span] of [
-    ['ready', 2],
-    ['enabled', 1],
+  for (const [label, query, delivery, browser] of [
+    ['queue', '&state=ready', true, false],
+    ['browser', '&state=enabled', false, true],
+    ['no alert', '&state=ready&version=26.1111.71704', false, false],
   ]) {
-    await page.setViewportSize({ width: 1100, height: 840 });
-    await page.goto('http://ncf-setup.test/?surface=startup&layout&state=' + state);
-    await startupCard
-      .getByTestId(warning)
-      .waitFor({ state: state === 'ready' ? 'visible' : 'hidden' });
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.goto('http://ncf-setup.test/?surface=startup&layout' + query);
+    await startupCard.waitFor();
+    await page.waitForFunction(() =>
+      window.fixture.calls.some((call) => call.method === 'desktopSessionDelivery'),
+    );
+    await startupCard.getByTestId(warning).waitFor({ state: delivery ? 'visible' : 'hidden' });
     await startupCard
       .getByTestId(browserNoticeId)
-      .waitFor({ state: state === 'enabled' ? 'visible' : 'hidden' });
-    await cardWidths(startupGrid, startupCard, 4, span);
-    await page.setViewportSize({ width: 640, height: 840 });
-    await cardWidths(startupGrid, startupCard, 2, 1);
-    process.stdout.write('Startup layout: ' + state + ' passed at 2/4 columns.\n');
+      .waitFor({ state: browser ? 'visible' : 'hidden' });
+    for (const [width, columns] of columnWidths) {
+      await startupGrid.evaluate(
+        (element, width) => (element.parentElement.style.width = width + 'px'),
+        width,
+      );
+      await cardWidths(
+        startupGrid,
+        startupCard,
+        columns,
+        columns >= 3 && (delivery || browser) ? 2 : 1,
+      );
+    }
+    process.stdout.write('Startup layout: ' + label + ' passed at 1/2/3/4/6 columns.\n');
   }
   await page.setViewportSize({ width: 1024, height: 840 });
   const permissions = appSettings.getByTestId('codex-send-permission');
@@ -748,11 +767,15 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
   // The production pages share one model. Keep all three mounted to observe the same pending IPC.
   const manual = page.getByTestId('delivery-manual');
   const manualToggle = manual.getByRole('switch', switchName);
+  const manualQueueNotice = manual.getByTestId('chatgpt-manual-delivery-off');
+  const queueText =
+    'Background chat delivery is off. Turn it on to receive messages in the chat right away. While background delivery is off, messages may stay in the queue.';
   for (const [action, source, refused] of [
     ['enable', overviewWarning, false],
     ['enable', appWarning, false],
     ['enable', manual, false],
     ['enable', overviewWarning, true],
+    ['enable', manual, true],
     ['disable', manual, false],
     ['disable', manual, true],
   ]) {
@@ -764,6 +787,9 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     for (const surface of [summary, appSettings, manual]) {
       await surface.getByTestId(browserNoticeId).waitFor({ state: enabled ? 'visible' : 'hidden' });
     }
+    await manualQueueNotice.getByText(queueText, { exact: true }).waitFor({
+      state: enabled ? 'hidden' : 'visible',
+    });
     const control = source.getByRole('switch', switchName);
     assert.equal(await control.isChecked(), enabled);
     await control.press('Space');
@@ -784,7 +810,7 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     );
     await page.evaluate(() => window.fixture.finishDelivery());
     if (enabled && !refused) {
-      await queue.waitFor();
+      await queue.getByText(queueText, { exact: true }).waitFor();
       await dismissQueue.press('Enter');
       await queue.waitFor({ state: 'hidden' });
     }
@@ -798,6 +824,9 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     }
     const finalEnabled = refused ? enabled : !enabled;
     assert.equal(await manualToggle.isChecked(), finalEnabled);
+    await manualQueueNotice.getByText(queueText, { exact: true }).waitFor({
+      state: finalEnabled ? 'hidden' : 'visible',
+    });
     for (const surface of [summary, appSettings, manual]) {
       await surface
         .getByTestId(browserNoticeId)
@@ -818,7 +847,26 @@ createRoot(document.getElementById('root')).render(restartFixture || sharedDeliv
     assert.equal(await restart.count(), 0);
   }
   process.stdout.write(
-    'Browser notice and pending delivery controls passed initial, enable, disable and refusal states on all three mounted surfaces.\n',
+    'Delivery notices passed initial, enable, disable and refusal states. Manual setup uses the queue dialog text when off.\n',
+  );
+
+  for (const enabled of [false, true]) {
+    await openDelivery('&mirror=true&version=26.1111.71704' + (enabled ? '&state=enabled' : ''));
+    const field = manual.getByTestId('mcp-path-configuration');
+    const currentNotice = enabled ? manual.getByTestId(browserNoticeId) : manualQueueNotice;
+    await currentNotice.waitFor();
+    assert.equal(await manualToggle.isChecked(), enabled);
+    await field.fill('/fixture/home/config.toml');
+    await manualQueueNotice.waitFor({ state: 'hidden' });
+    await manual.getByTestId(browserNoticeId).waitFor({ state: 'hidden' });
+    assert.equal(await manualToggle.isChecked(), false);
+    await field.fill('/fixture/work/config.toml');
+    await currentNotice.waitFor();
+    assert.equal(await manualToggle.isChecked(), enabled);
+    assert.equal((await deliveryCalls()).filter(({ action }) => action !== 'status').length, 0);
+  }
+  process.stdout.write(
+    'Manual profile switch hides notices for an unverified profile and restores the selected confirmed state.\n',
   );
 
   for (const query of [

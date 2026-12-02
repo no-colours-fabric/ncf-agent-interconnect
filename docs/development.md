@@ -90,6 +90,14 @@ automatically or disable Electron or operating-system security controls.
 
 Follow [AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+## Interface layout
+
+When adding an alert to an application card, connect its visible state to the
+existing two-column span in the shared application card grid. A card with a
+visible alert spans two columns when the grid has three or more columns. Each
+card spans one column in a one- or two-column grid. A card without a visible
+alert spans one column at every width.
+
 ## UI localization
 
 The renderer supports switchable interface languages. English is the default

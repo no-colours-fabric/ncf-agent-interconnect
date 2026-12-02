@@ -71,7 +71,16 @@ export function DesktopSessionDeliveryControl({
   useEffect(() => model.load(), [model]);
   if (notice === 'unsupported' || (!known && !notice && !pendingAction)) return null;
   const profile = configurationProfile(configuration);
+  const selectedDelivery = known?.profile === profile ? known : undefined;
   const liveTarget = known?.profile === profile && (savedTarget || known?.state === 'enabled');
+  const profileWarning =
+    selectedDelivery?.state === 'enabled' ? (
+      <ChatgptBrowserNotice locale={locale} marginTop="12px" />
+    ) : selectedDelivery?.state === 'ready' ? (
+      <Alert data-testid="chatgpt-manual-delivery-off" severity="warning" sx={{ mt: '12px' }}>
+        <Typography variant="body2">{copy.offWarning}</Typography>
+      </Alert>
+    ) : null;
   const staged = !configured && !liveTarget;
   if (staged && (!notice || notice === 'configuration-required') && !issue && !applyIssue)
     return (
@@ -94,6 +103,7 @@ export function DesktopSessionDeliveryControl({
         <Typography variant="body2" color="text.secondary">
           {known?.requiresClosedChatGPT ? copy.quitBeforeChange : copy.connectRestart}
         </Typography>
+        {profileWarning}
       </Box>
     );
   const visibleNotice = notice ?? issue ?? applyIssue;
@@ -153,9 +163,7 @@ export function DesktopSessionDeliveryControl({
           )}
         </>
       )}
-      {known?.state === 'enabled' && known.profile === profile && (
-        <ChatgptBrowserNotice locale={locale} marginTop="12px" />
-      )}
+      {profileWarning}
       {visibleNotice && (
         <Alert
           severity="warning"

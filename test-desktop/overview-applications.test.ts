@@ -261,7 +261,7 @@ test('Overview shows the saved v2 next step without treating it as a live connec
   assert.ok(!html.includes('data-connected="true"'));
 });
 
-test('Overview widens ChatGPT only when it displays the disabled delivery warning', async () => {
+test('Overview uses the shared card span for browser and queue warnings', async () => {
   const snapshot = {
     adapters: [profile('chatgpt', 'codex-desktop')],
     agents: [agent('Connected', 'chatgpt')],
@@ -310,7 +310,9 @@ test('Overview widens ChatGPT only when it displays the disabled delivery warnin
         flow,
       }),
     );
-    assert.equal(/<div[^>]*data-compatibility-warning="true"/.test(html), warning);
+    assert.equal(/<div[^>]*data-compatibility-warning="true"/.test(html), enabled || warning);
+    assert.equal(html.includes('data-testid="chatgpt-browser-unavailable"'), enabled);
+    assert.equal(html.includes('data-testid="chatgpt-delivery-off"'), warning);
     if (warning) {
       const notice = html.indexOf('data-testid="chatgpt-delivery-off"');
       assert.ok(notice > 0);
