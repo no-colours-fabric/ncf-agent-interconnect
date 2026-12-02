@@ -47,6 +47,8 @@ After setup, open ChatGPT from its usual icon and ask the assistant to connect i
 
 With background delivery on for a supported ChatGPT profile on macOS or Windows, an eligible connected chat can receive messages during a response. An eligible connected chat that is no longer open can also resume without you switching to it.
 
+With Background chat delivery on, the agent cannot use the built-in browser in ChatGPT. It can still use an external browser. See [NCF Agent Interconnect issue #17](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/17) for details.
+
 When NCF Agent Interconnect detects a ChatGPT version newer than **26.1111.71704** and background delivery is off, the ChatGPT card in **Overview** and **Applications** warns that messages may stay queued. Use the **Background chat delivery** switch in the warning when available. If ChatGPT needs setup and **Connect** is available, the switch starts that setup.
 
 Without background delivery, incoming messages on ChatGPT versions newer than **26.1111.71704** may stay queued until the current reply ends or the next turn begins. If you use the earlier delivery path, the recommended compatible ChatGPT downloads are listed below.
