@@ -1390,16 +1390,47 @@
   border-bottom: 1px solid #c6d8e8;
 }
 .qa-items summary {
+  --qa-marker-short: 8.5px;
+  --qa-marker-long: 9.875px;
+  --qa-marker-scale: 0.8;
+  --qa-marker-column: calc(var(--qa-marker-long) * var(--qa-marker-scale));
+  position: relative;
   min-height: 44px;
   padding-block: 11px;
+  padding-inline-start: calc(var(--qa-marker-column) + 8px);
+  list-style: none;
   color: #264660;
   font-weight: 500;
   line-height: 1.5;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.qa-items summary::marker {
-  color: #3c607f;
+.qa-items summary::-webkit-details-marker {
+  display: none;
+}
+.qa-items summary::before {
+  position: absolute;
+  inset-block-start: calc(11px + 0.75em);
+  inset-inline-start: calc(var(--qa-marker-column) - var(--qa-marker-short));
+  width: var(--qa-marker-short);
+  height: var(--qa-marker-long);
+  background: #3c607f;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  transform: translateY(-50%) scale(var(--qa-marker-scale));
+  transform-origin: right center;
+  content: '';
+}
+.qa-items details[open] > summary::before {
+  inset-inline-start: calc(var(--qa-marker-column) - var(--qa-marker-long));
+  width: var(--qa-marker-long);
+  height: var(--qa-marker-short);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+@media (forced-colors: active) {
+  .qa-items summary::before {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
 }
 .qa-items summary:focus-visible {
   outline: 3px solid #286f9f;
