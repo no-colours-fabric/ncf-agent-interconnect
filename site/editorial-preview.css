@@ -612,7 +612,11 @@
 .concept-page .start h2 {
   max-width: 22ch;
   margin-top: 0;
+}
+.concept-page :is(.start, .concept-qa) h2 {
   font-size: clamp(2.3rem, 3.5vw, 3.5rem);
+  line-height: 1.08;
+  letter-spacing: -0.05em;
 }
 .concept-page .start-art {
   width: 200px;
@@ -1371,7 +1375,7 @@
 }
 
 .concept-qa {
-  background: #edf4fb;
+  background: var(--paper-light);
 }
 .qa-group {
   display: grid;
