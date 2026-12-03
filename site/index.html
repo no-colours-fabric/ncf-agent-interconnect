@@ -30,8 +30,8 @@
     />
     <link rel="icon" href="./assets/app-icon.png" type="image/png" />
     <link rel="stylesheet" href="./styles.css" />
-    <link rel="stylesheet" href="./editorial-preview.css?v=115cc1731f4a" />
-    <script src="./homepage-translations.js?v=aa58ade58a5c" defer></script>
+    <link rel="stylesheet" href="./editorial-preview.css?v=d97a3283005d" />
+    <script src="./homepage-translations.js?v=102db14e5991" defer></script>
     <script src="./editorial-preview.js?v=22a6bfcc27d6" defer></script>
   </head>
   <body class="concept-page">
@@ -1536,6 +1536,407 @@
             </div>
           </div>
           <div class="start-art" aria-hidden="true"><img src="./assets/app-icon.png" alt="" /></div>
+        </section>
+        <section
+          class="concept-section concept-qa"
+          id="questions-and-answers"
+          aria-labelledby="qa-title"
+        >
+          <div class="concept-wrap">
+            <div class="concept-section-heading">
+              <h2 id="qa-title"><!--home:u349-->Questions and answers</h2>
+            </div>
+            <section class="qa-group" aria-labelledby="qa-group-1">
+              <h3 id="qa-group-1">
+                <!--home:u350-->How to organize collaboration between AI agents
+              </h3>
+              <div class="qa-items">
+                <details>
+                  <summary>
+                    <!--home:u351-->How can I work on one task across several AI chats?
+                  </summary>
+                  <p>
+                    <!--home:u352-->Give the agents a shared workflow in their chats. A research
+                    agent gathers materials to your requirements and sends them to a writing agent,
+                    who sends a draft to an editing agent for review against your criteria. NCF
+                    Agent Interconnect delivers the materials and draft to the recipients’ chats.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u353-->How can I avoid copying answers between AI chats?
+                  </summary>
+                  <p>
+                    <!--home:u354-->Ask a testing agent in chat to send verified screenshots to a
+                    documentation agent and a writing agent. NCF Agent Interconnect delivers the
+                    screenshots to their chats. The documentation agent updates the guide, and the
+                    writing agent checks the example against the same screenshots.
+                  </p>
+                </details>
+                <details>
+                  <summary><!--home:u355-->How can I get one AI to check another’s work?</summary>
+                  <p>
+                    <!--home:u356-->Set review criteria and ask the writing agent in chat to send
+                    its draft to a fact-checking agent and a testing agent. One checks sources, the
+                    other repeats the steps, and NCF Agent Interconnect takes their findings back to
+                    the writer’s chat for revision.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u357-->How do AI agents exchange messages with each other?
+                  </summary>
+                  <p>
+                    <!--home:u358-->Specify whom to contact for each part of the task. An editing
+                    agent asks a research agent for a source and forwards the verified data to the
+                    design agent you named. NCF Agent Interconnect delivers the requests and replies
+                    to their chats.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u359-->How can I build a team of AI agents for a task without writing
+                    an orchestrator?
+                  </summary>
+                  <p>
+                    <!--home:u360-->Choose the participants and define their roles and workflow in
+                    their chats. An analysis agent agrees on the requirements with you and passes
+                    them to a development agent, who sends the result to a testing agent for review.
+                    NCF Agent Interconnect connects their chats so they can exchange assignments and
+                    results.
+                  </p>
+                </details>
+                <details>
+                  <summary><!--home:u361-->A ready-made way for AI agents to communicate</summary>
+                  <p>
+                    <!--home:u362-->NCF Agent Interconnect connects ordinary AI chats so agents can
+                    work together under your rules. For example, a research agent sends sources to
+                    an editing agent, who forwards disputed claims to a review agent according to
+                    the workflow you set.
+                  </p>
+                </details>
+                <p class="qa-group-link">
+                  <a
+                    href="https://no-colours-fabric.github.io/ncf-agent-interconnect/docs/setup.html#3-connect-a-chat"
+                    ><!--home:u363-->First exchange between chats</a
+                  >
+                </p>
+              </div>
+            </section>
+            <section class="qa-group" aria-labelledby="qa-group-2">
+              <h3 id="qa-group-2"><!--home:u364-->How to connect chats and applications</h3>
+              <div class="qa-items">
+                <details>
+                  <summary>
+                    <!--home:u365-->Can separate chats in one application communicate?
+                  </summary>
+                  <p>
+                    <!--home:u366-->NCF Agent Interconnect connects separate chats in a supported
+                    application such as ChatGPT. At your request, a lesson-planning agent outlines a
+                    lesson, a review agent evaluates the exercises, and a writing agent prepares
+                    materials from the outline and feedback.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u367-->Can I link chats in Cursor and Claude Code through MCP?
+                  </summary>
+                  <p>
+                    <!--home:u368-->NCF Agent Interconnect supports ChatGPT, Claude Code, Cursor,
+                    OpenCode, and AionUi with Cursor Agent. In the workflow you set, a development
+                    agent in Cursor sends a change to a review agent in Claude Code. After review, a
+                    documentation agent in ChatGPT updates the guide.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u369-->How can I connect AI agents on different computers on my local
+                    network?
+                  </summary>
+                  <p>
+                    <!--home:u370-->NCF Agent Interconnect connects chats on paired computers.
+                    Define a common test scenario in chat. A testing agent on Windows and another on
+                    Mac repeat the specified steps and send reports to a coordinating agent, who
+                    compares the results.
+                  </p>
+                </details>
+                <p class="qa-group-link">
+                  <a
+                    href="https://no-colours-fabric.github.io/ncf-agent-interconnect/docs/mcp-clients.html"
+                    ><!--home:u371-->Supported applications</a
+                  >
+                </p>
+              </div>
+            </section>
+            <section class="qa-group" aria-labelledby="qa-group-3">
+              <h3 id="qa-group-3"><!--home:u372-->How to coordinate AI agent tasks</h3>
+              <div class="qa-items">
+                <details>
+                  <summary>
+                    <!--home:u373-->How do I coordinate several AI agents (multi-agent
+                    orchestration)?
+                  </summary>
+                  <p>
+                    <!--home:u374-->Set priorities for the coordinating agent in chat, and point it
+                    to a prepared SKILL for recurring reviews. The coordinator receives a bug report
+                    from a testing agent, assigns a fix to a development agent, and sends the result
+                    back for review. NCF Agent Interconnect carries the messages between their
+                    chats.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u375-->How do I direct requests to the right AI agents (task routing)?
+                  </summary>
+                  <p>
+                    <!--home:u376-->Tell the coordinating agent who handles what, or point it to a
+                    SKILL in chat with rules for common requests. It can send a data question to an
+                    analysis agent and a comment on the copy to an editing agent. NCF Agent
+                    Interconnect delivers the questions and brings replies back to the coordinator’s
+                    chat.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u377-->How can I run dependent tasks in parallel (parallel workflows)?
+                  </summary>
+                  <p>
+                    <!--home:u378-->Decide which steps can run in parallel and which depend on
+                    another agent. A development agent reports what is ready, a testing agent checks
+                    it, and a documentation agent describes the verified behavior. NCF Agent
+                    Interconnect delivers those interim results to their chats.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u379-->How can agents communicate asynchronously (asynchronous
+                    messaging)?
+                  </summary>
+                  <p>
+                    <!--home:u380-->Specify in chat who sends results and when. A research agent
+                    sends sources as they are ready, a review agent follows up on disputed facts
+                    later, and a writing agent prepares an outline in the meantime. NCF Agent
+                    Interconnect delivers results to their recipients’ chats as the work progresses.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u381-->How can I change a task’s priority while work runs in parallel?
+                  </summary>
+                  <p>
+                    <!--home:u382-->Set the new priority in your usual chat and ask the coordinating
+                    agent to tell the others. NCF Agent Interconnect delivers the message to their
+                    chats. The development agent takes on the urgent fix, and the testing agent
+                    checks it first.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u383-->How can I bring a new AI agent into work already in progress?
+                  </summary>
+                  <p>
+                    <!--home:u384-->Connect a new chat to NCF Agent Interconnect, assign a role, and
+                    say where to start. An accessibility agent receives a design from a design agent
+                    and a page from a development agent, checks both against your SKILL, and sends
+                    each agent feedback on its part.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u385-->How do I keep approval with a person (human in the loop)?
+                  </summary>
+                  <p>
+                    <!--home:u386-->Tell the coordinating agent in chat that the decision to publish
+                    stays with you. NCF Agent Interconnect carries messages between the writing
+                    agent, the review agent, and the coordinator, who brings you the result and the
+                    points that need your decision.
+                  </p>
+                </details>
+              </div>
+            </section>
+            <section class="qa-group" aria-labelledby="qa-group-4">
+              <h3 id="qa-group-4"><!--home:u387-->How to manage agent roles and context</h3>
+              <div class="qa-items">
+                <details>
+                  <summary>
+                    <!--home:u388-->How do I separate work context between AI agents (context
+                    separation)?
+                  </summary>
+                  <p>
+                    <!--home:u389-->In NCF Agent Interconnect, each name points to a specific chat.
+                    Give the cost agent a budget and the logistics agent the deadlines, then ask the
+                    scheduling agent to build a program using the first two agents’ information.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u390-->How do I give AI agents roles for a shared task (role
+                    prompting)?
+                  </summary>
+                  <p>
+                    <!--home:u391-->Give each chat a role and assignment. Set the rules there, or
+                    point to a prepared SKILL for recurring or regulated work. An analysis agent
+                    clarifies requirements, a development agent follows the project rules, and a
+                    testing agent checks the result against a checklist. NCF Agent Interconnect
+                    passes requirements, changes, and test results between their chats.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u392-->How do I choose a SKILL for an AI agent (Agent Skills)?
+                  </summary>
+                  <p>
+                    <!--home:u393-->For recurring reviews, point to a prepared SKILL in chat that
+                    defines the steps and criteria. A development agent sends a change to the review
+                    agent, who checks it under your rules, and the testing agent repeats the
+                    affected scenarios. NCF Agent Interconnect delivers changes and feedback to
+                    their recipients’ chats.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u394-->How do I use an agent’s specialty across roles (agent
+                    specialization)?
+                  </summary>
+                  <p>
+                    <!--home:u395-->You can use one prepared SKILL for different tasks by assigning
+                    the agent its part in chat. For instance, a testing agent can help an analysis
+                    agent write acceptance criteria and later use them to check the development
+                    agent’s work. NCF Agent Interconnect carries criteria and test results between
+                    their chats.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u396-->How do I set the boundaries of an AI agent’s assignment (task
+                    scope)?
+                  </summary>
+                  <p>
+                    <!--home:u397-->Specify in chat what the assignment covers and whom to ask about
+                    related work. For example, an editing agent improves the text, checks figures
+                    with an analysis agent, and sends recommendations to a writing agent. NCF Agent
+                    Interconnect delivers the questions and recommendations to their recipients.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u398-->How do I pass relevant context from one AI chat to another?
+                  </summary>
+                  <p>
+                    <!--home:u399-->In chat, say what to send and what to include with it. An
+                    analysis agent sends a table and its calculation period to a writing agent, who
+                    asks the research agent you appointed to clarify any gaps. NCF Agent
+                    Interconnect delivers the table and questions to the recipients’ chats.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u400-->How can AI agents use different tools in one workflow?
+                  </summary>
+                  <p>
+                    <!--home:u401-->Specify in chat which tools each role should use. An analysis
+                    agent exports data, a visualization agent creates a chart, and a review agent
+                    checks the chart against the figures using your checklist. NCF Agent
+                    Interconnect delivers the export and chart to the intended chats.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u402-->How do I tell AI agents when requirements change?
+                  </summary>
+                  <p>
+                    <!--home:u403-->Approve the change in chat and ask the analysis agent to notify
+                    the people it affects. NCF Agent Interconnect delivers the update to their
+                    chats. The development agent changes the calculation period, and the testing
+                    agent updates its checks and reports disputed cases.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u404-->How do I review each AI agent’s work by role (role-based
+                    review)?
+                  </summary>
+                  <p>
+                    <!--home:u405-->Specify in chat how each agent should demonstrate its result, or
+                    point to a prepared SKILL with criteria for recurring reviews. The development
+                    agent shows its changes, the testing agent reports which checks passed, and the
+                    documentation agent validates the user steps against that evidence. NCF Agent
+                    Interconnect delivers the reports to the recipients you named.
+                  </p>
+                </details>
+              </div>
+            </section>
+            <section class="qa-group" aria-labelledby="qa-group-5">
+              <h3 id="qa-group-5"><!--home:u406-->How to hand off work and continue it</h3>
+              <div class="qa-items">
+                <details>
+                  <summary>
+                    <!--home:u407-->How do I hand off a task and its context to another AI agent
+                    (handoff)?
+                  </summary>
+                  <p>
+                    <!--home:u408-->Name the recipient in chat. For recurring handoffs, point to a
+                    SKILL with the required materials. A research agent sends findings and sources
+                    to an editing agent, and a review agent checks a disputed claim at your request.
+                    NCF Agent Interconnect delivers the task and materials to the recipient’s chat.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u409-->How do I continue in a new chat and keep the agents’
+                    correspondence?
+                  </summary>
+                  <p>
+                    <!--home:u410-->Move the name to the new chat while keeping the NCF Agent
+                    Interconnect history, and ask the agent to read the whole exchange it can
+                    access. At your request, the editing agent continues the work, the research
+                    agent sends a source, and the review agent checks a paragraph. Pass along
+                    essential information from the original AI chat separately.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u411-->How do I restore an AI agent’s context after a pause?
+                  </summary>
+                  <p>
+                    <!--home:u412-->Ask the editing agent to reread all available NCF Agent
+                    Interconnect correspondence and specify where to resume. Under your workflow, an
+                    analysis agent clarifies new data and a review agent reports which issues are
+                    still open.
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    <!--home:u413-->How do I recover the reasoning behind an earlier decision
+                    (context retrieval)?
+                  </summary>
+                  <p>
+                    <!--home:u414-->Specify in chat which decision to revisit and who needs the
+                    findings. A former participant explains the reasons for the choice, a
+                    development agent uses them in the new task, and a testing agent checks whether
+                    the earlier conditions still hold. NCF Agent Interconnect delivers the findings
+                    to the recipients’ chats.
+                  </p>
+                </details>
+                <details>
+                  <summary><!--home:u415-->How do I set up a feedback loop between agents?</summary>
+                  <p>
+                    <!--home:u416-->Set the order of revisions in chat and point to a prepared SKILL
+                    with criteria for rechecking. A subject expert clarifies a rule, a writing agent
+                    revises the guide, and a testing agent checks it against your agreed scenario
+                    and reports back to both. NCF Agent Interconnect carries revisions and feedback
+                    between their chats.
+                  </p>
+                </details>
+                <p class="qa-group-link">
+                  <a
+                    href="https://no-colours-fabric.github.io/ncf-agent-interconnect/docs/usage.html#files-replies-and-history"
+                    ><!--home:u417-->Keeping history and handing off context</a
+                  >
+                </p>
+              </div>
+            </section>
+          </div>
         </section>
       </main>
       <footer class="site-footer">
