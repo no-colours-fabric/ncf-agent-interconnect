@@ -6353,21 +6353,26 @@
       }
     });
   }
-  collect(document);
-  document.querySelectorAll('template').forEach((template) => collect(template.content));
-
   const panel = document.getElementById('language-panel');
   const scrim = document.getElementById('language-scrim');
   const trigger = document.getElementById('language-trigger');
   const options = document.getElementById('language-options');
   const close = document.getElementById('language-close');
-  let current = 'en';
+  const publishedLocale = document.documentElement.dataset.pageLocale;
+  let current = publishedLocale || 'en';
   function text(key, params = {}) {
     let value = (DATA[current] || DATA.en)[key];
     for (const [name, replacement] of Object.entries(params))
       value = value.replace(`{${name}}`, String(replacement));
     return value;
   }
+  if (publishedLocale) {
+    window.NCF_HOME = { locale: publishedLocale, text };
+    return;
+  }
+  collect(document);
+  document.querySelectorAll('template').forEach((template) => collect(template.content));
+
   function apply(code, persist = false) {
     if (!DATA[code]) return;
     const previous = current;
@@ -6399,6 +6404,11 @@
     document.dispatchEvent(
       new CustomEvent('ncf-home-language-change', { detail: { code, previous } }),
     );
+  }
+  if (window.NCF_PAGE_BUILD_LOCALE) {
+    apply(window.NCF_PAGE_BUILD_LOCALE);
+    window.NCF_HOME = { languages: LANGUAGES };
+    return;
   }
   function closePanel() {
     panel.classList.remove('is-open');

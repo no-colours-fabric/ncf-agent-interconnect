@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import MarkdownIt from 'markdown-it';
 import footnote from 'markdown-it-footnote';
 import GithubSlugger from 'github-slugger';
+import { buildLocalizedPages } from './localized.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const output = path.resolve(root, '.local/pages-artifact');
@@ -251,17 +252,11 @@ if (!output.startsWith(`${root}${path.sep}.local${path.sep}`))
 await rm(output, { recursive: true, force: true });
 await cp(path.join(root, 'site'), output, { recursive: true });
 
-// The source frontend stays intact; only deployment metadata changes in the artifact.
-for (const filename of ['index.html', 'holiday.html', 'development.html']) {
-  const file = path.join(output, filename);
-  const html = await readFile(file, 'utf8');
-  const canonical = `${origin}${base}${filename === 'index.html' ? '' : filename}`;
-  const canonicalTag = `<link rel="canonical" href="${canonical}" />`;
-  const updated = /<link\b[^>]*rel=["']canonical["'][^>]*>/i.test(html)
-    ? html.replace(/<link\b[^>]*rel=["']canonical["'][^>]*>/i, canonicalTag)
-    : html.replace('</head>', `  ${canonicalTag}\n  </head>`);
-  await writeFile(file, updated);
-}
+const localizedUrls = await buildLocalizedPages(
+  path.join(root, 'site'),
+  new URL(base, origin),
+  writeArtifact,
+);
 
 const titles = new Map();
 for (const source of sources) {
@@ -326,13 +321,7 @@ ${scenarios
 `;
 await writeArtifact('llms.txt', llmsIndex);
 
-const urls = [
-  `${origin}${base}`,
-  `${origin}${base}holiday.html`,
-  `${origin}${base}development.html`,
-  `${origin}${base}docs/`,
-  ...sources.map(canonicalUrl),
-];
+const urls = [...localizedUrls, `${origin}${base}docs/`, ...sources.map(canonicalUrl)];
 const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((url) => `  <url><loc>${escapeXml(url)}</loc></url>`).join('\n')}\n</urlset>\n`;
 await writeArtifact('sitemap.xml', sitemap);
 await writeArtifact('sitemap.txt', urls.join('\n') + '\n');

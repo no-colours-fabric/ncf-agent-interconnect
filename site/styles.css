@@ -150,6 +150,9 @@ h3 {
   font: 600 0.88rem var(--font-body);
   white-space: nowrap;
 }
+.language-trigger[hidden] {
+  display: none;
+}
 .language-trigger svg {
   width: 18px;
   height: 18px;
@@ -233,7 +236,7 @@ h3 {
   flex-wrap: wrap;
   gap: 12px;
 }
-.language-options button {
+.language-options :is(button, a) {
   flex: 0 0 calc((100% - 48px) / 5);
   min-height: 52px;
   padding: 10px 15px;
@@ -245,13 +248,37 @@ h3 {
   font: 500 1rem var(--font-body);
   text-align: left;
 }
-.language-options button[aria-pressed='true'] {
+.language-options a {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+}
+.language-options :is(button[aria-pressed='true'], a[aria-current='page']) {
   border-color: #264660;
   background: #e3eef8;
   color: #183951;
 }
-.language-options button:hover {
+.language-options :is(button, a):hover {
   background: #edf4fb;
+}
+.page-languages {
+  width: min(100% - 48px, 1200px);
+  margin: 1.5rem auto;
+  color: var(--ink);
+  font-family: var(--font-body);
+}
+.page-languages summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.page-languages ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  padding-inline-start: 1.5rem;
+}
+.page-languages [aria-current='page'] {
+  font-weight: 700;
 }
 @media (prefers-reduced-motion: reduce) {
   .language-panel,
@@ -925,7 +952,7 @@ h3 {
   font: 500 0.9rem var(--font-body);
 }
 @media (max-width: 980px) {
-  .language-options button {
+  .language-options :is(button, a) {
     flex-basis: calc((100% - 24px) / 3);
   }
   .site-header {
@@ -1030,7 +1057,7 @@ h3 {
   .language-trigger {
     margin-left: auto;
   }
-  .language-options button {
+  .language-options :is(button, a) {
     flex-basis: calc((100% - 12px) / 2);
     font-size: 0.9rem;
   }

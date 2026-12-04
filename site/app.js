@@ -893,7 +893,7 @@ const languagePanel = document.getElementById('language-panel');
 const languageScrim = document.getElementById('language-scrim');
 const languageTrigger = document.getElementById('language-trigger');
 const languageOptions = document.getElementById('language-options');
-if (languageOptions)
+if (languageOptions && !window.NCF_PAGE_BUILD_LOCALE)
   LANGUAGES.forEach(([code, label]) => {
     const button = el('button', null, label);
     button.type = 'button';
@@ -953,11 +953,13 @@ document.addEventListener('keydown', (event) => {
     first.focus();
   }
 });
-let initialLanguage = 'en';
-try {
-  const saved = localStorage.getItem('ncf-site-language');
-  if (COPY[saved]) initialLanguage = saved;
-} catch (_) {
-  /* Use English. */
+let initialLanguage = window.NCF_PAGE_BUILD_LOCALE || 'en';
+if (!window.NCF_PAGE_BUILD_LOCALE) {
+  try {
+    const saved = localStorage.getItem('ncf-site-language');
+    if (COPY[saved]) initialLanguage = saved;
+  } catch (_) {
+    /* Use English. */
+  }
 }
 render(initialLanguage);
