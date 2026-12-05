@@ -56,12 +56,26 @@ export interface MacCodexInstall {
   cli: string;
 }
 
-export async function findMacCodex(): Promise<MacCodexInstall | null | undefined> {
+export async function findMacCodex(
+  useManifest = false,
+): Promise<MacCodexInstall | null | undefined> {
   const installs: MacCodexInstall[] = [];
   for (const { name, id } of discoveryCatalog.codex.bundles) {
     const desktop = path.join('/Applications', name);
-    const cli = path.join(desktop, cliLocation);
     try {
+      let cli = path.join(desktop, cliLocation);
+      if (useManifest) {
+        const root = path.join(desktop, 'Contents/Resources/codex-cli');
+        const manifest = JSON.parse(await readFile(path.join(root, 'codex-package.json'), 'utf8'));
+        if (
+          typeof manifest.entrypoint !== 'string' ||
+          !manifest.entrypoint ||
+          path.isAbsolute(manifest.entrypoint)
+        )
+          continue;
+        cli = path.resolve(root, manifest.entrypoint);
+        if (!cli.startsWith(root + path.sep)) continue;
+      }
       if ((await realpath(desktop)) !== desktop || (await realpath(cli)) !== cli) continue;
       const info = await lstat(cli);
       if (

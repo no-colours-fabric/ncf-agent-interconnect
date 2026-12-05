@@ -311,6 +311,7 @@ async function fixture(
   const queuedId = randomUUID();
   const activeTurn = randomUUID();
   let threadState = shared ? 'active' : 'notLoaded';
+  let afterResume: (() => void) | undefined;
   let latestTurn = { id: activeTurn, status: 'inProgress' };
   let queueStartError: CodexRpcRejection | undefined;
   let projection: object[] = [];
@@ -342,6 +343,7 @@ async function fixture(
         assert.equal(threadState, 'notLoaded');
         resumed.push(params);
         threadState = 'active';
+        afterResume?.();
         return { thread: { id: threadId } };
       }
       if (method === 'turn/steer') {
@@ -404,6 +406,12 @@ async function fixture(
     queued,
     steered,
     started,
+    resumeToIdle: (change?: () => void) => {
+      afterResume = () => {
+        threadState = 'idle';
+        change?.();
+      };
+    },
     resumed,
     unload: () => {
       threadState = 'notLoaded';
@@ -552,6 +560,36 @@ test('resumes an unloaded chat on its owner only for the verified head, without 
   assert.equal(f.resumed.length, 1);
   assert.equal(f.queued.length, 1);
   assert.equal(receipts, 1);
+});
+
+test('resume to idle starts only the same persisted head and never re-enqueues its content', async (t) => {
+  for (const changed of [false, true]) {
+    const f = await fixture(t, true);
+    f.unload();
+    f.echoInput();
+    await f.adapter.start();
+    await f.adapter.deliver(f.input);
+    Object.assign(f.queued[0]!, { id: f.queuedId });
+    f.resumeToIdle(
+      changed
+        ? () => Object.assign(f.queued[0]!, { input: [{ type: 'text', text: 'different' }] })
+        : undefined,
+    );
+    let receipts = 0;
+    f.adapter.observeDelivery(
+      f.attempt,
+      () => true,
+      () => receipts++,
+    );
+    await delay(250);
+    assert.deepEqual(
+      f.started,
+      changed ? [] : [{ threadId: f.input.binding.chatId, queuedSubmissionId: f.queuedId }],
+    );
+    assert.equal(f.queued.length, 1);
+    assert.equal(receipts, 0);
+    await f.adapter.stop();
+  }
 });
 
 test('a warm queue wake preserves other loaded desktop chats, independently of the sender', async (t) => {

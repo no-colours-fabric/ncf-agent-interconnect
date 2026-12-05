@@ -71,7 +71,13 @@ export class DesktopSessionDeliveryModel {
       if ('profile' in status) this.set({ known: status, busy: false });
       else if (status.state === 'configuration-required' || status.state === 'unsupported')
         this.set({ notice: status.state, busy: false });
-      else this.set({ ...this.state, notice: status.state, busy: false });
+      else
+        this.set({
+          ...this.state,
+          notice: status.diagnostic ? undefined : status.state,
+          issue: status.diagnostic,
+          busy: false,
+        });
     } catch {
       if (revision === this.revision)
         this.set({ ...this.state, notice: 'unavailable', busy: false });
@@ -127,7 +133,8 @@ export class DesktopSessionDeliveryModel {
       } else {
         this.finishWrite(
           undefined,
-          result.state === 'configuration-required' ? 'unavailable' : result.state,
+          result.diagnostic ??
+            (result.state === 'configuration-required' ? 'unavailable' : result.state),
         );
       }
     } catch {

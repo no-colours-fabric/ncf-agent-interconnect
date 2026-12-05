@@ -1,3 +1,17 @@
+export type DeliveryOperation =
+  | 'verifyInstall'
+  | 'verifyProfile'
+  | 'startServer'
+  | 'verifyOwner'
+  | 'connectServer'
+  | 'saveSetting'
+  | 'stopServer'
+  | 'readSetting';
+export interface DeliveryDiagnostic {
+  operation: DeliveryOperation;
+  code: string;
+}
+
 export type DesktopSessionDelivery =
   | {
       state: 'ready' | 'enabled';
@@ -8,12 +22,13 @@ export type DesktopSessionDelivery =
       restartRequired?: boolean;
     }
   | {
+      diagnostic?: DeliveryDiagnostic;
       state:
         'conflict' | 'unavailable' | 'unsupported' | 'close-required' | 'configuration-required';
     };
 
 export type DeliveryAction = 'status' | 'enable' | 'disable';
-export type DeliveryIssue = 'conflict' | 'unavailable' | 'close-required';
+export type DeliveryIssue = 'conflict' | 'unavailable' | 'close-required' | DeliveryDiagnostic;
 
 export function configurationProfile(configuration: string) {
   const match = /^(.*[\\/])config\.toml$/i.exec(configuration);
@@ -49,7 +64,7 @@ export async function configureChatDelivery(
       status.state === 'conflict' ||
       status.state === 'close-required'
     )
-      return { issue: status.state };
+      return { issue: status.diagnostic ?? status.state };
     if (status.state === 'ready' && status.profile !== profile) return { issue: 'unavailable' };
     const result = await invoke<DesktopSessionDelivery>('desktopSessionDelivery', {
       action: 'enable',
@@ -60,9 +75,11 @@ export async function configureChatDelivery(
       return { changed: true, status: result };
     return {
       issue:
-        result.state === 'conflict' || result.state === 'close-required'
-          ? result.state
-          : 'unavailable',
+        result.state === 'unavailable' && result.diagnostic
+          ? result.diagnostic
+          : result.state === 'conflict' || result.state === 'close-required'
+            ? result.state
+            : 'unavailable',
     };
   } catch {
     return { issue: 'unavailable' };

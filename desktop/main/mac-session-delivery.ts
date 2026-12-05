@@ -1,11 +1,16 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, realpath, unlink } from 'node:fs/promises';
+import { open, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { macControlSocket } from '../core/codex-queue.js';
+import {
+  jobRecord,
+  startProfileJob,
+  stopProfileJob,
+  type ProfileJob,
+} from './mac-profile-server.js';
+import { deliveryFailure, deliveryStep, diagnosticFor } from './mac-delivery-failure.js';
 import { atomicJson } from '../core/settings.js';
 import type { DesktopSessionDelivery } from '../shared/desktop-session-delivery.js';
 import { findMacCodex, macShortcutDirectory } from './codex-shortcut-mac.js';
@@ -31,22 +36,18 @@ type ManagedProcess = z.infer<typeof managedProcess>;
 const saved = settingReceipt.extend({
   previous: settingReceipt.optional(),
   managed: z.array(managedProcess).optional(),
+  jobs: z.array(jobRecord).optional(),
 });
-const checkedDaemon = z.object({
-  status: z.enum(['started', 'alreadyRunning']),
-  cliVersion: z.string().min(1),
-  appServerVersion: z.string().min(1),
-  socketPath: z.string(),
-  pid: managedProcess.shape.pid.nullish(),
-  managedCodexPath: managedProcess.shape.executable.nullish(),
-});
-
 export interface MacDeliveryHost {
   read(): Promise<string>;
   publish(url: string): Promise<void>;
   clear(): Promise<void>;
   chatgptRunning(): Promise<boolean>;
-  start(profile: string): Promise<{ url: string; managed?: ManagedProcess }>;
+  start(
+    profile: string,
+    previous?: ProfileJob,
+  ): Promise<{ url: string; managed?: ManagedProcess; job?: ProfileJob }>;
+  stopJob?(job: ProfileJob): Promise<void>;
   stop(managed: ManagedProcess): Promise<void>;
 }
 
@@ -92,98 +93,44 @@ export function createMacDeliveryHost(appPath: string): MacDeliveryHost {
       throw new Error('The managed delivery process has not confirmed exit');
     });
   }
-  async function identify(pid: number, managedPath: string, profile: string, marker: string) {
-    const executable = await realpath(managedPath);
-    async function witness(candidate: string) {
-      const owner = { pid, executable: candidate, profile, marker };
-      const { stdout } = await execute(
-        helper,
-        ['--identify-delivery-process', ...processArgs(owner)],
-        {
-          timeout: 3000,
-        },
-      );
-      return managedProcess.parse({ ...owner, startedAt: stdout.trim() });
-    }
-    try {
-      return await witness(executable);
-    } catch (error) {
-      // The macOS vendor package may report its bin/codex launcher, which execs
-      // the bundled CodexCLI binary in the same release directory.
-      const releases = path.join(profile, 'packages/app-server-daemon/releases');
-      if (
-        !/^[^/]+\/bin\/codex$/.test(path.relative(releases, executable)) ||
-        !executable.startsWith(releases + path.sep)
-      )
-        throw error;
-      const candidate = path.join(
-        path.dirname(path.dirname(executable)),
-        'CodexCLI.app/Contents/MacOS/codex',
-      );
-      if ((await realpath(candidate)) !== candidate) throw error;
-      return witness(candidate);
-    }
-  }
   return {
-    ...macDeliverySelector,
+    read: () => deliveryStep('readSetting', () => macDeliverySelector.read()),
+    publish: (url) => deliveryStep('saveSetting', () => macDeliverySelector.publish(url)),
+    clear: () => deliveryStep('saveSetting', () => macDeliverySelector.clear()),
     async chatgptRunning() {
       const { stdout } = await execute(helper, ['--chatgpt-running'], { timeout: 3000 });
       return z.enum(['running', 'closed']).parse(stdout.trim()) === 'running';
     },
-    async start(profile: string) {
-      const install = await findMacCodex();
-      if (!install || (await macShortcutDirectory(profile)) !== profile)
-        throw new Error('The selected desktop or profile is unavailable');
-      await execute(
-        '/usr/bin/codesign',
-        [
-          '--verify',
-          '--strict',
-          '-R=anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',
-          install.desktop,
-        ],
-        { timeout: 20000 },
-      );
-      if (process.env.CODEX_SQLITE_HOME && path.resolve(process.env.CODEX_SQLITE_HOME) !== profile)
-        throw new Error('The desktop uses a separate database location');
-      const marker = randomUUID();
-      const env = {
-        ...process.env,
-        CODEX_HOME: profile,
-        NCF_MAC_DELIVERY_OWNER: marker,
-      };
-      const { stdout } = await execute(install.cli, ['app-server', 'daemon', 'start'], {
-        env,
-        cwd: profile,
-        timeout: 30000,
-        maxBuffer: 16384,
-      });
-      const info = checkedDaemon.parse(JSON.parse(stdout));
-      let managed: ManagedProcess | undefined;
-      if (info.status === 'started') {
-        if (!info.pid || !info.managedCodexPath)
-          throw new Error('The launched delivery process could not be identified');
-        managed = await identify(info.pid, info.managedCodexPath, profile, marker).catch(() => {
-          throw new Error('The launched delivery process could not be identified');
-        });
-      }
-      try {
+    async start(profile, previous) {
+      const install = await findMacCodex(true);
+      if (!install) throw deliveryFailure('verifyInstall', 'INSTALLATION');
+      await deliveryStep('verifyProfile', async () => {
+        if ((await macShortcutDirectory(profile)) !== profile)
+          throw deliveryFailure('verifyProfile', 'PROFILE_PATH');
         if (
-          info.cliVersion !== info.appServerVersion ||
-          info.socketPath !== path.join(profile, 'app-server-control', 'app-server-control.sock')
+          process.env.CODEX_SQLITE_HOME &&
+          path.resolve(process.env.CODEX_SQLITE_HOME) !== profile
         )
-          throw new Error('The daemon identity or profile did not match');
-        const socket = await macControlSocket(profile);
-        const url = new URL('ws+unix://localhost' + socket + ':/rpc');
-        if (url.pathname !== socket + ':/rpc' || url.search || url.hash)
-          throw new Error('The local socket path cannot be represented by this desktop');
-        return { url: url.href, managed };
-      } catch (error) {
-        if (managed) await stop(managed);
-        throw error;
-      }
+          throw deliveryFailure('verifyProfile', 'DATABASE_LOCATION');
+      });
+      await deliveryStep('verifyInstall', () =>
+        execute(
+          '/usr/bin/codesign',
+          [
+            '--verify',
+            '--strict',
+            '-R=anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',
+            install.desktop,
+          ],
+          { timeout: 20000 },
+        ),
+      );
+      return deliveryStep('startServer', () =>
+        startProfileJob(install.desktop, profile, helper, previous),
+      );
     },
-    stop,
+    stopJob: (job) => deliveryStep('stopServer', () => stopProfileJob(job)),
+    stop: (item) => deliveryStep('stopServer', () => stop(item)),
   };
 }
 
@@ -230,16 +177,17 @@ export function createMacSessionDelivery(
     action: 'status' | 'enable' | 'disable',
     expected?: string,
   ): Promise<DesktopSessionDelivery> {
-    const record = await receipt();
-    const current = await host.read();
+    const record = await deliveryStep('readSetting', receipt);
+    const current = await deliveryStep('readSetting', () => host.read());
     const prior = record?.previous?.url === current ? record.previous : record;
     if (action === 'disable' && prior && prior.profile === expected) {
+      for (const job of record?.jobs ?? []) await host.stopJob!(job);
       for (const process of record?.managed ?? []) await host.stop(process);
       const changed = (await host.read()) === prior.url;
       if (changed) await host.clear();
       const remaining = await host.read();
-      if (remaining === prior.url) throw new Error('The login setting could not be cleared');
-      await unlink(file);
+      if (remaining === prior.url) throw deliveryFailure('saveSetting', 'SELECTOR_STILL_SET');
+      await deliveryStep('saveSetting', () => unlink(file));
       if (remaining) return { state: 'conflict' };
       return transition('ready', prior.profile, changed);
     }
@@ -248,42 +196,56 @@ export function createMacSessionDelivery(
       if (action !== 'enable' || expected === prior.profile)
         return { state: 'enabled', scope: 'login', profile: prior.profile };
     }
-    const profile = await selected();
+    const profile = await deliveryStep('verifyProfile', selected);
     if (!profile)
       return {
         state: action === 'status' ? 'configuration-required' : 'unavailable',
       };
     if (action !== 'enable' || expected !== profile)
       return { state: 'ready', scope: 'login', profile };
-    const { url, managed: started } = await host.start(profile);
+    const previousJob = record?.jobs?.find((job) => job.profile === profile);
+    const { url, managed: started, job } = await host.start(profile, previousJob);
+    const jobs = [...(record?.jobs ?? []), ...(job && !previousJob ? [job] : [])];
     const managed = [...(record?.managed ?? []), ...(started ? [started] : [])];
     // Either side of an interrupted profile switch can still be disabled.
     let stillSelected: boolean;
     try {
       stillSelected = (await selected()) === profile && (await host.read()) === current;
       if (stillSelected) {
-        await atomicJson(file, {
-          profile,
-          url,
-          previous: current && prior ? { profile: prior.profile, url: prior.url } : undefined,
-          managed,
-        });
+        await deliveryStep('saveSetting', () =>
+          atomicJson(file, {
+            profile,
+            url,
+            previous: current && prior ? { profile: prior.profile, url: prior.url } : undefined,
+            managed,
+            jobs,
+          }),
+        );
       }
     } catch (error) {
+      if (job && !previousJob) await host.stopJob!(job);
       if (started) await host.stop(started);
       throw error;
     }
     if (!stillSelected) {
+      if (job && !previousJob) await host.stopJob!(job);
       if (started) await host.stop(started);
       return handle('status');
     }
     await host.publish(url);
-    if ((await host.read()) !== url) throw new Error('The login setting could not be confirmed');
-    if (current) await atomicJson(file, { profile, url, managed });
+    if ((await host.read()) !== url) throw deliveryFailure('saveSetting', 'SELECTOR_CHANGED');
+    if (current)
+      await deliveryStep('saveSetting', () => atomicJson(file, { profile, url, managed, jobs }));
     return transition('enabled', profile, true);
   }
   return (action: 'status' | 'enable' | 'disable', expected?: string) => {
-    const job = tail.then(() => handle(action, expected));
+    const job = tail
+      .then(() => handle(action, expected))
+      .catch((error: unknown) => {
+        const diagnostic = diagnosticFor(error);
+        if (!diagnostic) throw error;
+        return { state: 'unavailable' as const, diagnostic };
+      });
     tail = job.catch(() => {});
     return job;
   };

@@ -1,3 +1,4 @@
+import { deliveryDiagnosticText } from './i18n/delivery-diagnostic.js';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import {
   Alert,
@@ -69,7 +70,7 @@ export function DesktopSessionDeliveryControl({
     <DesktopSessionDeliveryProgress locale={locale} action={pendingAction} />
   );
   useEffect(() => model.load(), [model]);
-  if (notice === 'unsupported' || (!known && !notice && !pendingAction)) return null;
+  if (notice === 'unsupported' || (!known && !notice && !issue && !pendingAction)) return null;
   const profile = configurationProfile(configuration);
   const selectedDelivery = known?.profile === profile ? known : undefined;
   const liveTarget = known?.profile === profile && (savedTarget || known?.state === 'enabled');
@@ -180,11 +181,13 @@ export function DesktopSessionDeliveryControl({
             </Button>
           }
         >
-          {visibleNotice === 'close-required'
-            ? copy.quitBeforeChange
-            : visibleNotice === 'configuration-required'
-              ? copy.unavailable
-              : copy[visibleNotice]}
+          {typeof visibleNotice === 'object'
+            ? deliveryDiagnosticText(locale, visibleNotice)
+            : visibleNotice === 'close-required'
+              ? copy.quitBeforeChange
+              : visibleNotice === 'configuration-required'
+                ? copy.unavailable
+                : copy[visibleNotice]}
         </Alert>
       )}
     </Box>

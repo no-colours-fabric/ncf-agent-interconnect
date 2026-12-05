@@ -1,5 +1,5 @@
 import { sendConfirmationText } from './codex-send-notice.js';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
@@ -7,6 +7,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import path from 'node:path';
 import { Duplex, Readable, Writable } from 'node:stream';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { z } from 'zod';
@@ -438,10 +439,15 @@ async function releaseQueueWorker(user: AbortSignal): Promise<void> {
   await Promise.all(closing);
 }
 
-export async function macControlSocket(home: string) {
+export const macProfileSocketName = 'ncf-desktop.sock';
+
+export async function macControlSocket(
+  home: string,
+  name: typeof macProfileSocketName | typeof controlSocket = controlSocket,
+) {
   const uid = process.getuid!();
   const directory = path.join(home, controlDirectory);
-  const socketPath = path.join(directory, controlSocket);
+  const socketPath = path.join(directory, name);
   const directoryInfo = await lstat(directory);
   if (
     !directoryInfo.isDirectory() ||
@@ -507,12 +513,45 @@ function connectWindowsControlSocket(home: string, signal: AbortSignal) {
 const sharedAppServerSession: QueueSession = async (profile, stopped, operation) =>
   withSharedServer(await codexQueueHome(profile.socket), stopped, operation);
 
+export async function verifyMacServer(home: string, endpoint: string) {
+  // The initialize exchange exercises the actual protocol without reading a chat.
+  await withSharedServer(home, AbortSignal.timeout(operationTimeout), async () => {}, endpoint);
+}
+
+async function selectedMacControlSocket(home: string) {
+  // A freshly enabled GUI uses the profile-local listener. Older sessions retain
+  // the vendor endpoint. Only an absent private listener selects the old route.
+  if (process.platform === 'darwin') {
+    let endpoint: string | undefined;
+    try {
+      endpoint = await macControlSocket(home, macProfileSocketName);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    if (endpoint) {
+      const helper = fileURLToPath(new URL('../assets/codex-mac-launcher', import.meta.url));
+      const { stdout } = await promisify(execFile)(
+        helper,
+        ['--verify-registered-listener', home, endpoint],
+        { timeout: 2500 },
+      );
+      if (stdout.trim() === 'selected') return endpoint;
+      if (stdout.trim() !== 'previous')
+        throw new Error('Could not confirm the desktop server for this profile');
+    }
+  }
+  return macControlSocket(home);
+}
+
 async function withSharedServer<T>(
   home: string,
   stopped: AbortSignal,
   operation: (call: QueueCall) => Promise<T>,
+  verifiedEndpoint?: string,
 ): Promise<T> {
-  const endpoint = process.platform === 'win32' ? undefined : await macControlSocket(home);
+  const endpoint =
+    verifiedEndpoint ??
+    (process.platform === 'win32' ? undefined : await selectedMacControlSocket(home));
   const lifetime = new AbortController();
   const signal = AbortSignal.any([stopped, lifetime.signal, AbortSignal.timeout(operationTimeout)]);
   signal.throwIfAborted();
@@ -1030,7 +1069,12 @@ export class CodexQueueAdapter implements AgentAdapter {
       )
         return;
       const watcher = watch(directory, { persistent: false }, (_event, filename) => {
-        if (filename === null || filename.toString() === controlSocket) changed();
+        if (
+          filename === null ||
+          filename.toString() === controlSocket ||
+          filename.toString() === macProfileSocketName
+        )
+          changed();
       });
       this.controlWatcher = watcher;
       watcher.once('error', () => {
@@ -1184,6 +1228,26 @@ export class CodexQueueAdapter implements AgentAdapter {
         if (shared) {
           if ((await this.verifyThread(call)).state !== 'notLoaded' || !current()) return;
           await call('thread/resume', { threadId, excludeTurns: true });
+          // Some owners resume to idle while leaving the original submission queued.
+          // Start only that same row; the owner atomically claims its queue ID.
+          if (
+            typeof row.id === 'string' &&
+            row.id &&
+            (await this.verifyThread(call)).state === 'idle' &&
+            current()
+          ) {
+            const head = await call('thread/queue/list', { threadId, limit: 1 });
+            const first = Array.isArray(head.data) ? head.data[0] : undefined;
+            if (
+              first?.id === row.id &&
+              first.clientUserMessageId === row.clientUserMessageId &&
+              singleText(first.input) === body &&
+              current()
+            ) {
+              item.wakePending = false;
+              await call('thread/queue/start', { threadId, queuedSubmissionId: row.id });
+            }
+          }
         } else {
           await this.wakeChat?.(this.profile, current, item.wakePending || 'delivery');
         }

@@ -5,15 +5,18 @@
 #import <unistd.h>
 #import <sys/event.h>
 #import <sys/stat.h>
+#import <sys/socket.h>
+#import <sys/un.h>
 #import <sys/sysctl.h>
 
 static BOOL ownerDirectory(NSString *path) {
     if (![path isAbsolutePath]) return NO;
     const char *filename = path.fileSystemRepresentation;
     struct stat info;
-    return lstat(filename, &info) == 0 && S_ISDIR(info.st_mode) &&
-        info.st_uid == getuid() && (info.st_mode & 0022) == 0 &&
-        [path isEqualToString:path.stringByResolvingSymlinksInPath];
+    char canonical[PATH_MAX];
+    return realpath(filename, canonical) && !strcmp(filename, canonical) &&
+        lstat(filename, &info) == 0 && S_ISDIR(info.st_mode) &&
+        info.st_uid == getuid() && (info.st_mode & 0022) == 0;
 }
 
 static BOOL verifiedDesktop(pid_t pid, const char *expected, struct proc_bsdinfo *info) {
@@ -66,6 +69,52 @@ static BOOL deliveryLaunchMatches(pid_t pid, const char *profile, const char *ma
         cursor = zero + 1;
     }
     return homeFound && markerFound;
+}
+
+// Match the actual listening peer to the launchd job, signed package and selected profile.
+static int verifyProfileListener(const char *pidText, const char *app, const char *profile, const char *marker, const char *socketPath) {
+    char *end = NULL;
+    long number = strtol(pidText, &end, 10);
+    if (!end || *end || (number != 0 && number < 2) || number > INT_MAX) return 1;
+    struct sockaddr_un address = {.sun_family = AF_UNIX};
+    if (strlcpy(address.sun_path, socketPath, sizeof address.sun_path) >= sizeof address.sun_path) return 1;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return 1;
+    pid_t peer = 0;
+    socklen_t length = sizeof peer;
+    BOOL matched = connect(fd, (struct sockaddr *)&address, sizeof address) == 0 &&
+        getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peer, &length) == 0 && peer > 1 && (!number || peer == number);
+    close(fd);
+    if (!matched) return 1;
+    struct proc_bsdinfo before, after;
+    char exe[PROC_PIDPATHINFO_MAXSIZE];
+    if (proc_pidpath(peer, exe, sizeof exe) <= 0 || !verifiedDesktop(peer, exe, &before)) return 1;
+    NSString *root = [@(app) stringByAppendingString:@"/Contents/Resources/codex-cli/"];
+    if (![@(exe) hasPrefix:root] || !deliveryLaunchMatches(peer, profile, marker)) return 1;
+    return verifiedDesktop(peer, exe, &after) && sameProcessIdentity(&before, &after) ? 0 : 1;
+}
+
+static int verifyRegisteredListener(const char *home, const char *endpoint) {
+    NSString *profile = @(home);
+    NSString *dir = [profile stringByAppendingPathComponent:@"app-server-control"];
+    NSString *filename = [dir stringByAppendingPathComponent:@"ncf-desktop.plist"];
+    struct stat st;
+    if (!ownerDirectory(profile) || !ownerDirectory(dir) ||
+        lstat(filename.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode) ||
+        st.st_uid != getuid() || st.st_nlink != 1 || (st.st_mode & 0077) || st.st_size > 32768) return 1;
+    NSDictionary *job = [NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:filename] error:NULL];
+    if (![job isKindOfClass:NSDictionary.class]) return 1;
+    NSDictionary *env = job[@"EnvironmentVariables"];
+    NSArray *args = job[@"ProgramArguments"];
+    if (![env isKindOfClass:NSDictionary.class] || ![args isKindOfClass:NSArray.class] || args.count != 6) return 1;
+    NSString *marker = env[@"NCF_MAC_DELIVERY_OWNER"];
+    NSString *desktop = args[4];
+    if (!([desktop isEqual:@"/Applications/ChatGPT.app"] || [desktop isEqual:@"/Applications/Codex.app"]) ||
+        ![env[@"CODEX_HOME"] isEqual:profile] || ![marker isKindOfClass:NSString.class] ||
+        ![[NSUUID alloc] initWithUUIDString:marker] ||
+        ![job[@"Label"] isEqual:[@"com.nocoloursfabric.chat-delivery." stringByAppendingString:marker]] ||
+        ![args[5] isEqual:[dir stringByAppendingPathComponent:@"ncf-desktop.sock"]]) return 1;
+    return verifyProfileListener("0",desktop.fileSystemRepresentation,home,marker.UTF8String,endpoint);
 }
 
 static NSString *processStart(const struct proc_bsdinfo *info) {
@@ -166,7 +215,7 @@ static BOOL rememberValue(NSString *__strong *value, const char *bytes) {
 }
 
 static NSDictionary *desktopLaunchPair(pid_t pid, NSString *executable, NSString *stockProfile,
-                                      NSString *stockData) {
+                                      NSString *stockData, NSString **route) {
     struct proc_bsdinfo before, after;
     if (!verifiedDesktop(pid, executable.fileSystemRepresentation, &before)) return nil;
     int mib[] = {CTL_KERN, KERN_PROCARGS2, pid};
@@ -202,6 +251,8 @@ static NSDictionary *desktopLaunchPair(pid_t pid, NSString *executable, NSString
     const char homeKey[] = "CODEX_HOME=";
     const char dataKey[] = "CODEX_ELECTRON_USER_DATA_PATH=";
     const char variantKey[] = "CODEX_ELECTRON_AGENT_RUN_ID=";
+    const char selectorKey[] = "CODEX_APP_SERVER_WS_URL=";
+    NSString *selector = nil;
     while (cursor < end && *cursor) {
         const char *zero = memchr(cursor, 0, end - cursor);
         if (!zero) return nil;
@@ -209,6 +260,9 @@ static NSDictionary *desktopLaunchPair(pid_t pid, NSString *executable, NSString
             if (!rememberValue(&envHome, cursor + sizeof homeKey - 1)) return nil;
         } else if (!strncmp(cursor, dataKey, sizeof dataKey - 1)) {
             if (!rememberValue(&envData, cursor + sizeof dataKey - 1)) return nil;
+        } else if (route && !strncmp(cursor, selectorKey, sizeof selectorKey - 1)) {
+            if (selector) return nil;
+            selector = [NSString stringWithUTF8String:cursor + sizeof selectorKey - 1];
         } else if (!strncmp(cursor, variantKey, sizeof variantKey - 1)) {
             return nil;
         }
@@ -236,7 +290,34 @@ static NSDictionary *desktopLaunchPair(pid_t pid, NSString *executable, NSString
     NSString *process = [NSString stringWithFormat:@"%d:%llu:%llu",
         pid, (unsigned long long)before.pbi_start_tvsec,
         (unsigned long long)before.pbi_start_tvusec];
+    if (route) *route = selector ?: @"";
     return @{@"state": @"running", @"profile": profile, @"desktopData": data, @"process": process};
+}
+
+// During a setting change the existing GUI keeps its original server until it exits.
+static int profileRoute(const char *home, const char *endpoint) {
+    @autoreleasepool {
+        if (verifyRegisteredListener(home, endpoint)) return 1;
+        NSString *wanted = [NSString stringWithFormat:@"ws+unix://localhost%s:/rpc",endpoint];
+        BOOL selected = NO, other = NO;
+        for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.openai.codex"]) {
+            if (app.terminated) continue;
+            NSString *exe = app.executableURL.path;
+            if (![exe hasPrefix:@"/Applications/ChatGPT.app/Contents/MacOS/"] &&
+                ![exe hasPrefix:@"/Applications/Codex.app/Contents/MacOS/"]) continue;
+            NSString *route = nil;
+            NSDictionary *pair = desktopLaunchPair(app.processIdentifier,exe,
+                [NSHomeDirectory() stringByAppendingPathComponent:@".codex"],
+                [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Codex"], &route);
+            if (!pair) return 1;
+            if ([pair[@"profile"] isEqual:@(home)]) {
+                if ([route isEqual:wanted]) selected = YES; else other = YES;
+            }
+        }
+        if (selected && other) return 1;
+        puts(other ? "previous" : "selected");
+        return 0;
+    }
 }
 
 static int inspectDesktop(const char *target, const char *home, const char *data) {
@@ -249,7 +330,7 @@ static int inspectDesktop(const char *target, const char *home, const char *data
         if (applications.count == 1) {
             NSRunningApplication *application = applications.firstObject;
             if (!application.terminated && [application.executableURL.path isEqualToString:expected]) {
-                NSDictionary *pair = desktopLaunchPair(application.processIdentifier, expected, stockProfile, stockData);
+                NSDictionary *pair = desktopLaunchPair(application.processIdentifier, expected, stockProfile, stockData, NULL);
                 if (pair) result = pair;
             }
         }
@@ -268,7 +349,7 @@ static int listSetupProfiles(const char *target, const char *home, const char *d
         for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.openai.codex"]) {
             if (app.terminated) continue;
             if (![app.executableURL.path isEqualToString:expected]) return 1;
-            NSDictionary *pair = desktopLaunchPair(app.processIdentifier, expected, stockProfile, stockData);
+            NSDictionary *pair = desktopLaunchPair(app.processIdentifier, expected, stockProfile, stockData, NULL);
             if (!pair) return 1;
             [profiles addObject:pair[@"profile"]];
         }
@@ -331,6 +412,12 @@ static int watchDesktopLaunches(void) {
 }
 
 int main(int argc, const char *argv[]) {
+    if (argc == 4 && strcmp(argv[1], "--verify-registered-listener") == 0) {
+        @autoreleasepool { return profileRoute(argv[2], argv[3]); }
+    }
+    if (argc == 7 && strcmp(argv[1], "--verify-profile-listener") == 0) {
+        @autoreleasepool { return verifyProfileListener(argv[2], argv[3], argv[4], argv[5], argv[6]); }
+    }
     if (argc == 2 && strcmp(argv[1], "--chatgpt-running") == 0) {
         @autoreleasepool {
             for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.openai.codex"]) {

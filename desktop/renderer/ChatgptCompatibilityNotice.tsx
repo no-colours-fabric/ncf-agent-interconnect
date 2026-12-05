@@ -1,3 +1,4 @@
+import { deliveryDiagnosticText } from './i18n/delivery-diagnostic.js';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { Alert, Box, FormControlLabel, Switch, Typography } from '@mui/material';
 import type { ApplicationDiscoverySnapshot } from '../shared/application-discovery.js';
@@ -144,7 +145,11 @@ export function ChatgptCompatibilityNotice({
       )}
       {visibleIssue && visibleIssue !== 'unsupported' && (
         <Box role="alert" sx={{ typography: 'body2' }}>
-          {visibleIssue === 'close-required' ? copy.quitBeforeChange : copy[visibleIssue]}
+          {typeof visibleIssue === 'object'
+            ? deliveryDiagnosticText(locale, visibleIssue)
+            : visibleIssue === 'close-required'
+              ? copy.quitBeforeChange
+              : copy[visibleIssue]}
         </Box>
       )}
     </Alert>

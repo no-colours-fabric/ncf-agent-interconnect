@@ -211,3 +211,41 @@ test('an older receipt releases only its login selector without inferring proces
   });
   assert.equal(current, '');
 });
+
+test('a concrete native refusal reaches Quick Connect and manual setup without logging its raw output', async (t) => {
+  const { deliveryStep } = await import('../desktop/main/mac-delivery-failure.js');
+  const { configureChatDelivery } = await import('../desktop/shared/desktop-session-delivery.js');
+  const { DesktopSessionDeliveryModel } =
+    await import('../desktop/renderer/desktop-session-delivery-model.js');
+  const directory = await mkdtemp(path.join(tmpdir(), 'ncf-profile-refusal-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const profile = '/fixture/work';
+  const host: MacDeliveryHost = {
+    read: async () => '',
+    chatgptRunning: async () => false,
+    publish: async () => assert.fail('Failed operations must not publish a selector'),
+    clear: async () => assert.fail(),
+    stop: async () => assert.fail(),
+    start: async () =>
+      deliveryStep('connectServer', async () => {
+        throw Object.assign(new Error('private response body'), { code: 'ECONNREFUSED' });
+      }),
+  };
+  const delivery = createMacSessionDelivery(directory, async () => profile, host);
+  const invoke: import('../desktop/shared/mcp-setup.js').McpSetupInvoke = async <T>(
+    _method: string,
+    request: unknown,
+  ) => {
+    const args = request as { action: 'enable' | 'status' | 'disable'; profile?: string };
+    return (await delivery(args.action, args.profile)) as T;
+  };
+  const diagnostic = { operation: 'connectServer', code: 'ECONNREFUSED' };
+  assert.deepEqual(await configureChatDelivery(invoke, profile + '/config.toml'), {
+    issue: diagnostic,
+  });
+  const model = new DesktopSessionDeliveryModel(invoke);
+  await model.refresh();
+  await model.change('enable', profile);
+  assert.deepEqual(model.getSnapshot().issue, diagnostic);
+  assert.equal(model.getSnapshot().known?.state, 'ready');
+});

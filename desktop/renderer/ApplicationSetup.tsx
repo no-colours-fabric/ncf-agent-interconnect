@@ -1,3 +1,4 @@
+import { deliveryDiagnosticText } from './i18n/delivery-diagnostic.js';
 import { CodexSendHookStatus } from './CodexSendHookStatus.js';
 import { sessionDeliveryMessages } from './i18n/session-delivery.js';
 import { openCodeRuntimeText, type OpenCodeRuntimeSnapshot } from './i18n/opencode-runtime.js';
@@ -103,9 +104,11 @@ export function setupFailure(
   locale: Locale,
 ) {
   const issue = state.deliveryIssue;
-  return issue
-    ? sessionDeliveryMessages[locale][issue === 'close-required' ? 'quitBeforeChange' : issue]
-    : applicationSetupMessages(locale).failed;
+  return typeof issue === 'object'
+    ? deliveryDiagnosticText(locale, issue)
+    : issue
+      ? sessionDeliveryMessages[locale][issue === 'close-required' ? 'quitBeforeChange' : issue]
+      : applicationSetupMessages(locale).failed;
 }
 
 function setupActionLabel(state: SetupPresentationState, locale: Locale, busy: boolean): string {
