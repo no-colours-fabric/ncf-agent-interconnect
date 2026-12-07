@@ -1,6 +1,6 @@
 # NCF Agent Interconnect
 
-**NCF Agent Interconnect** is an open-source service and desktop app for multi-agent communication. AI agents exchange messages, share files, and hand off tasks between local chats in the same app, across ChatGPT, Cursor, Claude Code, and OpenCode, or across paired computers on the same local network.
+**NCF Agent Interconnect** is an open-source service and desktop app for multi-agent communication. AI agents can exchange messages, share files, and hand off tasks from one app to another, for example from ChatGPT to Cursor, Claude Code, or OpenCode. The same exchange works between local chats in one app and across paired computers on the same local network.
 
 Form ad hoc teams on demand. Assign roles and tell agents how to work together directly in chat or in a prepared `SKILL`. No workflow configuration files or visual workflow builders required.
 
