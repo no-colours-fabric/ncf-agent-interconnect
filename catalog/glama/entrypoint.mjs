@@ -40,6 +40,48 @@ function safeError(error) {
   return token ? text.split(token).join('[redacted]') : text;
 }
 
+function summarizeElectronStderr(stderr) {
+  // Only emit known error fragments. Full stderr stays in the private log.
+  const missingLibrary = stderr.match(
+    /error while loading shared libraries: (lib[a-z0-9_+-][a-z0-9_.+-]{0,79}\.so(?:\.\d+)*):/i,
+  )?.[1];
+  return [
+    missingLibrary && 'Missing shared library: ' + missingLibrary,
+    /Failed to move to new namespace[^\r\n]*Operation not permitted/i.test(stderr) &&
+      'Chromium failed to move to a new namespace (Operation not permitted)',
+    /No usable sandbox!/i.test(stderr) && 'Chromium found no usable sandbox',
+    /SUID sandbox helper binary was found, but is not configured correctly/i.test(stderr) &&
+      'Chromium rejected the SUID sandbox helper configuration',
+    /Missing X server or \$DISPLAY/i.test(stderr) &&
+      'Chromium could not find the X server or DISPLAY',
+  ]
+    .filter(Boolean)
+    .join('; ');
+}
+
+async function reportElectronStartupFailure() {
+  if (!electron?.record.finished) return;
+  const { code, signal } = electron.record;
+  if (signal) message('Electron shutdown signal: ' + signal);
+  else if (code !== null && code !== undefined) message('Electron exit code: ' + code);
+  else message('Electron failed to spawn');
+
+  try {
+    const log = await open(path.join(directory, 'electron.stderr.log'), 'r');
+    try {
+      const { size } = await log.stat();
+      const buffer = Buffer.alloc(Math.min(size, 16 * 1024));
+      const { bytesRead } = await log.read(buffer, 0, buffer.length, size - buffer.length);
+      const summary = summarizeElectronStderr(buffer.toString('utf8', 0, bytesRead));
+      message('Electron stderr: ' + (summary || 'no recognized startup error in the final 16 KiB'));
+    } finally {
+      await log.close();
+    }
+  } catch {
+    message('Electron stderr diagnostic unavailable');
+  }
+}
+
 async function report() {
   if (directory)
     await writeFile(path.join(directory, 'lifecycle.json'), JSON.stringify(state, null, 2) + '\n', {
@@ -334,6 +376,7 @@ async function main() {
 main().catch(async (error) => {
   message('Startup failed: ' + safeError(error));
   state.error = safeError(error);
+  await reportElectronStartupFailure();
   await report().catch(() => {});
   await stop('startup failure', 1);
 });
