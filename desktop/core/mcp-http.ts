@@ -1,4 +1,4 @@
-import { sendInputSchema } from '../shared/send-input.js';
+import { agentInstructions, agentTools, type AgentToolName } from '../shared/agent-tools.js';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { McpServer, type ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -9,22 +9,14 @@ import {
   type CallToolResult,
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { nicknameSchema } from '../shared/contracts.js';
 import { secretMatches } from './peer.js';
-import {
-  agentInstructions,
-  agentToolFailure,
-  toolGuidance,
-  presentAgentResult,
-  type AgentToolName,
-} from './mcp-agent-guidance.js';
+import { agentToolFailure, presentAgentResult } from './mcp-agent-guidance.js';
 import type { NodeService } from './service.js';
 import { changedSender as changed, sendFromChat } from './chat-send.js';
 import { CodexConnectUnverified, SendChatRequired } from './mcp-agent-guidance.js';
 import { sendInputHash } from '../integrations/send-hash.js';
 import type { Binding } from '../shared/contracts.js';
 import { codexThreadId } from './service.js';
-import { chatRenameSchema } from './client-contexts.js';
 import { McpResponseHandoff, type ResponseInvocation } from './mcp-response-handoff.js';
 import { helperHelloSchema, type ClaudeHelper, type WakeSink } from './claude-sessions.js';
 import {
@@ -97,12 +89,11 @@ export function createAgentMcp(
         service.desktopChatGptLaunched();
     };
   }
-  function register<T extends z.ZodRawShape>(
-    name: AgentToolName,
-    inputSchema: T,
-    readOnlyHint: boolean,
+  type Shape<K extends AgentToolName> = (typeof agentTools)[K]['shape'];
+  function register<K extends AgentToolName>(
+    name: K,
     handler: (
-      args: z.infer<z.ZodObject<T>>,
+      args: z.infer<z.ZodObject<Shape<K>>>,
       extra: {
         _meta?: Record<string, unknown>;
         requestId?: string | number;
@@ -113,10 +104,9 @@ export function createAgentMcp(
         openCodeV2Identity?: OpenCodeV2Identity;
       },
     ) => unknown | Promise<unknown>,
-    destructiveHint = false,
   ): void {
     const callback = async (
-      args: z.infer<z.ZodObject<T>>,
+      args: z.infer<z.ZodObject<Shape<K>>>,
       extra: { _meta?: Record<string, unknown>; requestId?: string | number },
     ): Promise<CallToolResult> => {
       let delivery: string | undefined;
@@ -230,7 +220,7 @@ export function createAgentMcp(
         currentCall();
         const permit = extra._meta?.[claudeCallMetaKey];
         invoked = true;
-        const output = await handler(args as z.infer<z.ZodObject<T>>, {
+        const output = await handler(args as z.infer<z.ZodObject<Shape<K>>>, {
           ...extra,
           assertCurrent: currentCall,
           ...(handoff ? { handoff } : {}),
@@ -284,12 +274,13 @@ export function createAgentMcp(
         return handoff ? handoffs!.seal(handoff, response) : response;
       }
     };
-    const publishedShape = { ...inputSchema };
+    const definition = agentTools[name];
+    const publishedShape: Shape<K> = { ...definition.shape };
     if (codexClient) Reflect.deleteProperty(publishedShape, 'contextToken');
-    mcp.registerTool<z.ZodRawShape, z.ZodObject<T>>(
+    mcp.registerTool<z.ZodRawShape, z.ZodObject<Shape<K>>>(
       name,
       {
-        description: toolGuidance[name],
+        description: definition.description,
         inputSchema: z.strictObject(publishedShape, {
           error: (issue) =>
             name === 'agent_send' &&
@@ -298,12 +289,12 @@ export function createAgentMcp(
               ? 'Unrecognized key "connectionId". No message was sent. Retry the same agent_send without connectionId.'
               : undefined,
         }),
-        annotations: { readOnlyHint, destructiveHint, openWorldHint: !readOnlyHint },
+        annotations: definition.annotations,
       },
-      callback as ToolCallback<z.ZodObject<T>>,
+      callback as ToolCallback<z.ZodObject<Shape<K>>>,
     );
   }
-  register('node_status', {}, true, () => {
+  register('node_status', () => {
     const snapshot = service.snapshot();
     return {
       ...snapshot,
@@ -319,157 +310,96 @@ export function createAgentMcp(
       })),
     };
   });
-  register('node_peers', {}, true, () => {
+  register('node_peers', () => {
     const snapshot = service.snapshot();
     return {
       localNode: { id: snapshot.nodeId, label: snapshot.nodeLabel, available: snapshot.running },
       peers: snapshot.peers,
     };
   });
-  register(
-    'agent_connect',
-    {
-      nickname: nicknameSchema
-        .optional()
-        .describe(
-          'The owner-chosen agent nickname. For recovery, use this exact chat’s last confirmed own nickname.',
-        ),
-      connectionId: z
-        .uuid()
-        .optional()
-        .describe('Optional for reconnect. For an approved transfer, use the ID from the offer.'),
-      recoverOnly: z.boolean().optional().describe('Restore this chat’s existing binding.'),
-      transferId: z.uuid().optional(),
-      confirmTransfer: z.boolean().default(false),
-      resetHistory: z
-        .boolean()
-        .default(false)
-        .describe(
-          'Delete old local MCP history after explicit user approval; requires the reset choice transferId.',
-        ),
-      contextToken: z
-        .uuid()
-        .optional()
-        .describe('Supplied by the client integration. Omit this field.'),
-    },
-    false,
-    async (args, extra) => {
-      const { nickname, ...options } = args;
-      if (!nickname)
-        throw new SendChatRequired(
-          'send_chat_unbound',
-          'Call agent_connect with the name chosen by the owner for this chat.',
-        );
-      const input = { ...options, nickname };
-      const host = { client: mcp.server.getClientVersion()?.name ?? 'MCP', meta: extra._meta };
-      if (
-        !extra.openCodeV2Identity &&
-        (extra.handoff?.codexTransport || /codex/i.test(host.client))
-      ) {
-        const thread = codexThreadId(host);
-        const handoff = extra.handoff;
-        if (!thread || !handoff?.codexTransport || args.contextToken)
-          throw new CodexConnectUnverified();
-        const current = service.codexSends.authorizeConnect(thread, host.meta, input, () => {
-          if (!isActive()) throw new CodexConnectUnverified();
-          handoff.assertCurrent();
-        });
-        const result = await service.connectVerifiedCodex(input, thread, current);
-        if (result.status === 'connected' && isActive()) {
-          touch(result.binding.connectionId);
-          codexConnections.add(result.binding.connectionId);
-        }
-        return result;
-      }
-      const result = extra.openCodeV2Identity
-        ? await service.connectOpenCodeV2(input, extra.openCodeV2Identity)
-        : await service.connectAutomatic(input, host);
+  register('agent_connect', async (args, extra) => {
+    const { nickname, ...options } = args;
+    if (!nickname)
+      throw new SendChatRequired(
+        'send_chat_unbound',
+        'Call agent_connect with the name chosen by the owner for this chat.',
+      );
+    const input = { ...options, nickname };
+    const host = { client: mcp.server.getClientVersion()?.name ?? 'MCP', meta: extra._meta };
+    if (
+      !extra.openCodeV2Identity &&
+      (extra.handoff?.codexTransport || /codex/i.test(host.client))
+    ) {
+      const thread = codexThreadId(host);
+      const handoff = extra.handoff;
+      if (!thread || !handoff?.codexTransport || args.contextToken)
+        throw new CodexConnectUnverified();
+      const current = service.codexSends.authorizeConnect(thread, host.meta, input, () => {
+        if (!isActive()) throw new CodexConnectUnverified();
+        handoff.assertCurrent();
+      });
+      const result = await service.connectVerifiedCodex(input, thread, current);
       if (result.status === 'connected' && isActive()) {
         touch(result.binding.connectionId);
+        codexConnections.add(result.binding.connectionId);
       }
       return result;
-    },
-    true,
+    }
+    const result = extra.openCodeV2Identity
+      ? await service.connectOpenCodeV2(input, extra.openCodeV2Identity)
+      : await service.connectAutomatic(input, host);
+    if (result.status === 'connected' && isActive()) {
+      touch(result.binding.connectionId);
+    }
+    return result;
+  });
+  register('agent_rename', (args, extra) => {
+    if (!isActive()) throw new Error('The MCP session is no longer active');
+    if (handoffs && !extra.handoff) throw new Error('The MCP request is unavailable');
+    extra.handoff?.assertCurrent();
+    return service.renameFromChat(
+      args,
+      { client: mcp.server.getClientVersion()?.name ?? 'MCP', meta: extra._meta },
+      {
+        codexSessionBound: codexConnections.has(args.connectionId),
+        claudePermit: extra.claudePermit,
+        openCodeV2Identity: extra.openCodeV2Identity,
+      },
+    );
+  });
+  register('agent_clear_history', (args) =>
+    service.clearAgents(
+      { scope: args.scope, operationId: args.operationId, confirm: args.confirm },
+      { channel: 'mcp', session: sessionKey, connectionId: args.connectionId },
+    ),
   );
-  register(
-    'agent_rename',
-    {
-      ...chatRenameSchema.shape,
-      contextToken: z.uuid().optional().describe('Omit this field.'),
-    },
-    false,
-    (args, extra) => {
-      if (!isActive()) throw new Error('The MCP session is no longer active');
-      if (handoffs && !extra.handoff) throw new Error('The MCP request is unavailable');
-      extra.handoff?.assertCurrent();
-      return service.renameFromChat(
-        args,
-        { client: mcp.server.getClientVersion()?.name ?? 'MCP', meta: extra._meta },
-        {
-          codexSessionBound: codexConnections.has(args.connectionId),
-          claudePermit: extra.claudePermit,
-          openCodeV2Identity: extra.openCodeV2Identity,
-        },
-      );
-    },
-  );
-  register(
-    'agent_clear_history',
-    {
-      connectionId: z.uuid(),
-      scope: z.enum(['agent', 'all']).default('agent'),
-      operationId: z.uuid().optional(),
-      confirm: z.boolean().default(false),
-    },
-    false,
-    (args) =>
-      service.clearAgents(
-        { scope: args.scope, operationId: args.operationId, confirm: args.confirm },
-        { channel: 'mcp', session: sessionKey, connectionId: args.connectionId },
-      ),
-    true,
-  );
-  const read = {
-    connectionId: z.uuid(),
-    after: z.number().int().nonnegative().default(0),
-    limit: z.number().int().min(1).max(200).default(50),
-  };
-  register(
-    'agent_read',
-    {
-      ...read,
-      limit: read.limit.removeDefault().optional(),
-      waitMs: z.number().int().min(0).max(30_000).optional(),
-    },
-    false,
-    async (args, extra) => {
-      touch(args.connectionId);
-      const limit = args.limit ?? (args.waitMs ? 1 : 50);
-      const receive = async (nativeSelected = false) => {
-        if (nativeSelected) return { messages: [], nextCursor: args.after, hasMore: false };
-        if (!extra.claudePermit)
-          return service.read(args.connectionId, args.after, limit, true, extra.handoff);
-        const released = await service.readClaude(
-          args.connectionId,
-          args.after,
-          limit,
-          true,
-          extra.claudePermit,
-        );
-        return new ClaudeRelease(released.result, released.delivery);
-      };
-      if (!args.waitMs) return receive();
-      return service.readOnArrival(
+  register('agent_read', async (args, extra) => {
+    touch(args.connectionId);
+    const limit = args.limit ?? (args.waitMs ? 1 : 50);
+    const receive = async (nativeSelected = false) => {
+      if (nativeSelected) return { messages: [], nextCursor: args.after, hasMore: false };
+      if (!extra.claudePermit)
+        return service.read(args.connectionId, args.after, limit, true, extra.handoff);
+      const released = await service.readClaude(
         args.connectionId,
         args.after,
-        args.waitMs,
-        extra.handoff,
-        receive,
-        { client: mcp.server.getClientVersion()?.name ?? 'MCP', meta: extra._meta },
+        limit,
+        true,
+        extra.claudePermit,
       );
-    },
-  );
-  register('agent_history', read, false, async (args, extra) => {
+      return new ClaudeRelease(released.result, released.delivery);
+    };
+    if (!args.waitMs) return receive();
+    return service.readOnArrival(
+      args.connectionId,
+      args.after,
+      args.waitMs,
+      extra.handoff,
+      receive,
+      { client: mcp.server.getClientVersion()?.name ?? 'MCP', meta: extra._meta },
+    );
+  });
+  register('agent_history', async (args, extra) => {
     touch(args.connectionId);
     if (!extra.claudePermit)
       return service.read(args.connectionId, args.after, args.limit, false, extra.handoff);
@@ -482,7 +412,7 @@ export function createAgentMcp(
     );
     return new ClaudeRelease(released.result, released.delivery);
   });
-  register('agent_send', sendInputSchema.shape, false, async (args, extra) => {
+  register('agent_send', async (args, extra) => {
     const host = { client: mcp.server.getClientVersion()?.name ?? '', meta: extra._meta };
     const profiles = service.settings.value.adapters;
     const identity = extra.openCodeV2Identity;
@@ -556,47 +486,23 @@ export function createAgentMcp(
       verify();
     });
   });
-  register(
-    'agents_list',
-    {
-      nodeId: z.uuid().optional(),
-      nickname: nicknameSchema.optional(),
-      includeUnavailable: z.boolean().default(false),
-      cursor: z.string().max(512).optional(),
-      limit: z.number().int().min(1).max(200).default(100),
-    },
-    true,
-    (args) => service.listAgents(args),
-  );
-  register('agent_disconnect', { connectionId: z.uuid() }, false, (args) => {
+  register('agents_list', (args) => service.listAgents(args));
+  register('agent_disconnect', (args) => {
     const result = service.disconnect(args.connectionId);
     codexConnections.delete(args.connectionId);
     return result;
   });
-  register(
-    'attachment_stage',
-    { connectionId: z.uuid(), name: z.string().min(1).max(255) },
-    false,
-    (args) => {
-      touch(args.connectionId);
-      return service.stageAttachment(args.connectionId, args.name);
-    },
-  );
-  register(
-    'attachment_receive',
-    { connectionId: z.uuid(), messageId: z.uuid(), fileId: z.string().regex(/^[a-f0-9]{64}$/) },
-    true,
-    (args) => {
-      touch(args.connectionId);
-      return service.receiveFile(args.connectionId, args.messageId, args.fileId);
-    },
-  );
-  register(
-    'connection_events',
-    { connectionId: z.uuid(), after: z.number().int().nonnegative().default(0) },
-    true,
-    (args) => ({ events: service.store.events(args.connectionId, args.after) }),
-  );
+  register('attachment_stage', (args) => {
+    touch(args.connectionId);
+    return service.stageAttachment(args.connectionId, args.name);
+  });
+  register('attachment_receive', (args) => {
+    touch(args.connectionId);
+    return service.receiveFile(args.connectionId, args.messageId, args.fileId);
+  });
+  register('connection_events', (args) => ({
+    events: service.store.events(args.connectionId, args.after),
+  }));
   return mcp;
 }
 

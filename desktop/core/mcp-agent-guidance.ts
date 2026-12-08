@@ -1,3 +1,4 @@
+import type { AgentToolName } from '../shared/agent-tools.js';
 import { AttachmentStageStorageUnavailable } from './attachment-provenance.js';
 import { CodexConnectFailure } from './codex-queue.js';
 import { localAttachmentLimitError } from '../shared/attachment-limit.js';
@@ -11,51 +12,6 @@ const ordinaryBindingTools = new Set([
   'attachment_stage',
   'attachment_receive',
 ]);
-
-const connectAction =
-  'In a new chat, call agent_connect with the name assigned by the user. To reconnect, use the current name.';
-const renameAction =
-  'If a bound chat is assigned a different name, ask the user to confirm and end the turn. Call agent_rename only on a direct request from the user in this chat.';
-const sendAction =
-  'Call agent_send to send a message. If the task is only to send a message and it returns accepted: true, end the turn immediately.';
-const replyAction =
-  'To reply to Incoming NCF Agent Interconnect, use replyRef from Reply-To and text.';
-
-export const agentInstructions = [
-  sendAction,
-  replyAction,
-  connectAction,
-  renameAction,
-  'Use agent_disconnect when the user asks to disconnect. Obtain explicit user approval to transfer a name, reset a binding, or delete history.',
-].join('\n');
-
-export const toolGuidance = {
-  node_status: 'Show the status of this node.',
-  node_peers: 'List this node and its configured peers.',
-  agents_list: 'Find agents by name and node. Use nextCursor for the next page.',
-  agent_connect:
-    connectAction +
-    ' ' +
-    renameAction +
-    ' Use recoverOnly=true to restore this chat. Ask the user before transferring an occupied name or resetting its history.',
-  agent_rename: renameAction,
-  agent_disconnect: 'Disconnect this chat at the user’s request.',
-  agent_read: 'Read new incoming messages. Use nextCursor as after for the next page.',
-  agent_history: 'Read the history of this chat. Use nextCursor as after for the next page.',
-  agent_send:
-    sendAction +
-    ' ' +
-    replyAction +
-    ' For a new message, supply recipientNode and recipientNickname. For a legacy Reply-To, copy its three address fields.',
-  attachment_stage:
-    'Create a temporary attachment. Write to the returned localPath and pass it in files.',
-  attachment_receive: 'Open an attachment using its messageId and fileId.',
-  connection_events: 'Read connection events. Use the last event ID as after.',
-  agent_clear_history:
-    'Preview deletion for the requested scope. Only after the owner confirms that preview, repeat with its operationId and confirm=true.',
-};
-
-export type AgentToolName = keyof typeof toolGuidance;
 
 export class SendNotStored extends Error {
   constructor(readonly id: string) {

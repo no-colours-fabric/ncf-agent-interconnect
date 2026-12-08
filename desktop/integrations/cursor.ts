@@ -1,16 +1,20 @@
 import { mcpTransportIdentity } from './mcp-generation.js';
+import { agentInstructions, agentTools } from '../shared/agent-tools.js';
 import { cursorSendPending } from '../shared/send-input.js';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
   LoggingMessageNotificationSchema,
-  type LoggingMessageNotification,
+  type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { startAionBridge } from './aionui.js';
@@ -34,16 +38,57 @@ export function cursorRuntime(env: NodeJS.ProcessEnv): 'cursor' | 'aionui' {
   return expectedReferences || emptyReferences ? 'cursor' : 'aionui';
 }
 
+class CursorNodeError extends Error {}
+
+function nodeErrorMessage(error: unknown): string {
+  if (error instanceof CursorNodeError) return error.message;
+  if (error instanceof StreamableHTTPError && (error.code === 401 || error.code === 403))
+    return 'The local node rejected authorization. Check the Cursor setup in NCF Agent Interconnect.';
+  if (
+    error instanceof Error &&
+    (error.cause as NodeJS.ErrnoException | undefined)?.code === 'ECONNREFUSED'
+  )
+    return 'The local NCF Agent Interconnect node refused the connection.';
+  return 'The result of the NCF operation is unavailable.';
+}
+
+function cursorTools(): Tool[] {
+  return Object.entries(agentTools).map(([name, { shape, description, annotations }]) => {
+    const published = { ...shape };
+    // Cursor supplies this field through its native hook after the model's call.
+    Reflect.deleteProperty(published, 'contextToken');
+    const inputSchema = z.toJSONSchema(z.strictObject(published), {
+      target: 'draft-7',
+      io: 'input',
+    }) as Tool['inputSchema'];
+    return { name, description, annotations, inputSchema, execution: { taskSupport: 'forbidden' } };
+  });
+}
+
 /** Stdio keeps Cursor hook context separate from the shared HTTP MCP transport. */
 export async function startCursorBridge(nodeFile: string): Promise<{ close: () => Promise<void> }> {
-  let forwardLog: (notification: LoggingMessageNotification) => Promise<void> = async () => {};
+  const catalog = cursorTools();
+  const server = new Server(
+    { name: 'ncf-agent-interconnect-cursor', version: '1' },
+    { capabilities: { tools: {}, logging: {} }, instructions: agentInstructions },
+  );
   let remote: Client | undefined;
   let current = '';
-  let loading: Promise<Client> | undefined;
+  let opening: { identity: string; result: Promise<Client> } | undefined;
+  let closed = false;
   const descriptor = async () => {
-    const parsed = descriptorSchema.safeParse(JSON.parse(await readFile(nodeFile, 'utf8')));
-    if (!parsed.success) throw new Error('Start NCF Agent Interconnect before connecting MCP.');
-    const url = new URL(parsed.data.url);
+    const raw = await readFile(nodeFile, 'utf8').catch(() => {
+      throw new CursorNodeError(
+        'The NCF connection file is unavailable. Start NCF Agent Interconnect.',
+      );
+    });
+    let config: z.infer<typeof descriptorSchema>;
+    try {
+      config = descriptorSchema.parse(JSON.parse(raw));
+    } catch {
+      throw new CursorNodeError('The local NCF connection file is invalid.');
+    }
+    const url = new URL(config.url);
     if (
       url.protocol !== 'http:' ||
       url.hostname !== '127.0.0.1' ||
@@ -53,15 +98,20 @@ export async function startCursorBridge(nodeFile: string): Promise<{ close: () =
       url.search ||
       url.hash
     )
-      throw new Error('The local NCF Agent Interconnect connection is invalid.');
-    return parsed.data;
+      throw new CursorNodeError('The local NCF connection file is invalid.');
+    return config;
   };
-  const connect = async () => {
+  const connect = async (): Promise<Client> => {
     const config = await descriptor();
     const identity = await mcpTransportIdentity(nodeFile, config);
+    if (closed) throw new CursorNodeError('The Cursor MCP connection is closed.');
+    if (opening) {
+      if (opening.identity === identity) return opening.result;
+      await opening.result.catch(() => {});
+      return connect();
+    }
     if (remote && current === identity) return remote;
-    if (loading) return loading;
-    loading = (async () => {
+    const result = (async () => {
       await remote?.close();
       remote = undefined;
       const client = new Client({ name: 'Cursor', version: '1' });
@@ -71,74 +121,59 @@ export async function startCursorBridge(nodeFile: string): Promise<{ close: () =
           current = '';
         }
       };
-      client.setNotificationHandler(LoggingMessageNotificationSchema, async (notification) => {
-        await forwardLog(notification);
-      });
+      client.setNotificationHandler(LoggingMessageNotificationSchema, (notification) =>
+        server.notification(notification),
+      );
       await client.connect(
         new StreamableHTTPClientTransport(new URL(config.url), {
           requestInit: { headers: { authorization: 'Bearer ' + config.token } },
         }),
       );
+      if (closed) {
+        await client.close();
+        throw new CursorNodeError('The Cursor MCP connection is closed.');
+      }
       remote = client;
       current = identity;
       return client;
     })().finally(() => {
-      loading = undefined;
+      opening = undefined;
     });
-    return loading;
+    opening = { identity, result };
+    return result;
   };
-  const initial = await connect();
-  const server = new Server(
-    { name: 'ncf-agent-interconnect-cursor', version: '1' },
-    { capabilities: { tools: {}, logging: {} }, instructions: initial.getInstructions() },
-  );
-  forwardLog = (notification) => server.notification(notification);
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
-    try {
-      const result = await (await connect()).listTools();
-      return {
-        ...result,
-        tools: result.tools.map((tool) => {
-          if (tool.name !== 'agent_connect' && tool.name !== 'agent_rename') return tool;
-          const inputSchema = structuredClone(tool.inputSchema);
-          if (inputSchema.properties) delete inputSchema.properties.contextToken;
-          return { ...tool, inputSchema };
-        }),
-      };
-    } catch {
-      throw new Error(
-        'The local NCF Agent Interconnect node is unavailable. Start it and reconnect MCP.',
-      );
-    }
-  });
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: catalog }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     // The native hook completes this call after Cursor confirms which server actually ran.
     // Until then, keep the result inconclusive even if a hook is missing or interrupted.
     if (request.params.name === 'agent_send')
       return { isError: true, content: [{ type: 'text', text: cursorSendPending }] };
+    let client: Client | undefined;
     try {
       if (
         (request.params.name === 'agent_connect' || request.params.name === 'agent_rename') &&
         !request.params.arguments?.contextToken
       )
-        throw new Error(
+        throw new CursorNodeError(
           'Cursor did not provide the current chat. Check that the NCF Agent Interconnect Cursor plugin is enabled, then send the request again.',
         );
-      const client = await connect();
+      client = await connect();
       return await client.callTool(request.params);
     } catch (error) {
-      const previous = remote;
-      remote = undefined;
-      current = '';
-      await previous?.close().catch(() => {});
-      const message =
-        error instanceof Error && error.message.startsWith('Cursor did not provide')
-          ? error.message
-          : 'Reconnect the Cursor MCP integration to the local NCF Agent Interconnect node.';
-      return { isError: true, content: [{ type: 'text', text: message }] };
+      if (client && remote === client) {
+        remote = undefined;
+        current = '';
+        await client.close().catch(() => {});
+      }
+      return { isError: true, content: [{ type: 'text', text: nodeErrorMessage(error) }] };
     }
   });
+  // Subscribe to node notifications when available without delaying stdio discovery.
+  server.oninitialized = () => {
+    void connect().catch(() => {});
+  };
   server.onclose = () => {
+    closed = true;
     void remote?.close();
   };
   await server.connect(new StdioServerTransport());

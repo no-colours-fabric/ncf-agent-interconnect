@@ -6,12 +6,10 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { NodeService } from './service.js';
 import { aionId, aionUrl, aionJson, AionUiError, conversationSchema } from './aionui-api.js';
-import { nicknameSchema, type AdapterProfile } from '../shared/contracts.js';
+import { chatRenameSchema } from '../shared/agent-tools.js';
+import type { AdapterProfile } from '../shared/contracts.js';
 import { CursorHookAdapter } from './adapters.js';
 
-export const chatRenameSchema = z
-  .object({ connectionId: z.uuid(), nickname: nicknameSchema })
-  .strict();
 type ChatRename = z.infer<typeof chatRenameSchema>;
 
 const registration = z

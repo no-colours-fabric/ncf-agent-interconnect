@@ -338,20 +338,22 @@ try {
   while (cursorService.store.get(cursorMessage.id, 'in')?.state !== 'processed') { if (Date.now() > cursorDeadline) throw new Error('Packaged Cursor admission was not recorded'); await new Promise(resolve => setTimeout(resolve, 10)); }
   assert.equal(cursorService.store.dispatchState(cursorMessage.id).state, 'admitted');
 
-  // Reopen persisted state and start a fresh packaged bridge without reconnect/read tools.
+  // Cursor may relaunch before the persisted node after a computer restart.
   const previousCursorPid = cursorTransport.pid;
   assert.ok(Number.isInteger(previousCursorPid));
   await cursor.close(); clients.splice(clients.indexOf(cursor), 1);
   const previousCursorService = cursorService;
   await previousCursorService.close();
-  cursorService = new ownedCore.NodeService(previousCursorService.directory);
-  await cursorService.open();
   const restoredCursor = new Client({ name: 'packaged-cursor-restored-control', version: '1' });
   const restoredCursorTransport = new StdioClientTransport({ command: process.execPath, args: cursorConfig.args, cwd: directory, env: coldEnvironment, stderr: 'pipe' });
   await restoredCursor.connect(restoredCursorTransport); clients.push(restoredCursor);
   assert.ok(Number.isInteger(restoredCursorTransport.pid));
   assert.notEqual(restoredCursorTransport.pid, previousCursorPid);
-  await restoredCursor.listTools();
+  assert.deepEqual(await restoredCursor.listTools(), cursorTools);
+  assert.equal((await restoredCursor.callTool({ name: 'node_peers', arguments: {} })).isError, true);
+  cursorService = new ownedCore.NodeService(previousCursorService.directory);
+  await cursorService.open();
+  assert.equal((await restoredCursor.callTool({ name: 'node_peers', arguments: {} })).structuredContent.localNode.available, true);
   const nativeCall = randomUUID();
   const cursorReply = { replyRef: followup.followup_message.match(/replyRef="(r[0-9a-z]+)"/)[1], text: 'Cursor reply — Ё / Ω' };
   const before = await invokeCursorHook('beforeMCPExecution', {conversation_id:conversationId, tool_name:'agent_send', tool_input:JSON.stringify(cursorReply), tool_use_id:nativeCall, mcp_server_name:'user-ncf_agent_interconnect', command:[cursorConfig.command,...cursorConfig.args].join(' ')});

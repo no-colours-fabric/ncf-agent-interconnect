@@ -3,10 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { CursorHookAdapter, type EventInput } from '../desktop/core/adapters.js';
 import { cursorIntegration } from '../desktop/core/cursor-integration.js';
@@ -291,28 +292,80 @@ test('Cursor recovery becomes ready only after the exact completed turn arms its
   assert.deepEqual(await waiting, {});
 });
 
+async function openCursorClient(nodeFile: string) {
+  const next = new Client({ name: 'Cursor', version: '1' });
+  await next.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [
+        '--import',
+        'tsx',
+        path.join(process.cwd(), 'desktop/integrations/cursor.ts'),
+        '--node-file',
+        nodeFile,
+      ],
+    }),
+  );
+  return next;
+}
+
+test('Cursor can discover tools before NCF starts and recover on the same stdio connection', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ncf-cursor-start-order-'));
+  const nodeFile = path.join(directory, 'Integrations', 'node.json');
+  const upstream = new Client({ name: 'Cursor', version: '1' });
+  const client = await openCursorClient(nodeFile);
+  let service: NodeService | undefined;
+  t.after(async () => {
+    await upstream.close();
+    await client.close();
+    await service?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const catalog = await client.listTools();
+  const peers = () => client.callTool({ name: 'node_peers', arguments: {} });
+  const missing = await peers();
+  assert.equal(missing.isError, true);
+  assert.match(JSON.stringify(missing.content), /connection file.*unavailable/i);
+
+  service = new NodeService(directory);
+  await service.open();
+  await upstream.connect(
+    new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
+      requestInit: { headers: { authorization: 'Bearer ' + service.settings.value.localToken } },
+    }),
+  );
+  const expected = await upstream.listTools();
+  for (const tool of expected.tools) {
+    if (tool.name === 'agent_connect' || tool.name === 'agent_rename')
+      delete tool.inputSchema.properties?.contextToken;
+  }
+  assert.deepEqual(catalog, expected);
+  assert.equal(client.getInstructions(), upstream.getInstructions());
+  const expectedPeers = {
+    localNode: {
+      id: service.settings.value.nodeId,
+      label: service.settings.value.nodeLabel,
+      available: true,
+    },
+    peers: [],
+  };
+  assert.deepEqual((await peers()).structuredContent, expectedPeers);
+  const correct = await readFile(nodeFile, 'utf8');
+  await writeFile(nodeFile, JSON.stringify({ ...JSON.parse(correct), token: '0'.repeat(64) }));
+  const denied = await peers();
+  assert.equal(denied.isError, true);
+  assert.match(JSON.stringify(denied.content), /authorization/i);
+  assert.deepEqual(await client.listTools(), catalog);
+  await writeFile(nodeFile, correct);
+  assert.deepEqual((await peers()).structuredContent, expectedPeers);
+});
+
 test('Cursor plugin context is one-use and arbitrary owner prompts restore exact reactive delivery', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ncf-cursor-adapter-'));
   let service = new NodeService(directory);
   await service.open();
   const nodeFile = path.join(directory, 'Integrations', 'node.json');
-  const openClient = async () => {
-    const next = new Client({ name: 'Cursor', version: '1' });
-    await next.connect(
-      new StdioClientTransport({
-        command: process.execPath,
-        args: [
-          '--import',
-          'tsx',
-          path.join(process.cwd(), 'desktop/integrations/cursor.ts'),
-          '--node-file',
-          nodeFile,
-        ],
-      }),
-    );
-    return next;
-  };
-  let client = await openClient();
+  let client = await openCursorClient(nodeFile);
   t.after(async () => {
     await client.close().catch(() => {});
     await service.close();
@@ -599,9 +652,23 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
   await service.close();
   await beforeRestartWait;
   service = new NodeService(directory);
+  client = await openCursorClient(nodeFile);
+  assert.deepEqual(await client.listTools(), tools);
+  const offline = await client.callTool({ name: 'node_peers', arguments: {} });
+  assert.equal(offline.isError, true);
+  assert.match(JSON.stringify(offline.content), /refused the connection/i);
   await service.open();
-  client = await openClient();
-  await client.listTools();
+  assert.deepEqual(
+    (await client.callTool({ name: 'node_peers', arguments: {} })).structuredContent,
+    {
+      localNode: {
+        id: service.settings.value.nodeId,
+        label: service.settings.value.nodeLabel,
+        available: true,
+      },
+      peers: [],
+    },
+  );
   const listedCursor = (includeUnavailable = false) =>
     (
       service.listAgents({ includeUnavailable }) as {
@@ -674,12 +741,27 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
     assert.equal(result.isError, false);
     const row = service.store.get(result.data.id, 'out');
     assert.equal(row?.envelope.fromNickname, 'Курсор-ревьюер');
+    for (const [nickname, direction] of [
+      ['Курсор-ревьюер', 'out'],
+      ['Recipient', 'in'],
+    ]) {
+      const key = service.store.keyForNickname(nickname);
+      assert.ok(key, nickname);
+      const rows = service.store
+        .history(key, 0, 200)
+        .messages.filter((m) => m.direction === direction && m.envelope.text === text);
+      assert.deepEqual(
+        rows.map((m) => m.envelope.id),
+        [result.data.id],
+      );
+    }
     assert.doesNotMatch(JSON.stringify(result), /sendReceipt|contextToken|ncfSendProof/);
   };
+  await afterRestart('After Cursor starts before NCF');
   await service.stop();
   await service.start();
   await afterRestart('After NCF restart');
   await client.close();
-  client = await openClient();
+  client = await openCursorClient(nodeFile);
   await afterRestart('After Cursor bridge restart');
 });
