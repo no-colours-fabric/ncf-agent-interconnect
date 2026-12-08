@@ -1,6 +1,6 @@
 {
   "name": "ncf-agent-interconnect",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "private": true,
   "type": "module",
   "description": "A local message hub for AI agents, with MCP access and desktop client adapters.",

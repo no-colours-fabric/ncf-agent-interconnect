@@ -2,6 +2,10 @@
 
 LLM-optimized documentation: [llms.txt](llms.txt).
 
+## 3.0.1 — 2026-12-08
+
+- Keep Cursor’s MCP tools discoverable while the local node is offline and reconnect on the next tool call after it starts or restarts, using the same bridge without `mcp_auth` or a Cursor restart. Report missing connection files, refused connections, and authorization failures separately. [#18](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/18)
+
 ## 3.0.0 — 2026-12-08
 
 - **Breaking MCP API change:** Removed `delivery` from the `agent_send` response. Look up the returned message ID in `agent_history` for delivery status. MCP guidance ends send-only tasks on `accepted: true`.
