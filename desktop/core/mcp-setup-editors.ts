@@ -1,4 +1,8 @@
-import { isGeneratedCodexSendHookLabel } from '../shared/codex-send-hook-label.js';
+import {
+  codexChatHookMatcher,
+  legacyCodexSendHookMatcher,
+  isGeneratedCodexSendHookLabel,
+} from '../shared/codex-send-hook-label.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { applyEdits, modify, parse, parseTree, type Node, type ParseError } from 'jsonc-parser';
@@ -27,7 +31,7 @@ function managedCodexSendHook(value: unknown): boolean {
   if (
     !object(value) ||
     Object.keys(value).length !== 2 ||
-    value.matcher !== '^mcp__ncf_agent_interconnect__agent_send$' ||
+    (value.matcher !== codexChatHookMatcher && value.matcher !== legacyCodexSendHookMatcher) ||
     !Array.isArray(value.hooks) ||
     value.hooks.length !== 1
   )
@@ -545,20 +549,37 @@ export function editMcpConfiguration(
         const entries = (object(hookRoot) ? hookRoot[event] : undefined) ?? [];
         if (!Array.isArray(entries)) throw new Error('Invalid ' + event + ' hooks');
         const wanted = event === 'PreToolUse' ? wantedHooks.PreToolUse[0] : undefined;
+        // Carry forward a custom title only for the exact installed NCF command.
+        const legacy =
+          object(wanted) && wanted.matcher === codexChatHookMatcher
+            ? existingNamedHook(entries, { ...wanted, matcher: legacyCodexSendHookMatcher })
+            : undefined;
+        const migrated =
+          object(legacy) &&
+          Array.isArray(legacy.hooks) &&
+          !isGeneratedCodexSendHookLabel(legacy.hooks[0]?.statusMessage)
+            ? Object.assign(Object.create(null), legacy, { matcher: codexChatHookMatcher })
+            : undefined;
         const desiredEntry = object(wanted)
-          ? (existingNamedHook(entries, wanted) ?? wanted)
+          ? (existingNamedHook(entries, wanted) ?? migrated ?? wanted)
           : wanted;
         const present =
           desiredEntry && entries.some((entry) => isDeepStrictEqual(entry, desiredEntry));
         const stale = entries.some(
-          (entry) => managedCodexSendHook(entry) && !isDeepStrictEqual(entry, desiredEntry),
+          (entry) =>
+            (entry === legacy || managedCodexSendHook(entry)) &&
+            !isDeepStrictEqual(entry, desiredEntry),
         );
         if (stale || (desiredEntry && !present)) {
           mergedHooks ??= Object.assign(Object.create(null), hookRoot) as Record<string, unknown>;
           const kept: unknown[] = [];
           let inserted = false;
           for (const entry of entries) {
-            if (managedCodexSendHook(entry) || isDeepStrictEqual(entry, desiredEntry)) {
+            if (
+              entry === legacy ||
+              managedCodexSendHook(entry) ||
+              isDeepStrictEqual(entry, desiredEntry)
+            ) {
               if (desiredEntry && !inserted) {
                 kept.push(desiredEntry);
                 inserted = true;

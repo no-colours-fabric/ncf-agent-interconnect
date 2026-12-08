@@ -22,6 +22,7 @@ import { defaultMessageDisplayContext } from '../core/message-presentation.js';
 import { wakeStockChat } from './codex-chat-wake.js';
 import {
   macChatWake,
+  macSetupConfigurations,
   runningMacCodexConfiguration,
   watchMacChatLaunches,
 } from './codex-shortcut-mac.js';
@@ -190,6 +191,15 @@ else {
       service = new NodeService(data, {
         messageDisplayContext: () => defaultMessageDisplayContext(app.getSystemLocale()),
         runningCodexConfiguration,
+        runningCodexConfigurations:
+          process.platform === 'darwin' && !alternateUserData
+            ? () =>
+                macSetupConfigurations(
+                  app.getAppPath(),
+                  app.getPath('home'),
+                  app.getPath('appData'),
+                )
+            : undefined,
         wakeCodexChat: alternateUserData
           ? undefined
           : process.platform === 'darwin'

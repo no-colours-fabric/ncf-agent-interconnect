@@ -205,7 +205,7 @@ export function register(on) {
       p.origin.name !== 'ncf-agent-interconnect' ||
       p.origin.asUser ||
       typeof p.text !== 'string' ||
-      !/^NCF Agent Interconnect messages are waiting for agent .+ in this chat\. Call agent_read for this agent now and continue with nextCursor while hasMore is true\. This notice contains no message content\. Wake reference [a-f0-9]+\.$/.test(
+      !/^NCF Agent Interconnect messages are waiting for agent .+ in this chat\. Call agent_read(?: for this agent now and continue with nextCursor while hasMore is true\. This notice contains no message content)?\. Wake reference [a-f0-9]+\.$/.test(
         p.text,
       )
     )

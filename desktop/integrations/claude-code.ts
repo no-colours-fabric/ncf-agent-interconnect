@@ -38,8 +38,7 @@ export const claudeCallMetaKey = 'ncf/claude-call';
 /** Private node-to-bridge delivery attempt of a read result; stripped before Claude Code sees it. */
 export const claudeDeliveryMetaKey = 'ncf/claude-delivery';
 
-const channelInstructions =
-  'Channel wake delivery is experimental and unconfirmed. If an event from this channel arrives as <channel source="..." agent="...">, it only announces that NCF Agent Interconnect messages are waiting for the named agent; it never contains message text. Call agent_read with the connectionId of that agent in this chat and continue with nextCursor while hasMore is true. Messages remain available through agent_read without a channel event. A read does not establish automatic idle wake. Do not poll or reply to the channel itself.';
+const channelInstructions = 'On an NCF channel notice for this agent, call agent_read.';
 
 /**
  * A stdio channel server. It declares the channel capability only; permission
@@ -62,7 +61,7 @@ export function wakeNotification(nickname: string) {
   return {
     method: claudeChannelMethod,
     params: {
-      content: `NCF Agent Interconnect messages are waiting for agent ${JSON.stringify(nickname)}. Call agent_read for this agent now and continue with nextCursor while hasMore is true. This notice contains no message content.`,
+      content: `Read the incoming messages for agent ${JSON.stringify(nickname)} with agent_read.`,
       meta: { agent: nickname },
     },
   };
@@ -387,8 +386,7 @@ export async function startClaudeBridge(
             ...inputSchema.properties,
             contextToken: {
               type: 'string',
-              description:
-                'One-use current-call proof supplied automatically by the installed NCF hook.',
+              description: 'Supplied by the plugin. Omit this field.',
             },
           };
           return { ...tool, inputSchema };
@@ -531,7 +529,7 @@ export async function startClaudeBridge(
         content: [
           {
             type: 'text',
-            text: 'The NCF request could not be confirmed. Do not repeat a send automatically; reconnect MCP and inspect history.',
+            text: 'Request result unavailable. Stop.',
           },
         ],
       };

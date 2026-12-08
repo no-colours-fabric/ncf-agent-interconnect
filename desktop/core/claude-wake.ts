@@ -51,7 +51,7 @@ export function wakeNoticeText(nickname: string, reference: string): string {
   return (
     wakeNoticePrefix +
     JSON.stringify(nickname) +
-    ' in this chat. Call agent_read for this agent now and continue with nextCursor while hasMore is true. This notice contains no message content. Wake reference ' +
+    ' in this chat. Call agent_read. Wake reference ' +
     reference +
     '.'
   );

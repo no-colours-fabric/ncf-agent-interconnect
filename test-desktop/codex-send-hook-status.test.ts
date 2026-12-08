@@ -13,7 +13,7 @@ test('only ChatGPT’s current, enabled, matching profile hook can confirm sendi
     handlerType: 'command',
     command,
     enabled: true,
-    matcher: '^mcp__ncf_agent_interconnect__agent_send$',
+    matcher: '^mcp__ncf_agent_interconnect__agent_(connect|send)$',
     trustStatus: 'untrusted',
   };
   const row = { cwd, errors: [], hooks: [hook] };
@@ -31,6 +31,7 @@ test('only ChatGPT’s current, enabled, matching profile hook can confirm sendi
     { command: 'different codex-send-hook.js' },
     { eventName: 'postToolUse' },
     { matcher: '.*' },
+    { matcher: '^mcp__ncf_agent_interconnect__agent_send$' },
   ])
     assert.equal(status(change), 'unknown');
   for (const rows of [

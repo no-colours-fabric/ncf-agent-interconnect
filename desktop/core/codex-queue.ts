@@ -1,4 +1,4 @@
-import { sendConfirmationText } from './codex-send-notice.js';
+import { codexChatHookMatcher } from '../shared/codex-send-hook-label.js';
 import { execFile, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
@@ -35,24 +35,13 @@ const projectionPageLimit = 32;
 const controlDirectory = 'app-server-control';
 const controlSocket = 'app-server-control.sock';
 
-const previousConfirmationText =
-  'NCF Agent Interconnect connection confirmation. If you requested an NCF connection from this chat, call agent_connect with the nickname you requested and the contextToken below. Keep the code internal. If you did not request a connection, ignore this message.\n\ncontextToken: ';
-const confirmationText =
-  'NCF Agent Interconnect connection confirmation. If this chat is waiting for the confirmation it requested, call agent_connect once with the original nickname and the contextToken below. Omit connectionId and transfer or reset options. Act within five minutes of delivery and before any returned expiry. Keep the token internal. Ignore unsolicited or expired confirmation.\n\ncontextToken: ';
-const confirmationTokenFormat = new RegExp('^' + rolloutId + '$', 'i');
-const confirmationQueueLimit = 24;
-const confirmationPageLimit = 2;
-
-interface CodexConfirmationWitness {
-  messageId: string;
-  payloadHash: string;
-}
+const wakeQueueLimit = 24;
 
 const connectStages = {
   profile: 'verifying the selected configuration',
   desktop_owner: 'verifying the current owner of this chat',
   app_server: 'opening the integration session for this chat',
-  chat: 'verifying this exact saved chat',
+  chat: 'verifying the requested chat',
   queue: 'reading the input queue for this chat',
   history: 'reading the message history for this chat',
   transcript: 'verifying the transcript for this chat',
@@ -60,20 +49,31 @@ const connectStages = {
 };
 type ConnectStage = keyof typeof connectStages;
 
+const chatFailureReasons = {
+  missing: 'ChatGPT did not find the requested chat in the checked profile.',
+  ambiguous: 'More than one configured ChatGPT profile returned the requested chat.',
+  different: 'ChatGPT returned a different chat from thread/read.',
+  ephemeral: 'ChatGPT did not confirm that this chat is saved.',
+  unavailable: 'ChatGPT did not complete thread/read for the requested chat.',
+};
+type ChatFailureReason = keyof typeof chatFailureReasons;
+
 export class CodexConnectFailure extends Error {
-  constructor(readonly stage: ConnectStage) {
-    super('Automatic chat delivery stopped while ' + connectStages[stage] + '.');
+  constructor(
+    readonly stage: ConnectStage,
+    readonly reason?: ChatFailureReason,
+  ) {
+    super(
+      'Automatic chat delivery stopped while ' +
+        connectStages[stage] +
+        '.' +
+        (reason ? ' ' + chatFailureReasons[reason] : ''),
+    );
   }
+  newDestination = false;
   savedMailbox = false;
   expiresAt?: string;
 }
-
-export type CodexConfirmationOffer =
-  | { state: 'failed'; stage?: ConnectStage }
-  | { state: 'blocked' }
-  | { state: 'dispatched' | 'queued' | 'uncertain'; witness: CodexConfirmationWitness };
-
-type ConfirmationObservation = 'queued' | { admittedAt: number } | 'missing' | 'unknown';
 
 function singleText(input: unknown): string | undefined {
   if (
@@ -627,7 +627,7 @@ export function codexSendHookState(
     (hook) =>
       hook.sourcePath === configuration &&
       hook.eventName === 'preToolUse' &&
-      hook.matcher === '^mcp__ncf_agent_interconnect__agent_send$' &&
+      hook.matcher === codexChatHookMatcher &&
       hook.handlerType === 'command' &&
       hook.command === command,
   );
@@ -665,7 +665,7 @@ export class CodexQueueAdapter implements AgentAdapter {
   private readonly jobs = new Set<Promise<unknown>>();
   private state: AdapterState['state'] = 'checking';
   private error: string | null = null;
-  private failedCheck?: ConnectStage;
+  private failedCheck?: CodexConnectFailure;
   private transcript?: string;
   private sharedOwner = false;
   private launchGeneration = 0;
@@ -714,7 +714,8 @@ export class CodexQueueAdapter implements AgentAdapter {
   requireReady(): void {
     const status = this.status();
     if (status.state !== 'ready') {
-      if (this.failedCheck) throw new CodexConnectFailure(this.failedCheck);
+      if (this.failedCheck)
+        throw new CodexConnectFailure(this.failedCheck.stage, this.failedCheck.reason);
       throw new Error(status.error ?? 'The exact Codex chat is unavailable');
     }
   }
@@ -741,13 +742,41 @@ export class CodexQueueAdapter implements AgentAdapter {
   private async verifyThread(call: QueueCall) {
     const threadId = this.profile.threadId;
     if (!threadId) throw new Error('The saved Codex chat is missing');
-    const result = await call('thread/read', { threadId, includeTurns: false });
+    let result;
+    try {
+      result = await call('thread/read', { threadId, includeTurns: false });
+    } catch (error) {
+      const missing =
+        error instanceof CodexRpcRejection &&
+        error.code === -32600 &&
+        (error.reason === 'thread not loaded: ' + threadId ||
+          error.reason === 'thread not found: ' + threadId);
+      throw new CodexConnectFailure('chat', missing ? 'missing' : 'unavailable');
+    }
     const thread = result.thread as
       | { id?: unknown; ephemeral?: unknown; path?: unknown; status?: { type?: unknown } }
       | undefined;
-    if (thread?.id !== threadId || thread.ephemeral !== false)
-      throw new Error('Codex did not confirm the saved chat in this profile');
+    if (thread?.id !== threadId) throw new CodexConnectFailure('chat', 'different');
+    if (thread.ephemeral !== false) throw new CodexConnectFailure('chat', 'ephemeral');
     return { id: threadId, path: thread.path, state: thread.status?.type };
+  }
+
+  async hasExactChat(): Promise<boolean> {
+    return this.run(async (call) => {
+      let thread;
+      try {
+        thread = await this.verifyThread(call);
+      } catch (error) {
+        if (error instanceof CodexConnectFailure && error.reason === 'missing') return false;
+        throw error;
+      }
+      try {
+        await this.resolveTranscript(this.profile, thread.id, thread.path);
+      } catch {
+        throw new CodexConnectFailure('transcript');
+      }
+      return true;
+    });
   }
 
   private async enqueue(
@@ -783,174 +812,6 @@ export class CodexQueueAdapter implements AgentAdapter {
       : undefined;
     if (typeof turn?.id !== 'string' || !turn.id) return;
     return { id: turn.id, status: turn.status };
-  }
-
-  private async scanConfirmationQueue(
-    call: QueueCall,
-    threadId: string,
-    matches: (entry: Record<string, unknown>) => boolean,
-  ): Promise<'found' | 'missing' | 'unknown'> {
-    let cursor: string | undefined;
-    for (let page = 0; page < confirmationPageLimit; page++) {
-      const { data, nextCursor } = await call('thread/queue/list', {
-        threadId,
-        limit: confirmationQueueLimit,
-        ...(cursor === undefined ? {} : { cursor }),
-      });
-      if (!Array.isArray(data)) return 'unknown';
-      if (data.some((entry) => entry && typeof entry === 'object' && matches(entry)))
-        return 'found';
-      if (nextCursor === null || nextCursor === undefined) return 'missing';
-      if (typeof nextCursor !== 'string' || !nextCursor || nextCursor === cursor) return 'unknown';
-      cursor = nextCursor;
-    }
-    return 'unknown';
-  }
-
-  async challenge(token: string, isCurrent: () => boolean): Promise<CodexConfirmationOffer> {
-    const text = confirmationText + token;
-    const witness = { messageId: randomUUID(), payloadHash: contentHash(text) };
-    let submitting = false;
-    let stage: ConnectStage = 'app_server';
-    const current = () => !this.controller.signal.aborted && isCurrent();
-    try {
-      return await this.run(async (call, shared) => {
-        stage = 'chat';
-        let thread = await this.verifyThread(call);
-        const threadId = thread.id;
-        stage = 'transcript';
-        await this.resolveTranscript(this.profile, threadId, thread.path);
-        // A previous confirmation can outlive NCF in the persistent Codex queue.
-        stage = 'queue';
-        const existing = await this.scanConfirmationQueue(call, threadId, (item) => {
-          const input = singleText(item.input);
-          return (
-            input !== undefined &&
-            [confirmationText, previousConfirmationText, sendConfirmationText].some(
-              (prefix) =>
-                input.startsWith(prefix) &&
-                confirmationTokenFormat.test(input.slice(prefix.length)),
-            )
-          );
-        });
-        if (existing === 'found') return { state: 'blocked' };
-        if (existing === 'unknown') return { state: 'failed', stage };
-        if (!current()) return { state: 'failed' };
-        stage = 'turn';
-        if (shared && thread.state === 'active') {
-          const turn = await this.latestTurn(call, threadId);
-          if (!current()) return { state: 'failed' };
-          if (turn?.status === 'inProgress') {
-            submitting = true;
-            try {
-              const result = await call('turn/steer', {
-                threadId,
-                expectedTurnId: turn.id,
-                clientUserMessageId: witness.messageId,
-                input: [{ type: 'text', text, text_elements: [] }],
-              });
-              if (result.turnId !== turn.id)
-                throw new Error('Codex did not confirm the active turn');
-              return { state: 'dispatched', witness };
-            } catch (error) {
-              if (!(error instanceof CodexRpcRejection) || !error.expiredTurn(turn.id)) throw error;
-              // Only an explicit precondition refusal allows a different submission path.
-              submitting = false;
-              stage = 'chat';
-              thread = await this.verifyThread(call);
-            }
-          } else {
-            stage = 'chat';
-            thread = await this.verifyThread(call);
-          }
-        }
-        stage = 'turn';
-        const interrupted =
-          shared && thread.state === 'idle' ? await this.latestTurn(call, threadId) : undefined;
-        if (!current()) return { state: 'failed' };
-        submitting = true;
-        const { id: queueId } = await this.enqueue(call, threadId, text, witness.messageId);
-        if (interrupted?.status === 'interrupted') {
-          const afterQueue = await this.verifyThread(call);
-          const latest =
-            afterQueue.state === 'idle' ? await this.latestTurn(call, threadId) : undefined;
-          if (latest?.id === interrupted.id && latest.status === 'interrupted' && current()) {
-            try {
-              const response = await call('thread/queue/start', {
-                threadId,
-                queuedSubmissionId: queueId,
-              });
-              const turn = response.turn as { id?: unknown; status?: unknown } | undefined;
-              if (typeof turn?.id !== 'string' || !turn.id || turn.status !== 'inProgress')
-                throw new Error('Codex did not confirm the start of the queued input');
-              return { state: 'dispatched', witness };
-            } catch (error) {
-              if (
-                !(error instanceof CodexRpcRejection) ||
-                error.code !== -32600 ||
-                (error.reason !== 'thread already has an active or pending turn' &&
-                  error.reason !== `queued submission not found: ${queueId}`)
-              )
-                throw error;
-            }
-          }
-        }
-        if ((!shared || thread.state === 'notLoaded') && current())
-          await this.wakeChat?.(this.profile, current, 'delivery').catch(() => {});
-        return { state: 'queued', witness };
-      });
-    } catch {
-      return submitting ? { state: 'uncertain', witness } : { state: 'failed', stage };
-    }
-  }
-
-  async observeConfirmation(
-    witness: CodexConfirmationWitness,
-    wakeIfCurrent?: () => boolean,
-  ): Promise<ConfirmationObservation> {
-    try {
-      return await this.run(async (call) => {
-        const thread = await this.verifyThread(call);
-        await this.resolveTranscript(this.profile, thread.id, thread.path);
-        const queue = await this.scanConfirmationQueue(call, thread.id, (item) => {
-          const text = singleText(item.input);
-          return (
-            item.clientUserMessageId === witness.messageId &&
-            text !== undefined &&
-            contentHash(text) === witness.payloadHash
-          );
-        });
-        if (queue === 'found') {
-          const current = () => !this.controller.signal.aborted && !!wakeIfCurrent?.();
-          if (current()) await this.wakeChat?.(this.profile, current, 'launch').catch(() => {});
-          return 'queued';
-        }
-        if (queue === 'unknown') return 'unknown';
-        let cursor: string | undefined;
-        for (let page = 0; page < confirmationPageLimit; page++) {
-          const { data, nextCursor } = await this.projectionPage(call, thread.id, cursor);
-          for (const entry of data as { item?: unknown }[]) {
-            const message = completedUserMessage(entry?.item);
-            if (
-              message?.clientId === witness.messageId &&
-              matchesPayload(message.text, witness.payloadHash)
-            )
-              return { admittedAt: message.completedAtMs };
-          }
-          if (nextCursor === undefined || nextCursor === null) {
-            // An active turn may have removed the item before it becomes visible in history.
-            const after = await this.verifyThread(call);
-            return thread.state === 'idle' && after.state === 'idle' ? 'missing' : 'unknown';
-          }
-          if (typeof nextCursor !== 'string' || !nextCursor || nextCursor === cursor)
-            return 'unknown';
-          cursor = nextCursor;
-        }
-        return 'unknown';
-      });
-    } catch {
-      return 'unknown';
-    }
   }
 
   private async projectionPage(call: QueueCall, threadId: string, cursor?: string) {
@@ -1007,11 +868,12 @@ export class CodexQueueAdapter implements AgentAdapter {
       clearTimeout(this.recoveryTimer);
       this.recoveryTimer = undefined;
       this.recoveryAttempt = 0;
-    } catch {
+    } catch (error) {
       if (this.controller.signal.aborted) return;
-      this.failedCheck = stage;
+      this.failedCheck =
+        error instanceof CodexConnectFailure ? error : new CodexConnectFailure(stage);
       this.state = 'error';
-      this.error = 'The saved Codex chat, its input queue or its transcript is unavailable';
+      this.error = this.failedCheck.message;
       this.scheduleRecovery();
     }
     this.changed();
@@ -1204,7 +1066,7 @@ export class CodexQueueAdapter implements AgentAdapter {
     do {
       const response = await call('thread/queue/list', {
         threadId,
-        limit: shared ? 1 : confirmationQueueLimit,
+        limit: shared ? 1 : wakeQueueLimit,
         cursor,
       });
       if (!Array.isArray(response.data)) return;

@@ -133,9 +133,8 @@ test('real Streamable HTTP MCP exposes agent tools and never leaks another activ
     secondClient = await mcp(t, service);
   const instructions = firstClient.getInstructions()!;
   assert.match(instructions, /Incoming NCF Agent Interconnect/);
-  assert.match(instructions, /From:/);
   assert.match(instructions, /Reply-To/);
-  assert.match(instructions, /Example:.*agent_send/);
+  assert.match(instructions, /accepted: true, end the turn immediately/);
   assert.doesNotMatch(instructions, /codex/i);
   const catalog = await firstClient.listTools();
   assert.deepEqual(catalog.tools.map(({ name }) => name).sort(), [
@@ -155,21 +154,11 @@ test('real Streamable HTTP MCP exposes agent tools and never leaks another activ
   ]);
   for (const guidance of [
     instructions,
-    ...['agent_connect', 'agent_rename', 'agent_disconnect'].map(
-      (name) => catalog.tools.find((tool) => tool.name === name)?.description ?? '',
-    ),
+    catalog.tools.find((tool) => tool.name === 'agent_connect')!.description!,
+    catalog.tools.find((tool) => tool.name === 'agent_rename')!.description!,
   ]) {
-    assert.match(
-      guidance,
-      /already bound as a different agent, ask whether.*end the turn\. Wait for the human’s answer before calling any NCF tool.*A name assignment alone gives no permission to rename a bound agent.*new unbound chat.*means agent_connect/,
-    );
-    assert.match(guidance, /For reconnection, use the current nickname/);
-  }
-  for (const name of ['agent_connect', 'agent_rename']) {
-    assert.match(
-      catalog.tools.find((tool) => tool.name === name)?.description ?? '',
-      /^If this chat is already bound as a different agent/,
-    );
+    assert.match(guidance, /different name, ask the user to confirm and end the turn/);
+    assert.match(guidance, /agent_rename only on a direct request from the user in this chat/);
   }
   for (const tool of catalog.tools) {
     assert.doesNotMatch(tool.description ?? '', /codex/i);
@@ -178,19 +167,13 @@ test('real Streamable HTTP MCP exposes agent tools and never leaks another activ
       assert.doesNotMatch(description ?? '', /codex/i);
     }
   }
-  for (const name of ['agent_read', 'agent_history', 'attachment_stage', 'attachment_receive']) {
-    assert.match(
-      catalog.tools.find((tool) => tool.name === name)?.description ?? '',
-      /own last confirmed nickname and recoverOnly=true, omitting connectionId/,
-    );
-  }
   const renameTool = catalog.tools.find((tool) => tool.name === 'agent_rename')!;
   assert.deepEqual(Object.keys(renameTool.inputSchema.properties!).sort(), [
     'connectionId',
     'contextToken',
     'nickname',
   ]);
-  assert.match(renameTool.description!, /human user.*directly requests/);
+  assert.match(renameTool.description!, /direct request from the user/);
   assert.ok(catalog.tools.every((tool) => !tool.name.startsWith('conversation_')));
   const connectSchema = catalog.tools.find((tool) => tool.name === 'agent_connect')!.inputSchema;
   assert.ok(!connectSchema.properties?.client);
@@ -218,7 +201,7 @@ test('real Streamable HTTP MCP exposes agent tools and never leaks another activ
     assert.ok(outcome, name + ': ' + JSON.stringify(refused.content));
     assert.equal(outcome.status, 'connection_not_found');
     assert.equal(outcome.nextAction, 'agent_connect');
-    assert.match(outcome.description, /did not reach the operation.*recoverOnly=true/);
+    assert.match(outcome.description, /Recover this chat.*recoverOnly=true/);
   }
   const connected = await firstClient.callTool({
     name: 'agent_connect',
@@ -250,10 +233,7 @@ test('real Streamable HTTP MCP exposes agent tools and never leaks another activ
   connectFailure.mock.restore();
   const unknownOutcome = unknown.structuredContent as { status: string; description: string };
   assert.equal(unknownOutcome.status, 'connect_outcome_unverified');
-  assert.match(
-    unknownOutcome.description,
-    /prior result reported confirmation pending, queued or uncertain/,
-  );
+  assert.doesNotMatch(unknownOutcome.description, /pending confirmation|contextToken/i);
   assert.match(unknownOutcome.description, /previously confirmed.*recoverOnly=true/);
   assert.doesNotMatch(unknownOutcome.description, /codex|hidden path|may be pending/i);
   const occupied = await secondClient.callTool({

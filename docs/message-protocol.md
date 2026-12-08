@@ -65,11 +65,9 @@ There is no name-based discovery, implicit local destination or local fallback.
 The explicit local UUID selects a local mailbox without requiring remote peers.
 A remote recipient must be a configured peer.
 
-Successful sends return the message UUID, `accepted: true`, the explicit recipient
-address and `delivery`. Acceptance means durable storage, not receipt by an agent.
-Delivery is `queued`, `accepted_by_node` or `received_by_agent`. The last status
-means MCP returned the message or its exact client chat admitted it; it does not
-mean the task is complete. `agent_history` and `agent_read` expose this status too.
+A successful MCP `agent_send` returns the message UUID, `accepted: true` and the recipient
+address. Delivery progress is recorded by the node and available in message history.
+A send-only task ends on acceptance.
 
 An offline configured node keeps its remote queue. A mailbox without a bound chat
 keeps messages for that name on that node, including an explicitly selected local
@@ -135,13 +133,13 @@ Call `agent_send` directly in the originating chat. The tool schema accepts the 
 | Cursor Agent in AionUi | The paired AionUi instance verifies the runtime conversation and access to the exact conversation before issuing the request ticket.                                                                                                          |
 | Standard MCP           | A host can sign each outgoing request using an owner-authorized key exclusive to its actual chat. A single shared URL and bearer give no sender authority.                                                                                    |
 
-ChatGPT setup installs the hook for the selected profile through the normal Apply or Connect action. Host trust and approval settings still apply. A verified send returns its ordinary result directly. If either channel is unavailable, the call stops before storage. The node never posts a send-confirmation message or asks the model to complete the operation. A committed write with a lost result can be recovered from the original owner's exact stored envelope, including its attachment hashes. [ChatGPT hook contract](https://learn.chatgpt.com/docs/hooks#pretooluse)
+ChatGPT setup installs the hook for the selected profile through the normal Apply or Connect action. The same trusted PreToolUse hook confirms the exact chat for agent_connect and agent_send. A connection completes in the original call without posting a code. Moving an occupied name still requires the owner’s explicit choice. A verified send returns its ordinary result directly. If either channel is unavailable, the call stops before storage. The node never posts a send-confirmation message or asks the model to complete the operation. A committed write with a lost result can be recovered from the original owner's exact stored envelope, including its attachment hashes. [ChatGPT hook contract](https://learn.chatgpt.com/docs/hooks#pretooluse)
 
 ### Dedicated Standard MCP hosts
 
 The TypeScript SDK example in `desktop/integrations/manual-chat.ts` signs the exact HTTP body, node, current MCP session, native chat, timestamp and one-use nonce. Host code obtains each signing key from the actual conversation independently of model input. A host must enforce this isolation. The node cannot independently verify how an arbitrary third-party process handles its private keys. The protocol covers hosts implementing this contract. Static configuration alone, such as a shared server entry in Claude Desktop or a workspace server in VS Code, does not implement it. Those client configurations can still use authorized reads. [MCP SDK host configuration](https://py.sdk.modelcontextprotocol.io/get-started/real-host/)
 
-Apply the ChatGPT integration to the selected profile once when upgrading from the older send-confirmation mechanism. If the host requests trust for the installed NCF hook, review it in ChatGPT. Each ordinary send then completes in its original tool call. An unavailable hook returns an error without posting a confirmation to the chat. Existing chat bindings and inbound delivery are preserved.
+When upgrading a send-only hook, apply the updated ChatGPT integration once in each profile used with NCF. If the host requests trust for the installed NCF hook, review it in ChatGPT. Each ordinary send then completes in its original tool call. An unavailable hook returns an error without posting a confirmation to the chat. Existing chat bindings and inbound delivery are preserved.
 
 OpenCode v2 saves a native fingerprint at binding time. A previously saved binding can acquire one silently if its original instance supplies the new fingerprint. If that instance has already exited without saving the fingerprint, the node cannot automatically match the old binding across boots. A newly approved connection through the native integration establishes the fingerprint. When multiple OpenCode instances are running in the same workspace, recovery across boots waits until the sender can be distinguished. A shared setup endpoint alone has no sending authority.
 

@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import type { NodeService } from './service.js';
-import type { AdapterProfile, Binding } from '../shared/contracts.js';
+import { nicknameSchema, type AdapterProfile, type Binding } from '../shared/contracts.js';
 import { changedSender, sendFromChat, type Outgoing } from './chat-send.js';
-import { nativeMessageId, sendInputHash } from '../integrations/send-hash.js';
-import { SendChatRequired } from './mcp-agent-guidance.js';
+import { connectInputHash, nativeMessageId, sendInputHash } from '../integrations/send-hash.js';
+import { CodexConnectUnverified, SendChatRequired } from './mcp-agent-guidance.js';
 
 const witness = z
   .object({
@@ -29,11 +29,35 @@ const missingWitness = () =>
   );
 const keyOf = (thread: string, turn: string, call: string) => JSON.stringify([thread, turn, call]);
 
+const connectWitness = witness.extend({ nickname: nicknameSchema });
+interface AuthorizedConnect {
+  hash: string;
+  expires: number;
+  consumed: boolean;
+  assertOwner: () => void;
+}
+
+function invocationKey(thread: string, meta: Record<string, unknown> | undefined) {
+  let info = meta?.['x-codex-turn-metadata'];
+  if (typeof info === 'string') {
+    try {
+      info = JSON.parse(info);
+    } catch {
+      return;
+    }
+  }
+  const turn = z.object({ thread_id: z.literal(thread), turn_id: z.uuid() }).safeParse(info);
+  const call = z.string().min(1).max(256).safeParse(meta?.callId);
+  if (turn.success && call.success) return keyOf(thread, turn.data.turn_id, call.data);
+}
+
 export class CodexSends {
   private readonly calls = new Map<string, AuthorizedCall>();
+  private readonly connects = new Map<string, AuthorizedConnect>();
   constructor(private readonly service: NodeService) {}
   clear() {
     this.calls.clear();
+    this.connects.clear();
   }
 
   // Only the separately authenticated native hook can register this witness.
@@ -67,24 +91,72 @@ export class CodexSends {
     });
   }
 
+  prepareConnect(raw: unknown) {
+    const { thread, turn, call, nickname, hash } = connectWitness.parse(raw);
+    if (!this.service.integrationsReady) throw new CodexConnectUnverified();
+    const key = keyOf(thread, turn, call);
+    const now = Date.now();
+    for (const [id, proof] of this.connects) if (proof.expires <= now) this.connects.delete(id);
+    const prior = this.connects.get(key);
+    if (prior) {
+      if (prior.hash !== hash) throw new CodexConnectUnverified();
+      return;
+    }
+    if (this.connects.size >= 2048) throw new CodexConnectUnverified();
+    const epoch = this.service.deliveryIncarnation;
+    const stamp = this.service.store.sourceStamp(nickname);
+    const destination = this.service.store.bindingForChat('Codex', thread);
+    this.connects.set(key, {
+      hash,
+      expires: now + 5 * 60_000,
+      consumed: false,
+      assertOwner: () => {
+        const current = this.service.store.sourceStamp(nickname);
+        const chat = this.service.store.bindingForChat('Codex', thread);
+        if (
+          !this.service.integrationsReady ||
+          this.service.deliveryIncarnation !== epoch ||
+          current.incarnation !== stamp.incarnation ||
+          current.generation !== stamp.generation ||
+          current.connectionId !== stamp.connectionId ||
+          chat?.connectionId !== destination?.connectionId ||
+          chat?.generation !== destination?.generation
+        )
+          throw new CodexConnectUnverified();
+      },
+    });
+  }
+
+  authorizeConnect(
+    thread: string,
+    meta: Record<string, unknown> | undefined,
+    input: Record<string, unknown>,
+    assertRequest: () => void,
+  ) {
+    const key = invocationKey(thread, meta);
+    if (!key) throw new CodexConnectUnverified();
+    const proof = this.connects.get(key);
+    if (!proof || proof.consumed || proof.hash !== connectInputHash(input))
+      throw new CodexConnectUnverified();
+    const current = () => {
+      assertRequest();
+      if (this.connects.get(key) !== proof || Date.now() >= proof.expires)
+        throw new CodexConnectUnverified();
+      proof.assertOwner();
+    };
+    current();
+    proof.consumed = true;
+    return current;
+  }
+
   send(
     thread: string,
     meta: Record<string, unknown> | undefined,
     args: Outgoing,
     assertRequest: () => void,
   ) {
-    let info = meta?.['x-codex-turn-metadata'];
-    if (typeof info === 'string') {
-      try {
-        info = JSON.parse(info);
-      } catch {
-        throw missingWitness();
-      }
-    }
-    const turn = z.object({ thread_id: z.literal(thread), turn_id: z.uuid() }).safeParse(info);
-    const call = z.string().min(1).max(256).safeParse(meta?.callId);
-    if (!turn.success || !call.success) throw missingWitness();
-    const key = keyOf(thread, turn.data.turn_id, call.data);
+    const key = invocationKey(thread, meta);
+    if (!key) throw missingWitness();
     const item = this.calls.get(key);
     if (!item || item.hash !== sendInputHash(args)) throw missingWitness();
     const { binding, profile } = item;

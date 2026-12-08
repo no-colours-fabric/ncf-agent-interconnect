@@ -16,6 +16,22 @@ export function sendInputHash(args: Record<string, unknown>): string {
     .digest('hex');
 }
 
+/** Match hook input with the parsed MCP call, including optional flag defaults. */
+export function connectInputHash(args: Record<string, unknown>): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        args.nickname,
+        args.connectionId,
+        args.recoverOnly ?? false,
+        args.transferId,
+        args.confirmTransfer ?? false,
+        args.resetHistory ?? false,
+      ]),
+    )
+    .digest('hex');
+}
+
 // A stable message ID allows the same native invocation to recover a committed
 // write across service restarts. It is public and never grants sender authority.
 export function nativeMessageId(namespace: string, ...identity: string[]) {

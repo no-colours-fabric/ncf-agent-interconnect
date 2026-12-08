@@ -18,10 +18,13 @@ import {
 import { AdapterRegistry, agentMessageText, type EventInput } from '../desktop/core/adapters.js';
 import {
   CodexConnectFailure,
+  CodexRpcRejection,
   CodexQueueAdapter,
   codexQueueLocator,
 } from '../desktop/core/codex-queue.js';
 import { codexQueueWitness, contentHash } from '../desktop/core/delivery-attempt.js';
+import { McpSetupService } from '../desktop/core/mcp-setup.js';
+import { McpSetupPaths } from '../desktop/core/mcp-setup-paths.js';
 import { NodeService } from '../desktop/core/service.js';
 import { formatAgentMessageTimestamp } from '../desktop/core/message-presentation.js';
 import type { AdapterProfile } from '../desktop/shared/contracts.js';
@@ -735,7 +738,12 @@ test('Codex MCP metadata automatically selects the exact chat and profile among 
   const client = new Client({ name: 'Codex', version: 'test' });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
-      requestInit: { headers: { authorization: 'Bearer ' + service.settings.value.localToken } },
+      requestInit: {
+        headers: {
+          authorization: 'Bearer ' + service.settings.value.localToken,
+          'x-ncf-codex-transport': service.settings.value.codexTransportToken!,
+        },
+      },
     }),
   );
   t.after(async () => {
@@ -744,11 +752,7 @@ test('Codex MCP metadata automatically selects the exact chat and profile among 
     await rm(directory, { recursive: true, force: true });
   });
   const connect = (threadId: string, extra: Record<string, unknown> = {}) =>
-    client.callTool({
-      name: 'agent_connect',
-      arguments: { nickname: 'Воевода', ...extra },
-      _meta: { threadId },
-    });
+    callConnect(service, client, threadId, { nickname: 'Воевода', ...extra });
   const first = (await connect(a.profile.threadId!))
     .structuredContent as unknown as import('../desktop/core/agent-store.js').ConnectResult;
   assert.equal(first.status, 'connected');
@@ -803,7 +807,7 @@ test('Codex MCP metadata automatically selects the exact chat and profile among 
   assert.equal(occupied?.nickname, 'Воевода');
   assert.match(
     String(occupied?.description),
-    /current name is unchanged.*do not transfer or reset/i,
+    /Name occupied\. Ask the owner for a different name\./,
   );
   assert.deepEqual(service.store.list(), before);
   await client.close();
@@ -812,22 +816,21 @@ test('Codex MCP metadata automatically selects the exact chat and profile among 
   const reopened = new Client({ name: 'Codex', version: 'test' });
   await reopened.connect(
     new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
-      requestInit: { headers: { authorization: 'Bearer ' + service.settings.value.localToken } },
+      requestInit: {
+        headers: {
+          authorization: 'Bearer ' + service.settings.value.localToken,
+          'x-ncf-codex-transport': service.settings.value.codexTransportToken!,
+        },
+      },
     }),
   );
   t.after(() => reopened.close());
   const instructions = reopened.getInstructions()!;
-  assert.match(instructions, /reconnect this chat, call agent_connect/);
-  assert.match(instructions, /new unbound chat.*means agent_connect with nickname X/);
-  assert.match(instructions, /already bound as a different agent, ask whether/);
-  assert.match(instructions, /change its agent name means agent_rename/);
-  assert.match(instructions, /disconnect this chat, call agent_disconnect/);
-  const catalog = await reopened.listTools();
-  for (const name of ['agent_connect', 'agent_rename', 'agent_disconnect'])
-    assert.match(
-      catalog.tools.find((tool) => tool.name === name)!.description!,
-      /new unbound chat.*means agent_connect with nickname X/,
-    );
+  assert.match(instructions, /call agent_connect with the name assigned by the user/);
+  assert.match(instructions, /To reconnect, use the current name/);
+  assert.match(instructions, /different name, ask the user to confirm/);
+  assert.match(instructions, /Call agent_rename only on a direct request/);
+  assert.match(instructions, /Use agent_disconnect when the user asks to disconnect/);
 
   const newName = 'Редактор';
   const unverified = await rename(
@@ -860,10 +863,9 @@ test('Codex MCP metadata automatically selects the exact chat and profile among 
   assert.notEqual(structured(conflictingMetadata)?.nextAction, 'agent_connect');
   assert.deepEqual(service.store.list(), before);
 
-  const restored = await reopened.callTool({
-    name: 'agent_connect',
-    arguments: { nickname: moved.nickname, connectionId: moved.binding.connectionId },
-    _meta: { threadId: b.profile.threadId },
+  const restored = await callConnect(service, reopened, b.profile.threadId!, {
+    nickname: moved.nickname,
+    connectionId: moved.binding.connectionId,
   });
   assert.equal(structured(restored)?.status, 'connected');
   assert.deepEqual(structured(restored)?.binding, moved.binding);
@@ -881,12 +883,10 @@ test('Codex MCP metadata automatically selects the exact chat and profile among 
     arguments: { nickname: 'Другое имя' },
   });
   assert.equal(metadataMissing.isError, true);
-  assert.match(JSON.stringify(metadataMissing), /current chat context/);
+  assert.equal(structured(metadataMissing)?.status, 'connect_chat_unverified');
 
-  const unbound = await reopened.callTool({
-    name: 'agent_connect',
-    arguments: { nickname: 'Новый агент' },
-    _meta: { threadId: a.profile.threadId },
+  const unbound = await callConnect(service, reopened, a.profile.threadId!, {
+    nickname: 'Новый агент',
   });
   assert.equal(structured(unbound)?.status, 'connected');
   assert.equal(structured(unbound)?.nickname, 'Новый агент');
@@ -927,7 +927,12 @@ test(
     await service.open();
     await client.connect(
       new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
-        requestInit: { headers: { authorization: 'Bearer ' + service.settings.value.localToken } },
+        requestInit: {
+          headers: {
+            authorization: 'Bearer ' + service.settings.value.localToken,
+            'x-ncf-codex-transport': service.settings.value.codexTransportToken!,
+          },
+        },
       }),
     );
     const threadId = f.profile.threadId!;
@@ -976,97 +981,16 @@ test(
         };
       },
     );
-    const challenges: string[] = [];
-    t.mock.method(
-      CodexQueueAdapter.prototype,
-      'challenge',
-      async function (this: CodexQueueAdapter, token: string, isCurrent: () => boolean) {
-        assert.equal(this.profile.threadId, threadId);
-        assert.equal(this.profile.socket, f.profile.socket);
-        assert.equal(isCurrent(), true);
-        challenges.push(token);
-        return {
-          state: 'uncertain',
-          witness: { messageId: randomUUID(), payloadHash: 'fixture' },
-        };
-      },
-    );
-    let observation: 'queued' | 'unknown' | { admittedAt: number } = 'unknown';
-    let launchCheck: (() => boolean) | undefined;
-    const observed = t.mock.method(
-      CodexQueueAdapter.prototype,
-      'observeConfirmation',
-      async function (this: CodexQueueAdapter, _witness: unknown, current?: () => boolean) {
-        assert.equal(this.profile.threadId, threadId);
-        if (current) {
-          assert.ok(current());
-          launchCheck = current;
-        }
-        return observation;
-      },
-    );
-
-    const connect = (
-      id: string,
-      proof: { connectionId?: string; contextToken?: string; codexRecoveryToken?: string } = {},
-    ) =>
-      client.callTool({
-        name: 'agent_connect',
-        arguments: { nickname: 'Recipient', ...proof },
-        _meta: { threadId: id },
-      });
-    const status = (result: Awaited<ReturnType<typeof connect>>) =>
-      (result.structuredContent as { status?: string } | undefined)?.status;
+    const connect = (id: string, args: Record<string, unknown> = {}) =>
+      callConnect(service, client, id, { nickname: 'Recipient', ...args });
     assert.equal((await connect(threadId, { connectionId: randomUUID() })).isError, true);
     assert.equal(
       (await connect(randomUUID(), { connectionId: binding.connectionId })).isError,
       true,
     );
-    const pending = await connect(threadId);
-    assert.equal(pending.isError, undefined);
-    assert.equal(status(pending), 'codex_recovery_uncertain');
-    assert.equal(status(await connect(threadId)), 'codex_recovery_uncertain');
-    service.desktopChatGptLaunched();
-    service.desktopChatGptLaunched();
-    assert.equal(observed.mock.callCount(), 2, 'one read-only observation and one launch wake');
-    assert.equal(launchCheck?.(), true);
-    assert.equal(challenges.length, 1);
-    const expiresAt = (pending.structuredContent as { expiresAt: string }).expiresAt;
-    assert.ok(Date.parse(expiresAt) > Date.now());
-    const token = challenges[0]!;
-    assert.match(token, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
-    assert.ok(!JSON.stringify(pending).includes(token));
-    assert.ok(!JSON.stringify(pending).includes(binding.connectionId));
-    assert.equal((await connect(threadId, { contextToken: randomUUID() })).isError, true);
-    assert.equal((await connect(randomUUID(), { contextToken: token })).isError, true);
-    assert.equal(
-      (await connect(threadId, { contextToken: token, codexRecoveryToken: token })).isError,
-      true,
-    );
-    assert.equal(start.mock.callCount(), 0);
-    // A real busy stock chat may admit the ordinary confirmation well after issuance.
-    const late = Date.now() + 15 * 60_000;
-    const clock = t.mock.method(Date, 'now', () => late);
-    observation = 'queued';
-    assert.equal((await connect(threadId, { contextToken: token })).isError, true);
-    observation = { admittedAt: late + 1000 };
-    assert.equal((await connect(threadId, { contextToken: token })).isError, true);
-    observation = { admittedAt: late - 1000 };
-    const result = await connect(threadId, { contextToken: token });
-    clock.mock.restore();
-    assert.equal(result.isError, undefined);
-    const recovered =
-      result.structuredContent as unknown as import('../desktop/core/agent-store.js').ConnectResult;
-    assert.equal(launchCheck?.(), false, 'the original wake loses authority after confirmation');
-    if (recovered.status !== 'connected')
-      throw new Error('The saved Codex binding was not recovered');
-    assert.deepEqual(recovered.binding, binding);
-    assert.equal((await connect(threadId, { contextToken: token })).isError, true);
-    assert.equal((await connect(threadId, { codexRecoveryToken: token })).isError, true);
-    assert.equal(
-      status(await connect(threadId, { connectionId: binding.connectionId })),
-      'connected',
-    );
+    const recovered = (await connect(threadId)).structuredContent as { binding?: unknown };
+    assert.deepEqual(recovered?.binding, binding);
+    assert.ok(start.mock.callCount() > 0);
     assert.equal(
       service.settings.value.adapters.find((a) => a.id === binding.adapterId)?.codexQueue,
       true,
@@ -1292,347 +1216,6 @@ test(
     );
   },
 );
-
-test('Disconnected Codex can confirm the same exact chat under the old or a free name', async (t) => {
-  for (const nickname of ['Идея7', 'Мика']) {
-    await t.test(nickname, async (t) => {
-      const f = await fixture(t);
-      const directory = await mkdtemp(path.join(os.tmpdir(), 'interconnect-codex-rebind-'));
-      const service = new NodeService(directory, { codexSockets: () => [] });
-      const client = new Client({ name: 'Codex', version: 'test' });
-      t.after(async () => {
-        await client.close();
-        await service.close();
-        await rm(directory, { recursive: true, force: true });
-      });
-      await service.open();
-      const threadId = f.profile.threadId!;
-      const first = await service.connectCodex(
-        { nickname: 'Идея7', client: 'Codex' },
-        {
-          threadId,
-          socket: f.profile.socket,
-        },
-      );
-      if (first.status !== 'connected') throw new Error('Missing fixture binding');
-      const saved = service.settings.value.adapters.find((p) => p.id === first.binding.adapterId)!;
-      let expectedSocket = saved.socket;
-      if (process.platform === 'win32') {
-        const fixtureHome = await realpath(directory);
-        const home = path.join(fixtureHome, '.codex');
-        await mkdir(home);
-        expectedSocket = codexQueueLocator(home);
-        if (nickname === 'Идея7') {
-          // Cover a Desktop pipe without a remembered config.toml or a real profile.
-          const homeMock = t.mock.method(os, 'homedir', () => fixtureHome);
-          syncBuiltinESMExports();
-          t.after(() => {
-            homeMock.mock.restore();
-            syncBuiltinESMExports();
-          });
-          saved.socket = codexEndpoints()[0];
-        } else {
-          saved.socket = expectedSocket;
-          saved.codexQueue = true;
-        }
-        await service.settings.save();
-      }
-      const sent = await service.send({
-        connectionId: first.binding.connectionId,
-        recipientNode: service.settings.value.nodeId,
-        recipientNickname: 'History recipient',
-        text: 'History before disconnect',
-      });
-      const before = await service.userCall('chatHistory', { nickname: 'Идея7' });
-      assert.match(JSON.stringify(before), new RegExp(sent.id));
-      const challenges: string[] = [];
-      let offerState: 'queued' | 'dispatched' = 'dispatched';
-      const observe = t.mock.method(
-        CodexQueueAdapter.prototype,
-        'observeConfirmation',
-        async () => 'missing',
-      );
-      t.mock.method(
-        CodexQueueAdapter.prototype,
-        'challenge',
-        async function (this: CodexQueueAdapter, token: string, current: () => boolean) {
-          assert.equal(this.profile.threadId, threadId);
-          assert.equal(this.profile.socket, expectedSocket);
-          assert.equal(current(), true);
-          challenges.push(token);
-          return {
-            state: offerState,
-            witness: { messageId: randomUUID(), payloadHash: 'fixture' },
-          };
-        },
-      );
-      t.mock.method(CodexQueueAdapter.prototype, 'start', async () => {});
-      const ready = service.adapters.get(saved.id).status();
-      t.mock.method(CodexQueueAdapter.prototype, 'status', function (this: CodexQueueAdapter) {
-        return { ...ready, id: this.profile.id };
-      });
-      t.mock.method(service.adapters.get(saved.id), 'status', () => ({
-        ...ready,
-        state: 'error',
-        error: 'Codex IPC: ECONNREFUSED',
-      }));
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
-          requestInit: {
-            headers: { authorization: 'Bearer ' + service.settings.value.localToken },
-          },
-        }),
-      );
-      const call = (name: string, args: Record<string, unknown>, thread = threadId) =>
-        client.callTool({ name, arguments: args, _meta: { threadId: thread } });
-      const connect = (name: string, contextToken?: string, thread?: string) =>
-        call(
-          'agent_connect',
-          { nickname: name, ...(contextToken ? { contextToken } : {}) },
-          thread,
-        );
-      const disconnect = (connectionId: string) => call('agent_disconnect', { connectionId });
-      const status = (result: Awaited<ReturnType<typeof connect>>) =>
-        (result.structuredContent as { status?: string } | undefined)?.status;
-      assert.equal((await connect('Мика')).isError, true, 'Active owner blocks an alias');
-      assert.equal((await disconnect(first.binding.connectionId)).isError, undefined);
-      const occupied = service.connect({ nickname: 'Occupied', client: 'MCP' });
-      if (occupied.status !== 'connected') throw new Error('Missing occupied name');
-      assert.equal((await connect(occupied.nickname)).isError, true);
-      const duplicate = { ...saved, id: randomUUID() };
-      service.settings.value.adapters.push(duplicate);
-      try {
-        assert.equal((await connect(nickname)).isError, true);
-      } finally {
-        service.settings.value.adapters.pop();
-      }
-      assert.equal(challenges.length, 0);
-      if (nickname === 'Мика') {
-        offerState = 'queued';
-        const queued = await connect(nickname);
-        assert.equal(status(queued), 'codex_recovery_queued');
-        assert.equal(status(await connect(nickname)), 'codex_recovery_unavailable');
-        assert.equal(status(await connect(nickname)), 'codex_recovery_unavailable');
-        assert.equal(observe.mock.callCount(), 1);
-        assert.equal(challenges.length, 1);
-        assert.equal((await connect(nickname, challenges[0]!)).isError, true);
-        const expiresAt = (queued.structuredContent as { expiresAt: string }).expiresAt;
-        const clock = t.mock.method(Date, 'now', () => Date.parse(expiresAt) + 1);
-        try {
-          assert.equal(status(await connect(nickname)), 'codex_recovery_expired');
-          assert.equal(challenges.length, 1);
-        } finally {
-          clock.mock.restore();
-        }
-        const second = await connect(nickname);
-        assert.equal(status(second), 'codex_recovery_queued');
-        const late = Date.now() + 12 * 60_000;
-        const afterAdmission = t.mock.method(Date, 'now', () => late);
-        observe.mock.mockImplementation(async () => ({ admittedAt: late - 6 * 60_000 }));
-        try {
-          assert.equal((await connect(nickname, challenges.at(-1)!)).isError, true);
-          assert.equal(status(await connect(nickname)), 'codex_recovery_expired');
-        } finally {
-          afterAdmission.mock.restore();
-        }
-        offerState = 'dispatched';
-      }
-      const previousChallenges = challenges.length;
-      const pending = await connect(nickname);
-      assert.equal(pending.isError, undefined, JSON.stringify(pending));
-      assert.equal(status(pending), 'codex_recovery_pending');
-      assert.equal(challenges.length, previousChallenges + 1);
-      const stale = challenges[previousChallenges]!;
-      assert.equal((await connect(nickname, stale, randomUUID())).isError, true);
-      assert.equal((await connect('Another name', stale)).isError, true);
-      // An intervening owner can claim and release this exact chat. The earlier
-      // confirmation must not become valid again after that disconnect.
-      const intervening = service.connect({
-        nickname: 'Other owner',
-        client: 'Codex',
-        chatId: threadId,
-        adapterId: saved.id,
-      });
-      if (intervening.status !== 'connected') throw new Error('Missing intervening owner');
-      assert.equal((await connect(nickname, stale)).isError, true);
-      assert.equal((await disconnect(intervening.binding.connectionId)).isError, undefined);
-      assert.equal((await connect(nickname, stale)).isError, true);
-      assert.equal(status(await connect(nickname)), 'codex_recovery_pending');
-      assert.equal(challenges.length, previousChallenges + 2);
-      const token = challenges[previousChallenges + 1]!;
-      const result = await connect(nickname, token);
-      assert.equal(result.isError, undefined, JSON.stringify(result));
-      const recovered = result.structuredContent as unknown as typeof first;
-      assert.equal(recovered.status, 'connected');
-      assert.equal(recovered.binding.chatId, threadId);
-      assert.equal(recovered.binding.adapterId, first.binding.adapterId);
-      assert.notEqual(recovered.binding.connectionId, first.binding.connectionId);
-      assert.equal(recovered.binding.generation, nickname === 'Идея7' ? 2 : 1);
-      assert.equal((await connect(nickname, token)).isError, true);
-      assert.equal(
-        service.settings.value.adapters.filter((p) => p.threadId === threadId).length,
-        1,
-      );
-      assert.deepEqual(await service.userCall('chatHistory', { nickname: 'Идея7' }), before);
-      if (nickname === 'Мика') {
-        assert.equal(
-          service.store.list().find((agent) => agent.nickname === 'Идея7')?.binding,
-          null,
-        );
-        assert.doesNotMatch(
-          JSON.stringify(await service.userCall('chatHistory', { nickname })),
-          /History before disconnect/,
-        );
-      }
-    });
-  }
-});
-
-test('Codex queue recovery offers a transfer only in the exact verified destination', async (t) => {
-  const f = await fixture(t);
-  const directory = await realpath(
-    await mkdtemp(path.join(os.tmpdir(), 'interconnect-codex-move-')),
-  );
-  const profileHome = path.join(directory, 'codex-profile');
-  const configFile = path.join(profileHome, 'config.toml');
-  const service = new NodeService(directory, {
-    codexSockets: () => [],
-    runningCodexConfiguration: () => Promise.resolve(configFile),
-  });
-  const client = new Client({ name: 'Codex', version: 'test' });
-  t.after(async () => {
-    await client.close();
-    await service.close();
-    await rm(directory, { recursive: true, force: true });
-  });
-  await service.open();
-  await mkdir(profileHome, { mode: 0o700 });
-  await writeFile(configFile, service.clientInstructions('codex').configuration, { mode: 0o600 });
-  const originalName = 'Хранитель истории';
-  const nickname = 'Хранитель';
-  const source = await service.connectCodex(
-    { nickname: originalName, client: 'Codex' },
-    {
-      threadId: f.profile.threadId!,
-      socket: f.profile.socket,
-    },
-  );
-  const sender = service.connect({ nickname: 'Sender', client: 'MCP' });
-  if (source.status !== 'connected' || sender.status !== 'connected')
-    throw new Error('Missing fixture binding');
-  const identity = service.store.list().find((agent) => agent.nickname === originalName)!;
-  assert.deepEqual(
-    await service.userCall('renameAgent', {
-      key: identity.key,
-      incarnation: identity.incarnation,
-      currentNickname: originalName,
-      nickname,
-    }),
-    { status: 'renamed' },
-  );
-  const sourceAdapter = service.adapters.get(source.binding.adapterId);
-  const baseStatus = sourceAdapter.status();
-  const quiet = { ...baseStatus, capabilities: { ...baseStatus.capabilities, wakeIdle: false } };
-  t.mock.method(sourceAdapter, 'status', () => quiet);
-  const file = path.join(service.settings.value.exportRoots[0], 'transfer.txt');
-  await writeFile(file, 'Verified history and attachment');
-  const pending = await service.send({
-    connectionId: sender.binding.connectionId,
-    recipientNode: service.settings.value.nodeId,
-    recipientNickname: nickname,
-    text: 'Pending delivery',
-    files: [file],
-  });
-  const before = service.store.get(pending.id, 'in');
-  assert.equal(before?.state, 'ready');
-  const current = () => service.store.list().find((agent) => agent.nickname === nickname)?.binding;
-  const destination = randomUUID();
-  const unknown = randomUUID();
-  let confirmation: string | undefined;
-  let queueReady = true;
-  t.mock.method(
-    CodexQueueAdapter.prototype,
-    'challenge',
-    async function (this: CodexQueueAdapter, token: string, isCurrent: () => boolean) {
-      assert.equal(this.profile.socket, codexQueueLocator(profileHome));
-      assert.equal(isCurrent(), true);
-      if (this.profile.threadId !== destination) return { state: 'failed' };
-      assert.equal(confirmation, undefined);
-      confirmation = token;
-      return { state: 'dispatched', witness: { messageId: randomUUID(), payloadHash: 'fixture' } };
-    },
-  );
-  const probe = t.mock.method(CodexQueueAdapter.prototype, 'start', async () => {});
-  t.mock.method(CodexQueueAdapter.prototype, 'status', function (this: CodexQueueAdapter) {
-    assert.equal(this.profile.threadId, destination);
-    return queueReady
-      ? { ...quiet, id: this.profile.id }
-      : { ...quiet, id: this.profile.id, state: 'error', error: 'Exact destination unavailable' };
-  });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
-      requestInit: { headers: { authorization: 'Bearer ' + service.settings.value.localToken } },
-    }),
-  );
-  const connect = (threadId: string, args: Record<string, unknown> = {}) =>
-    client.callTool({
-      name: 'agent_connect',
-      arguments: { nickname, ...args },
-      _meta: { threadId },
-    });
-  const denied = await connect(unknown);
-  assert.equal(denied.isError, true);
-  assert.match(
-    JSON.stringify(denied.content),
-    /chat’s route for confirmation could not be verified/,
-  );
-  assert.equal(
-    service.settings.value.adapters.some((profile) => profile.threadId === unknown),
-    false,
-  );
-  assert.deepEqual(current(), source.binding);
-
-  const challenge = await connect(destination);
-  assert.equal(challenge.isError, undefined, JSON.stringify(challenge));
-  assert.equal(
-    (challenge.structuredContent as { status?: string })?.status,
-    'codex_recovery_pending',
-  );
-  assert.ok(confirmation);
-  assert.ok(!JSON.stringify(challenge).includes(confirmation));
-  assert.equal((await connect(unknown, { contextToken: confirmation })).isError, true);
-  const proof = await connect(destination, { contextToken: confirmation });
-  assert.equal(proof.isError, undefined, JSON.stringify(proof));
-  const offer =
-    proof.structuredContent as unknown as import('../desktop/core/agent-store.js').ConnectResult;
-  if (offer.status !== 'nickname_in_use') throw new Error('Missing transfer offer');
-  assert.equal(offer.requestingChat.chatId, destination);
-  assert.equal(offer.userApprovalRequired, true);
-  assert.deepEqual(current(), source.binding);
-  const approval = {
-    connectionId: offer.connectionId,
-    transferId: offer.transferId,
-    confirmTransfer: true,
-  };
-  assert.equal((await connect(unknown, approval)).isError, true);
-  assert.equal((await connect(destination, { ...approval, resetHistory: true })).isError, true);
-  queueReady = false;
-  assert.equal((await connect(destination, approval)).isError, true);
-  assert.deepEqual(current(), source.binding);
-  assert.deepEqual(service.store.get(pending.id, 'in'), before);
-
-  queueReady = true;
-  const moved = await connect(destination, approval);
-  assert.equal(moved.isError, undefined, JSON.stringify(moved));
-  assert.equal((moved.structuredContent as { status?: string })?.status, 'connected');
-  assert.equal(current()?.chatId, destination);
-  assert.equal(current()?.generation, source.binding.generation + 1);
-  assert.throws(() => service.store.assertOwner(source.binding.connectionId));
-  assert.deepEqual(service.store.get(pending.id, 'in'), before);
-  assert.equal(await service.files.exists(before.envelope.attachments[0]), true);
-  assert.equal((await connect(destination, approval)).isError, true);
-  assert.ok(probe.mock.callCount() >= 3);
-});
 
 test('Codex records a last-verified observation on success and keeps it as history after a later failure', async (t) => {
   const f = await fixture(t),
@@ -2131,11 +1714,19 @@ test('agent_connect keeps MCP available and resumes the same saved Codex binding
   if (saved.status !== 'connected') throw Error('fixture');
   await client.connect(
     new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
-      requestInit: { headers: { authorization: 'Bearer ' + service.settings.value.localToken } },
+      requestInit: {
+        headers: {
+          authorization: 'Bearer ' + service.settings.value.localToken,
+          'x-ncf-codex-transport': service.settings.value.codexTransportToken!,
+        },
+      },
     }),
   );
   const call = async (name: string, args: Record<string, unknown>, thread = threadId) => {
-    const result = await client.callTool({ name, arguments: args, _meta: { threadId: thread } });
+    const result =
+      name === 'agent_connect'
+        ? await callConnect(service, client, thread, args)
+        : await client.callTool({ name, arguments: args, _meta: { threadId: thread } });
     return {
       isError: result.isError,
       content: result.content,
@@ -2172,44 +1763,8 @@ test('agent_connect keeps MCP available and resumes the same saved Codex binding
   assert.equal(submitted.length, 0);
   assert.equal((await connect({ connectionId }, randomUUID())).isError, true);
 
-  const offer = await connect();
-  assert.equal(offer.structuredContent?.status, 'codex_recovery_queued');
-  assert.equal(submitted.length, 1);
-  const beforeObservation = discoveries;
-  await connect();
-  assert.equal(
-    discoveries,
-    beforeObservation + 1,
-    'probe the exact Desktop route before observing the existing offer',
-  );
-  assert.equal(submitted.length, 1);
-  assert.doesNotMatch(submitted[0]!, /codex/i);
-  assert.match(submitted[0]!, /call agent_connect once with the original nickname/);
-  assert.match(submitted[0]!, /Omit connectionId and transfer or reset options/);
-  const token = submitted[0].split('contextToken: ')[1];
-  assert.ok(token);
-  // Make the registered adapter check readiness again during proof redemption.
-  rejectItems = true;
-  await service.adapters.get(profile.id).start();
-  const delayed = await connect({ contextToken: token });
-  assert.equal(delayed.structuredContent?.stage, 'history');
-  assert.equal(delayed.structuredContent?.nextAction, 'agent_connect');
-  assert.ok(Date.parse(String(delayed.structuredContent?.expiresAt)) > Date.now());
-  assert.equal(JSON.stringify(delayed).includes(token), false);
-  assert.equal((await connect({ contextToken: token }, randomUUID())).isError, true);
-  rejectItems = false;
-  const competing = await Promise.all([
-    connect({ contextToken: token }),
-    connect({ contextToken: token }),
-  ]);
-  assert.equal(competing.filter((result) => result.isError).length, 1);
-  assert.deepEqual(
-    competing.find((result) => !result.isError)?.structuredContent?.binding,
-    saved.binding,
-  );
-  assert.equal((await connect({ contextToken: token })).isError, true);
-  assert.equal(submitted.length, 1);
-  assert.equal(service.store.get(msg.id, 'in')?.state, 'processed');
+  assert.deepEqual((await connect()).structuredContent?.binding, saved.binding);
+  assert.equal(submitted.length, 0);
 });
 
 async function recoveryMcp(
@@ -2227,14 +1782,18 @@ async function recoveryMcp(
   await service.open();
   await client.connect(
     new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
-      requestInit: { headers: { authorization: 'Bearer ' + service.settings.value.localToken } },
+      requestInit: {
+        headers: {
+          authorization: 'Bearer ' + service.settings.value.localToken,
+          'x-ncf-codex-transport': service.settings.value.codexTransportToken!,
+        },
+      },
     }),
   );
   const connect = async (threadId: string, proof: Record<string, unknown> = {}) => {
-    const result = await client.callTool({
-      name: 'agent_connect',
-      arguments: { nickname: 'Recipient', ...proof },
-      _meta: { threadId },
+    const result = await callConnect(service, client, threadId, {
+      nickname: 'Recipient',
+      ...proof,
     });
     return {
       isError: result.isError,
@@ -2285,14 +1844,33 @@ function nativeSend(
   };
   return { event, request };
 }
+function nativeConnect(thread: string, args: Record<string, unknown>) {
+  const { event, request } = nativeSend(thread, args);
+  event.tool_name = 'mcp__ncf_agent_interconnect__agent_connect';
+  request.name = 'agent_connect';
+  return { event, request };
+}
+async function callConnect(
+  service: NodeService,
+  client: Client,
+  thread: string,
+  args: Record<string, unknown>,
+) {
+  const { event, request } = nativeConnect(thread, args);
+  assert.deepEqual(await runCodexSendHook(path.join(service.directory, 'Integrations'), event), {});
+  return client.callTool(request);
+}
 test('ChatGPT sends once from the exact native invocation without a model continuation or a confirmation in chat', async (t) => {
   const f = await fixture(t);
-  const {
-    service,
-    client: shared,
-    directory,
-  } = await recoveryMcp(t, { codexSockets: () => [f.profile.socket!] });
+  const { service, directory } = await recoveryMcp(t, { codexSockets: () => [f.profile.socket!] });
   const client = await codexHostClient(t, service);
+  const shared = new Client({ name: 'Codex', version: 'fixture' });
+  await shared.connect(
+    new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
+      requestInit: { headers: { authorization: 'Bearer ' + service.settings.value.localToken } },
+    }),
+  );
+  t.after(() => shared.close());
   const thread = f.profile.threadId!;
   const owner = await service.connectCodex(
     { client: 'Codex', nickname: 'Source' },
@@ -2409,7 +1987,12 @@ test('fresh Codex MCP session recovers a lost ID before sending one exact reply'
   const sendTool = tools.find((tool) => tool.name === 'agent_send')!;
   assert.ok(!connectTool.inputSchema.required?.includes('connectionId'));
   assert.equal(sendTool.inputSchema.properties?.connectionId, undefined);
-  assert.match(sendTool.description ?? '', /Call agent_send directly/);
+  assert.equal(connectTool.inputSchema.properties?.contextToken, undefined);
+  assert.equal(
+    tools.find((tool) => tool.name === 'agent_rename')?.inputSchema.properties?.contextToken,
+    undefined,
+  );
+  assert.match(sendTool.description ?? '', /accepted: true, end the turn immediately/);
   assert.match(connectTool.description ?? '', /recoverOnly=true/);
   for (const args of [
     { nickname: 'Unbound name', recoverOnly: true },
@@ -2432,7 +2015,7 @@ test('fresh Codex MCP session recovers a lost ID before sending one exact reply'
   assert.equal(recovered.body?.status, 'connected');
   assert.deepEqual(recovered.body?.binding, saved);
   assert.equal(recovered.body?.connectionId, undefined);
-  assert.match(String(recovered.body?.description), /^Read binding\.connectionId first\./);
+  assert.match(String(recovered.body?.description), /^Connected\.$/);
   assert.deepEqual(JSON.parse((recovered.content as { text: string }[])[0]!.text), recovered.body);
   const reply = {
     replyRef: ref,
@@ -2473,68 +2056,86 @@ test('fresh Codex MCP session recovers a lost ID before sending one exact reply'
   assert.equal(lostResponse.mock.callCount(), 1);
 });
 
-test(
-  'Codex lost-ID recovery retains the existing exact confirmation without starting another',
-  { skip: process.platform === 'win32' },
-  async (t) => {
-    const x = await legacyConfirmation(t, true);
-    let entered!: () => void;
-    let unblock!: () => void;
-    const entering = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const blocked = new Promise<void>((resolve) => {
-      unblock = resolve;
-    });
-    t.mock.method(CodexQueueAdapter.prototype, 'start', async () => {
-      entered();
-      await blocked;
-    });
-    t.mock.method(CodexQueueAdapter.prototype, 'status', () => x.ready);
-    const recovering = await x.connect(x.thread, { recoverOnly: true });
-    assert.equal(recovering.body?.status, 'codex_recovery_pending');
-    assert.equal(recovering.body?.expiresAt, new Date(x.deadline).toISOString());
-    assert.doesNotMatch(String(recovering.body?.description), /codex/i);
-    assert.match(
-      String(recovering.body?.description),
-      /Do not resend, restart agent_connect or poll/,
-    );
-    assert.equal(x.tokens.length, 1);
-    const foreign = await x.connect(randomUUID(), { recoverOnly: true, contextToken: x.tokens[0] });
-    assert.equal(foreign.body?.status, 'codex_confirmation_unusable');
-    const redeeming = x.connect(x.thread, { recoverOnly: true, contextToken: x.tokens[0] });
-    await entering;
-    try {
-      const during = await x.connect(x.thread, { recoverOnly: true });
-      assert.equal(during.body?.status, 'codex_recovery_uncertain');
-      assert.equal(during.body?.phase, 'redeeming');
-      assert.match(String(during.body?.description), /Wait for that result/);
-      assert.doesNotMatch(String(during.body?.description), /codex/i);
-      assert.equal(x.tokens.length, 1);
-    } finally {
-      unblock();
-    }
-    const restored = await redeeming;
-    assert.equal(restored.body?.status, 'connected');
-    assert.deepEqual(restored.body?.binding, x.saved);
-    assert.equal(x.tokens.length, 1);
-    x.assertHistory();
-    assert.equal(
-      (await x.connect(x.thread, { recoverOnly: true, contextToken: x.tokens[0] })).isError,
-      true,
-    );
-    // The successful redemption result may have been dropped. A caller without
-    // it must not end up waiting for the already redeemed confirmation.
-    x.f.state.discoveryResult = 'success';
-    const afterLostResponse = await x.connect(x.thread, { recoverOnly: true });
-    assert.equal(afterLostResponse.body?.status, 'connected');
-    assert.deepEqual(afterLostResponse.body?.binding, x.saved);
-    assert.equal(x.tokens.length, 1);
-    x.assertHistory();
-  },
-);
-
-async function legacyConfirmation(t: test.TestContext, recoverOnly = false) {
+test('Codex connection requires the exact current native invocation and consumes it once', async (t) => {
+  const f = await fixture(t);
+  const { service, client } = await recoveryMcp(t, { codexSockets: () => [f.profile.socket!] });
+  const dir = path.join(service.directory, 'Integrations');
+  const { event, request } = nativeConnect(f.profile.threadId!, { nickname: 'Recipient' });
+  const deny = async (r: typeof request) => assert.equal((await client.callTool(r)).isError, true);
+  await deny(request);
+  await runCodexSendHook(dir, { ...event, agent_id: 'child' });
+  await deny(request);
+  await runCodexSendHook(dir, { ...event, tool_name: 'mcp__ncf_agent_interconnect__agent_send' });
+  await deny(request);
+  await runCodexSendHook(dir, event);
+  await deny({ ...request, arguments: { ...request.arguments, nickname: 'Other' } });
+  await deny({ ...request, arguments: { ...request.arguments, resetHistory: true } });
+  await deny({ ...request, _meta: { ...request._meta, callId: randomUUID() } });
+  await deny({ ...request, _meta: { ...request._meta, threadId: randomUUID() } });
+  await deny({
+    ...request,
+    _meta: {
+      ...request._meta,
+      'x-codex-turn-metadata': { thread_id: event.session_id, turn_id: randomUUID() },
+    },
+  });
+  const general = new Client({ name: 'Codex', version: 'fixture' });
+  await general.connect(
+    new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
+      requestInit: { headers: { authorization: 'Bearer ' + service.settings.value.localToken } },
+    }),
+  );
+  try {
+    assert.equal((await general.callTool(request)).isError, true);
+  } finally {
+    await general.close();
+  }
+  assert.equal(service.store.bindingForNickname('Recipient'), undefined);
+  const result = await client.callTool(request);
+  assert.equal(
+    (result.structuredContent as { status?: string })?.status,
+    'connected',
+    JSON.stringify(result),
+  );
+  assert.doesNotMatch(JSON.stringify(result), /contextToken|expiresAt|nextCall/);
+  await deny(request);
+});
+test('a service restart drops in-flight proofs and silently reconnects the same saved Codex chat', async (t) => {
+  const f = await fixture(t);
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'ncf-silent-restart-')));
+  const options = { codexSockets: () => [f.profile.socket!] };
+  const thread = f.profile.threadId!;
+  const args = { nickname: 'Габ' };
+  const pending = nativeConnect(thread, args);
+  const original = new NodeService(directory, options);
+  let saved: unknown;
+  try {
+    await original.open();
+    const client = await codexHostClient(t, original);
+    const first = await callConnect(original, client, thread, args);
+    assert.equal(first.isError, undefined);
+    saved = original.store.bindingForNickname(args.nickname);
+    await runCodexSendHook(path.join(directory, 'Integrations'), pending.event);
+    await client.close();
+  } finally {
+    await original.close();
+  }
+  const next = new NodeService(directory, options);
+  try {
+    await next.open();
+    const client = await codexHostClient(t, next);
+    assert.equal((await client.callTool(pending.request)).isError, true);
+    const restored = await callConnect(next, client, thread, args);
+    assert.deepEqual((restored.structuredContent as { binding: unknown }).binding, saved);
+    assert.doesNotMatch(JSON.stringify(restored), /contextToken|expiresAt|nextCall/);
+    assert.deepEqual(next.store.history(next.store.keyForNickname(args.nickname)!).messages, []);
+    await client.close();
+  } finally {
+    await next.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+async function savedDesktopRoute(t: test.TestContext) {
   const f = await fixture(t);
   const { service, connect } = await recoveryMcp(t, { codexSockets: () => [f.profile.socket!] });
   const thread = f.profile.threadId!;
@@ -2555,80 +2156,15 @@ async function legacyConfirmation(t: test.TestContext, recoverOnly = false) {
   const assertHistory = () => assert.deepEqual(service.store.get(prior.id, 'out'), history);
   const old = service.adapters.get(saved.adapterId);
   const ready = old.status();
-  let allowQueue = true;
+
   t.mock.method(old, 'status', () =>
-    f.state.discoveryResult === 'error' && allowQueue
+    f.state.discoveryResult === 'error'
       ? { ...ready, state: 'error', error: 'Codex IPC: ECONNREFUSED' }
       : ready,
   );
-  const tokens: string[] = [];
-  t.mock.method(CodexQueueAdapter.prototype, 'challenge', async (token: string) => {
-    tokens.push(token);
-    return { state: 'dispatched', witness: { messageId: randomUUID(), payloadHash: 'fixture' } };
-  });
   f.state.discoveryResult = 'error';
-  const offer = await connect(thread, recoverOnly ? { recoverOnly } : {});
-  assert.equal(offer.body?.status, 'codex_recovery_pending');
-  const deadline = Date.parse(String(offer.body?.expiresAt));
-  assert.ok(Number.isFinite(deadline));
-  return {
-    f,
-    thread,
-    saved,
-    old,
-    ready,
-    service,
-    connect,
-    tokens,
-    deadline,
-    assertHistory,
-    blockFreshQueue: () => {
-      allowQueue = false;
-    },
-  };
+  return { thread, saved, old, ready, service, connect, assertHistory };
 }
-
-test(
-  'pending Codex confirmation allows the same Desktop owner to return on either side of expiry',
-  { skip: process.platform === 'win32' },
-  async (t) => {
-    for (const offset of [-1, 1])
-      await t.test(String(offset), async (t) => {
-        const x = await legacyConfirmation(t);
-        x.blockFreshQueue();
-        let now = x.deadline - 2;
-        t.mock.method(Date, 'now', () => now);
-        const existing = await x.connect(x.thread);
-        assert.equal(existing.body?.status, 'codex_recovery_pending');
-        assert.equal(Date.parse(String(existing.body?.expiresAt)), x.deadline);
-        x.f.state.discoveryResult = 'success';
-        const before = x.f.requests.length;
-        now = x.deadline + offset;
-        assert.deepEqual((await x.connect(x.thread)).body?.binding, x.saved);
-        assert.ok(
-          x.f.requests
-            .slice(before)
-            .some(
-              (request) =>
-                request.method === 'thread-owner-discovery' &&
-                request.params.conversationId === x.thread,
-            ),
-        );
-        assert.equal(x.service.adapters.get(x.saved.adapterId), x.old);
-        x.assertHistory();
-        assert.equal((await x.connect(x.thread, { contextToken: x.tokens[0] })).isError, true);
-        assert.equal(x.tokens.length, 1);
-      });
-    await t.test('expiry takes precedence over an unavailable recovery route', async (t) => {
-      const x = await legacyConfirmation(t);
-      x.blockFreshQueue();
-      t.mock.method(Date, 'now', () => x.deadline);
-      assert.equal((await x.connect(x.thread)).body?.status, 'codex_recovery_expired');
-      assert.equal(x.tokens.length, 1);
-      assert.deepEqual(x.service.store.bindingForNickname('Recipient'), x.saved);
-    });
-  },
-);
 
 test('profile setup failure returns one public MCP action for the selected configuration', async (t) => {
   let file = '';
@@ -2678,7 +2214,7 @@ test('profile setup failure returns one public MCP action for the selected confi
 });
 
 test(
-  'same-chat redemption rejects stale authority before changing the route or binding',
+  'same-chat native connect rejects stale authority before changing the route or binding',
   { skip: process.platform === 'win32' },
   async (t) => {
     for (const barrier of [
@@ -2689,15 +2225,15 @@ test(
       'binding',
     ] as const)
       await t.test(barrier, async (t) => {
-        const x = await legacyConfirmation(t);
+        const x = await savedDesktopRoute(t);
         const before = contentHash(await readFile(x.service.settings.filename, 'utf8'));
         const originalProfile = structuredClone(
           x.service.settings.value.adapters.find((a) => a.id === x.saved.adapterId),
         );
         const commit = t.mock.method(x.service.store, 'connect');
-        let now = x.deadline - 1;
+        let now = Date.now();
         t.mock.method(Date, 'now', () => now);
-        // First prove a transient readiness failure leaves this same proof retryable.
+        // A new native invocation can retry a transient readiness failure.
         let fail = true;
         let entered!: () => void, unblock!: () => void;
         const entering = new Promise<void>((resolve) => {
@@ -2714,19 +2250,17 @@ test(
           }
         });
         t.mock.method(CodexQueueAdapter.prototype, 'status', () => x.ready);
-        assert.equal(
-          (await x.connect(x.thread, { contextToken: x.tokens[0] })).body?.stage,
-          'history',
-        );
+        assert.equal((await x.connect(x.thread)).body?.stage, 'history');
         fail = false;
         if (barrier === 'adapterSetup') {
           // Schedule the real retry behind a held serialized operation.
-          x.service['adapterSetup'] = blocked;
+
           const complete = x.service['completeCodexBinding'].bind(x.service);
           t.mock.method(
             x.service as unknown as { completeCodexBinding: typeof complete },
             'completeCodexBinding',
             (...args: Parameters<typeof complete>) => {
+              x.service['adapterSetup'] = blocked;
               const result = complete(...args);
               entered();
               return result;
@@ -2747,14 +2281,14 @@ test(
             },
           );
         }
-        const retry = x.connect(x.thread, { contextToken: x.tokens[0] });
+        const retry = x.connect(x.thread);
         await entering;
-        if (barrier === 'replacement') x.service['codexRecovery'].delete(x.thread);
-        else now = x.deadline;
+        if (barrier === 'replacement') x.service.codexSends.clear();
+        else now += 300001;
         unblock();
         const result = await retry;
         assert.equal(result.isError, true);
-        assert.match(JSON.stringify(result.content), /invalid or expired/);
+
         assert.equal(commit.mock.callCount(), 0);
         x.assertHistory();
         assert.deepEqual(x.service.store.bindingForNickname('Recipient'), x.saved);
@@ -2767,7 +2301,6 @@ test(
         if (barrier === 'settings-write' || barrier === 'binding')
           assert.ok(adapter instanceof CodexDesktopAdapter);
         else assert.equal(adapter, x.old);
-        assert.equal(x.tokens.length, 1);
       });
   },
 );
@@ -2819,14 +2352,6 @@ test('a new Codex destination is private until the exact proof and owner survive
       const history = service.store.get(message.id, 'in');
       assert.ok(history);
       const dest = randomUUID();
-      const tokens: string[] = [];
-      t.mock.method(CodexQueueAdapter.prototype, 'challenge', async (token: string) => {
-        tokens.push(token);
-        return {
-          state: 'dispatched',
-          witness: { messageId: randomUUID(), payloadHash: 'fixture' },
-        };
-      });
       let candidateId = '';
       t.mock.method(CodexQueueAdapter.prototype, 'start', async function (this: CodexQueueAdapter) {
         candidateId = this.profile.id;
@@ -2846,10 +2371,8 @@ test('a new Codex destination is private until the exact proof and owner survive
           },
         };
       });
-      const offer = await connect(dest);
-      assert.equal(offer.body?.status, 'codex_recovery_pending');
-      const expires = Date.parse(String(offer.body?.expiresAt));
-      let now = expires - 1;
+      let now = Date.now();
+      const expires = now + 300000;
       t.mock.method(Date, 'now', () => now);
       const filename = service.settings.filename;
       const before = JSON.parse(await readFile(filename, 'utf8'));
@@ -2927,7 +2450,7 @@ test('a new Codex destination is private until the exact proof and owner survive
       const preexisting = mkdirGate ? service.settings.save() : Promise.resolve();
       if (mkdirGate) await atBarrier;
       const blockedTail = service.settings['saving'];
-      const redemption = connect(dest, { contextToken: tokens[0] });
+      const redemption = connect(dest);
       let otherSave: Promise<void> | undefined;
       let visible = false,
         active = false;
@@ -2942,7 +2465,7 @@ test('a new Codex destination is private until the exact proof and owner survive
           visible = service.settings.value.adapters.some((a) => a.threadId === dest);
           active = service.adapters.states().some((a) => a.id === candidateId);
           if (scenario.endsWith('expiry')) now = expires;
-          if (scenario.endsWith('revocation')) service['codexRecovery'].delete(dest);
+          if (scenario.endsWith('revocation')) service.codexSends.clear();
           if (scenario === 'temp-owner-change' && original) {
             // Change the source generation independently of challenge bookkeeping.
             service.store.disconnect(original.binding.connectionId);
@@ -2969,7 +2492,7 @@ test('a new Codex destination is private until the exact proof and owner survive
         }
         const outcome = await redemption;
         await otherSave;
-        assert.equal(tokens.length, 1);
+
         if (scenario === 'success') {
           assert.equal(outcome.body?.status, 'connected');
           assert.equal(service.store.bindingForNickname('Recipient')?.chatId, dest);
@@ -3023,4 +2546,151 @@ test('a new Codex destination is private until the exact proof and owner survive
       }
     });
   }
+});
+
+test('Codex confirms a new or disconnected name in the owning running profile while setup points elsewhere', async (t) => {
+  const paths: string[] = [];
+  const { directory, service, connect } = await recoveryMcp(t, {
+    codexSockets: () => [],
+    runningCodexConfigurations: async () => paths,
+  });
+  const home = path.join(directory, 'home');
+  const work = path.join(directory, 'work');
+  const chat = randomUUID();
+  const other = randomUUID();
+  const homeChat = randomUUID();
+  const transcript = (dir: string, id: string) =>
+    path.join(dir, 'sessions', 'rollout-2026-12-08-' + id + '.jsonl');
+  for (const dir of [home, work]) {
+    await mkdir(path.join(dir, 'sessions'), { recursive: true, mode: 0o700 });
+    const config = path.join(dir, 'config.toml');
+    paths.push(config);
+    for (const id of [chat, other, homeChat])
+      await writeFile(transcript(dir, id), '', { mode: 0o600 });
+  }
+  const prefs = new McpSetupPaths(directory);
+  const setup = new McpSetupService({
+    stateDirectory: directory,
+    home: directory,
+    env: {},
+    instructions: (client) => service.clientInstructions(client),
+  });
+  const preview = (file: string) =>
+    setup.preview('fixture-window', 'codex', [{ id: 'configuration', path: file }]);
+  for (const file of [paths[1], paths[0]]) {
+    const plan = await preview(file);
+    assert.equal((await setup.apply('fixture-window', plan.planId, false)).status, 'applied');
+  }
+  await preview(paths[1]);
+  assert.equal(await prefs.get('codex'), paths[0]);
+  let mode: 'work' | 'both' | 'missing' | 'foreign-path' | 'unavailable' = 'work';
+  const writes: string[] = [];
+  t.mock.method(
+    CodexQueueAdapter,
+    'forDesktop',
+    (profile: AdapterProfile, changed: () => void) =>
+      new CodexQueueAdapter(
+        profile,
+        changed,
+        undefined,
+        undefined,
+        async (_profile, _signal, operation) =>
+          operation(async (method, params) => {
+            const dir = path.dirname(path.dirname(profile.socket!));
+            const id = profile.threadId!;
+            if (method === 'thread/read') {
+              assert.deepEqual(params, { threadId: id, includeTurns: false });
+              if (mode === 'unavailable' && dir === home)
+                throw new CodexRpcRejection(-32603, 'untrusted diagnostic');
+              if (
+                mode === 'missing' ||
+                (mode !== 'both' && dir !== (id === homeChat ? home : work))
+              )
+                throw new CodexRpcRejection(-32600, 'thread not loaded: ' + id);
+              return {
+                thread: {
+                  id,
+                  ephemeral: false,
+                  path: transcript(mode === 'foreign-path' ? home : dir, id),
+                  status: { type: 'active' },
+                },
+              };
+            }
+            if (method === 'thread/turns/list')
+              return { data: [{ id: 'fixture-turn', status: 'inProgress' }] };
+            if (method === 'turn/steer' || method === 'thread/queue/add') {
+              writes.push(JSON.stringify(params));
+              if (method === 'turn/steer') return { turnId: 'fixture-turn' };
+              return { queuedSubmission: { id: randomUUID(), ...params } };
+            }
+            assert.ok(
+              ['thread/items/list', 'thread/queue/list'].includes(method),
+              'Unexpected native operation: ' + method,
+            );
+            return { data: [] };
+          }),
+      ),
+  );
+  for (const [failure, stage, pattern] of [
+    ['missing', 'chat', /did not find/],
+    ['both', 'chat', /More than one/],
+    ['foreign-path', 'transcript', /transcript/],
+    ['unavailable', 'chat', /did not complete thread\/read/],
+  ] as const) {
+    mode = failure;
+    const result = await connect(chat);
+    assert.equal(result.body?.stage, stage);
+    assert.equal(result.body?.status, 'codex_chat_unverified');
+    assert.match(JSON.stringify(result.content), pattern);
+    assert.deepEqual(writes, []);
+    assert.equal(service.store.bindingForNickname('Recipient'), undefined);
+  }
+  mode = 'work';
+  const gab = await connect(chat, { nickname: 'Габ' });
+  assert.equal(gab.body?.status, 'connected', JSON.stringify(gab));
+  const rom = await connect(homeChat, { nickname: 'Ромашка' });
+  assert.equal(rom.body?.status, 'connected', JSON.stringify(rom));
+  const get = () => service.store.bindingForNickname('Ромашка')!;
+  assert.deepEqual(writes, []);
+  const sent = await service.send({
+    connectionId: service.store.bindingForNickname('Габ')!.connectionId,
+    recipientNode: service.settings.value.nodeId,
+    recipientNickname: 'Ромашка',
+    text: 'Retained — ё / 東京',
+  });
+  const key = service.store.keyForNickname('Ромашка')!;
+  const history = () => service.store.history(key).messages.map((m) => m.envelope.id);
+  const original = history();
+  assert.ok(original.includes(sent.id));
+  for (const [destination, profile] of [
+    [other, work],
+    [homeChat, home],
+  ]) {
+    const prev = get();
+    const offer = await connect(destination, { nickname: 'Ромашка' });
+    assert.equal(offer.body?.status, 'nickname_in_use', JSON.stringify(offer));
+    assert.deepEqual(get(), prev);
+    const moved = await connect(destination, {
+      nickname: 'Ромашка',
+      connectionId: offer.body?.connectionId,
+      transferId: offer.body?.transferId,
+      confirmTransfer: true,
+    });
+    assert.equal(moved.body?.status, 'connected', JSON.stringify(moved));
+    assert.equal(get().chatId, destination);
+    assert.equal(
+      service.settings.value.adapters.find((p) => p.id === get().adapterId)?.socket,
+      codexQueueLocator(profile),
+    );
+    assert.deepEqual(history(), original);
+  }
+  service.disconnect(get().connectionId);
+  assert.equal((await connect(other, { nickname: 'Ромашка' })).body?.status, 'connected');
+  assert.deepEqual(history(), original);
+  assert.equal(service.store.bindingForNickname('Габ')?.chatId, chat);
+  for (const body of writes) {
+    assert.match(body, /Retained — ё \/ 東京|was moved to another chat by the user/);
+    assert.doesNotMatch(body, /contextToken|connection confirmation/i);
+  }
+  assert.equal(await prefs.get('codex'), paths[0]);
 });

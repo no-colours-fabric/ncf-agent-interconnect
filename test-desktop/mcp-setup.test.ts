@@ -86,7 +86,10 @@ test('Codex names the installed send handler in each supported language', () => 
   const labels = codexShortcutLocales.map(codexSendHookLabel);
   assert.equal(new Set(labels).size, codexShortcutLocales.length);
   for (const label of labels) assert.match(label, /^NCF Agent Interconnect — .+/);
-  assert.equal(codexSendHookLabel('ru_RU'), 'NCF Agent Interconnect — Отправка сообщений');
+  assert.equal(
+    codexSendHookLabel('ru_RU'),
+    'NCF Agent Interconnect — Подключение чатов и отправка сообщений',
+  );
   assert.equal(codexSendHookLabel('pt-BR'), codexSendHookLabel('pt'));
   assert.equal(codexSendHookLabel('zh-Hans-CN'), codexSendHookLabel('zh-CN'));
 });
@@ -130,7 +133,7 @@ test('Codex names an unnamed installed handler in place and preserves existing t
   );
   assert.equal(
     config.hooks.PreToolUse[1].hooks[0].statusMessage,
-    'NCF Agent Interconnect — Отправка сообщений',
+    'NCF Agent Interconnect — Подключение чатов и отправка сообщений',
   );
   assert.equal(config.hooks.state.fixture.trusted_hash, 'owner-hash');
   assert.equal(editMcpConfiguration('codex', edit.content, wanted).content, edit.content);
@@ -140,6 +143,24 @@ test('Codex names an unnamed installed handler in place and preserves existing t
   );
   const custom = edit.content.replace(codexSendHookLabel('ru'), 'My sending rule');
   assert.equal(editMcpConfiguration('codex', custom, wanted).content, custom);
+  for (const [title, expected] of [
+    ['My sending rule', 'My sending rule'],
+    ['NCF Agent Interconnect — Отправка сообщений', codexSendHookLabel('ru')],
+  ]) {
+    const old = custom
+      .replace('My sending rule', title)
+      .replace('agent_(connect|send)$', 'agent_send$');
+    const upgrade = editMcpConfiguration('codex', old, wanted);
+    assert.equal(upgrade.requiresReplacement, true);
+    const handlers = parseToml(upgrade.content).hooks.PreToolUse;
+    assert.deepEqual(
+      handlers.map((r: { hooks: { command: string }[] }) => r.hooks[0].command),
+      ['before', command, 'after'],
+    );
+    assert.equal(handlers[1].matcher, '^mcp__ncf_agent_interconnect__agent_(connect|send)$');
+    assert.equal(handlers[1].hooks[0].statusMessage, expected);
+    assert.equal(editMcpConfiguration('codex', upgrade.content, wanted).content, upgrade.content);
+  }
 });
 
 test('Codex migrates the previous send hook once and keeps inbound delivery and owner policy', () => {

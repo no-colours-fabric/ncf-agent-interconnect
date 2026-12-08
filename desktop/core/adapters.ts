@@ -554,7 +554,7 @@ export class AdapterRegistry extends EventEmitter {
         : profile.kind === 'codex-desktop'
           ? profile.codexQueue
             ? this.prepareCodexQueue(profile)
-            : new CodexDesktopAdapter(profile, changed)
+            : this.prepareCodexDesktop(profile)
           : profile.kind === 'cursor-hook'
             ? new CursorHookAdapter(profile, changed, idle)
             : profile.kind === 'aionui'
@@ -566,6 +566,14 @@ export class AdapterRegistry extends EventEmitter {
                   : new OpenCodeAdapter(profile, changed, idle);
     this.adapters.set(profile.id, adapter);
     await adapter.start();
+  }
+  prepareCodexDesktop(profile: AdapterProfile): CodexDesktopAdapter {
+    const adapter = new CodexDesktopAdapter(profile, () => {
+      if (this.adapters.get(profile.id) !== adapter) return;
+      this.emit('change');
+      if (adapter.status().state === 'ready') this.emit('idle');
+    });
+    return adapter;
   }
   prepareCodexQueue(profile: AdapterProfile): CodexQueueAdapter {
     const adapter = CodexQueueAdapter.forDesktop(
@@ -584,7 +592,10 @@ export class AdapterRegistry extends EventEmitter {
     if (this.adapters.get(id) !== expected) throw new Error('The saved Codex adapter changed');
   }
 
-  activateCodexQueue(previous: AgentAdapter | undefined, prepared: CodexQueueAdapter): () => void {
+  activateCodexAdapter(
+    previous: AgentAdapter | undefined,
+    prepared: CodexQueueAdapter | CodexDesktopAdapter,
+  ): () => void {
     const id = prepared.profile.id;
     this.assertCurrent(id, previous);
     this.adapters.set(id, prepared);

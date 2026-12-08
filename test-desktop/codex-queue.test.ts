@@ -796,207 +796,6 @@ test('matches the exact chat in legacy and suffixed Codex rollout names', () => 
   assert.equal(codexTranscriptMatchesThread(prefix + thread + '_unexpected.jsonl', thread), false);
 });
 
-test('Codex confirmation uses exact owner input and never replaces an uncertain submission', async (t) => {
-  for (const scenario of ['active', 'stopped', 'idle', 'standard', 'uncertain'] as const) {
-    await t.test(scenario, async (t) => {
-      const threadId = randomUUID();
-      const turnId = randomUUID();
-      const submissionId = randomUUID();
-      const methods: string[] = [];
-      let payload: Record<string, unknown> | undefined;
-      let reads = 0;
-      const session: NonNullable<ConstructorParameters<typeof CodexQueueAdapter>[2]> = async (
-        _profile,
-        _signal,
-        operation,
-      ) =>
-        operation(async (method, raw) => {
-          const params = raw as Record<string, unknown>;
-          assert.equal(params.threadId, threadId);
-          methods.push(method);
-          if (method === 'thread/read') {
-            reads++;
-            return {
-              thread: {
-                id: threadId,
-                ephemeral: false,
-                status: {
-                  type:
-                    scenario === 'standard'
-                      ? 'notLoaded'
-                      : scenario === 'stopped' || scenario === 'idle'
-                        ? 'idle'
-                        : 'active',
-                },
-                path: '/fixture/transcript',
-              },
-            };
-          }
-          if (method === 'thread/queue/list') return { data: [], nextCursor: null };
-          if (method === 'thread/turns/list')
-            return {
-              data: [
-                {
-                  id: turnId,
-                  status:
-                    scenario === 'stopped'
-                      ? 'interrupted'
-                      : scenario === 'idle'
-                        ? 'completed'
-                        : 'inProgress',
-                },
-              ],
-            };
-          if (method === 'turn/steer') {
-            payload = params;
-            assert.equal(params.expectedTurnId, turnId);
-            if (scenario === 'uncertain') throw new Error('Connection closed after write');
-            return { turnId };
-          }
-          if (method === 'thread/queue/add') {
-            payload = params;
-            return {
-              queuedSubmission: {
-                id: submissionId,
-                clientUserMessageId: params.clientUserMessageId,
-              },
-            };
-          }
-          assert.equal(method, 'thread/queue/start');
-          assert.equal(params.queuedSubmissionId, submissionId);
-          return { turn: { id: turnId, status: 'inProgress' } };
-        });
-      const adapter = new CodexQueueAdapter(
-        { id: randomUUID(), kind: 'codex-desktop', label: 'Codex', threadId },
-        () => {},
-        session,
-        async () => '/fixture/transcript',
-        scenario === 'standard'
-          ? async () => {
-              throw new Error('No shared owner');
-            }
-          : session,
-      );
-      t.after(() => adapter.stop());
-      const token = randomUUID();
-      const result = await adapter.challenge(token, () => true);
-      assert.equal(
-        result.state,
-        scenario === 'standard' || scenario === 'idle'
-          ? 'queued'
-          : scenario === 'uncertain'
-            ? 'uncertain'
-            : 'dispatched',
-      );
-      assert.ok(reads > 0);
-      assert.match(JSON.stringify(payload), new RegExp(token));
-      assert.ok(!JSON.stringify(result).includes(token));
-      const writes = methods.filter((method) =>
-        ['turn/steer', 'thread/queue/add', 'thread/queue/start'].includes(method),
-      );
-      assert.deepEqual(
-        writes,
-        scenario === 'stopped'
-          ? ['thread/queue/add', 'thread/queue/start']
-          : scenario === 'standard' || scenario === 'idle'
-            ? ['thread/queue/add']
-            : ['turn/steer'],
-      );
-    });
-  }
-});
-
-test('Codex confirmation recognizes only its exact queued or persisted input', async (t) => {
-  const threadId = randomUUID();
-  const queueId = randomUUID();
-  let state = 'notLoaded';
-  let queue: { input: unknown; clientUserMessageId: unknown } | undefined;
-  let items: object[] = [];
-  let submissions = 0;
-  let nextPage = false;
-  const session: NonNullable<ConstructorParameters<typeof CodexQueueAdapter>[2]> = async (
-    _profile,
-    _signal,
-    operation,
-  ) =>
-    operation(async (method, raw) => {
-      const params = raw as Record<string, unknown>;
-      assert.equal(params.threadId, threadId);
-      if (method === 'thread/read')
-        return {
-          thread: {
-            id: threadId,
-            ephemeral: false,
-            path: '/fixture/transcript',
-            status: { type: state },
-          },
-        };
-      if (method === 'thread/queue/list') {
-        if (nextPage && !params.cursor) return { data: [], nextCursor: '24' };
-        if (nextPage) assert.equal(params.cursor, '24');
-        return { data: queue ? [queue] : [], nextCursor: null };
-      }
-      if (method === 'thread/items/list') return { data: items, nextCursor: null };
-      assert.equal(method, 'thread/queue/add');
-      submissions++;
-      queue = { input: params.input, clientUserMessageId: params.clientUserMessageId };
-      return { queuedSubmission: { id: queueId, clientUserMessageId: queue.clientUserMessageId } };
-    });
-  const wake = t.mock.fn(async (profile: AdapterProfile, current: () => boolean) => {
-    assert.equal(profile.threadId, threadId);
-    assert.ok(current());
-  });
-  const adapter = new CodexQueueAdapter(
-    { id: randomUUID(), kind: 'codex-desktop', label: 'Codex', threadId },
-    () => {},
-    session,
-    async () => '/fixture/transcript',
-    session,
-    wake,
-  );
-  t.after(() => adapter.stop());
-
-  const offer = await adapter.challenge(randomUUID(), () => true);
-  assert.equal(offer.state, 'queued');
-  if (!('witness' in offer) || !queue) throw new Error('Missing fixture confirmation');
-  const original = queue;
-  nextPage = true;
-  assert.equal((await adapter.challenge(randomUUID(), () => true)).state, 'blocked');
-  assert.equal(submissions, 1);
-  assert.equal(await adapter.observeConfirmation(offer.witness), 'queued');
-
-  const initialWakes = wake.mock.callCount();
-  await adapter.observeConfirmation(offer.witness, () => false);
-  await adapter.observeConfirmation({ ...offer.witness, messageId: randomUUID() }, () => true);
-  await adapter.observeConfirmation({ ...offer.witness, payloadHash: 'different' }, () => true);
-  assert.equal(wake.mock.callCount(), initialWakes);
-  assert.equal(await adapter.observeConfirmation(offer.witness, () => true), 'queued');
-  assert.equal(wake.mock.callCount(), initialWakes + 1);
-  queue = undefined;
-  state = 'active';
-  assert.equal(await adapter.observeConfirmation(offer.witness), 'unknown');
-  state = 'idle';
-  const item = {
-    id: randomUUID(),
-    type: 'userMessage',
-    clientId: offer.witness.messageId,
-    completedAtMs: 100,
-    content: original.input,
-  };
-  items = [
-    { item: { ...item, clientId: randomUUID() } },
-    { item: { ...item, content: [{ type: 'text', text: 'Unrelated content' }] } },
-    { item: { ...item, completedAtMs: null } },
-  ];
-  assert.equal(await adapter.observeConfirmation(offer.witness), 'missing');
-  items.push({ item });
-  assert.deepEqual(await adapter.observeConfirmation(offer.witness, () => true), {
-    admittedAt: 100,
-  });
-  assert.equal(wake.mock.callCount(), initialWakes + 1);
-  assert.equal(submissions, 1);
-});
-
 test('connect diagnostics identify the first unavailable native operation without exposing its input', async (t) => {
   for (const [method, stage] of [
     ['initialize', 'app_server'],
@@ -1004,7 +803,6 @@ test('connect diagnostics identify the first unavailable native operation withou
     ['thread/queue/list', 'queue'],
     ['thread/items/list', 'history'],
     ['transcript', 'transcript'],
-    ['thread/turns/list', 'turn'],
   ]) {
     await t.test(method, async () => {
       const threadId = randomUUID();
@@ -1041,7 +839,7 @@ test('connect diagnostics identify the first unavailable native operation withou
         session,
       );
       try {
-        if (stage !== 'turn') {
+        {
           await adapter.start();
           assert.throws(
             () => adapter.requireReady(),
@@ -1051,10 +849,6 @@ test('connect diagnostics identify the first unavailable native operation withou
               error.stage === stage &&
               !error.message.includes('private'),
           );
-        }
-        if (stage !== 'history') {
-          const outcome = await adapter.challenge(randomUUID(), () => true);
-          assert.deepEqual(outcome, { state: 'failed', stage });
         }
       } finally {
         await adapter.stop();

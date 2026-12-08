@@ -851,7 +851,10 @@ test('a failed materialize waits for still-writing siblings before reset cleanup
     },
   );
   const rejected = assert.rejects(reading, (error: Error) => {
-    assert.match(error.message, /The attachment is unavailable\. This read released no messages/);
+    assert.match(
+      error.message,
+      /The attachment is unavailable\. Ask the owner to check the attachment/,
+    );
     assert.ok(!error.message.includes(privateFailure));
     return true;
   });

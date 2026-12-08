@@ -22,6 +22,14 @@ investigations. They are not the instructions for a product user. Keep new
 implementation and test notes in this engineering area; put owner-facing setup
 steps in [setup](setup.md) and task workflows in the [user guide](usage.md).
 
+Keep model-facing MCP instructions, tool descriptions and adapter prompts short and imperative.
+Describe the action and its arguments. Keep transport details, delivery guarantees and diagnostics
+in the application and engineering references. For a send-only task, `accepted: true` ends the turn.
+Never assign delivery monitoring, receipt checks or retries of an uncertain send to the model.
+Review the actual MCP instructions, tool schemas, results and errors, as well as messages
+inserted directly into chats by adapters and plugins. Test the emitted connection notice
+separately from the tool response. Mention only the fields needed for that action.
+
 Use Node.js 22.12 or later and npm. `npm ci` installs the exact versions in
 `package-lock.json`; Electron supplies the runtime in binary packages.
 

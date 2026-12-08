@@ -1,4 +1,4 @@
-import { codexSendHookLabel } from '../shared/codex-send-hook-label.js';
+import { codexChatHookMatcher, codexSendHookLabel } from '../shared/codex-send-hook-label.js';
 import type { McpInstructions } from '../shared/contracts.js';
 import { claudePlugin, claudeToolPrefix } from '../integrations/claude-code.js';
 import { claudeLaunchCommand, openCodeAllowedTools } from '../shared/mcp-setup.js';
@@ -94,7 +94,7 @@ export function mcpInstructions(
           ? [
               '',
               '[[hooks.PreToolUse]]',
-              'matcher = "^mcp__ncf_agent_interconnect__agent_send$"',
+              'matcher = ' + JSON.stringify(codexChatHookMatcher),
               '[[hooks.PreToolUse.hooks]]',
               'type = "command"',
               'command = ' + JSON.stringify(codexSendCommand),

@@ -53,6 +53,8 @@ test('A wake names the agent with identifier-only meta keys and no message conte
   assert.deepEqual(Object.keys(wake.params.meta), ['agent']);
   for (const key of Object.keys(wake.params.meta)) assert.match(key, /^[A-Za-z0-9_]+$/);
   assert.equal(wake.params.meta.agent, 'Боб "漢字"');
-  assert.match(wake.params.content, /agent_read/);
-  assert.match(wake.params.content, /no message content/);
+  assert.equal(
+    wake.params.content,
+    `Read the incoming messages for agent ${JSON.stringify(wake.params.meta.agent)} with agent_read.`,
+  );
 });

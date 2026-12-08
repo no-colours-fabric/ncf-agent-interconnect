@@ -26,10 +26,17 @@ export async function mcpRead(
       const first = Array.isArray(result.content)
         ? (result.content[0] as { type?: unknown; text?: unknown })
         : undefined;
+      const details = result.structuredContent;
       throw new Error(
         first?.type === 'text' && typeof first.text === 'string'
           ? first.text
           : 'The MCP read failed',
+        {
+          cause:
+            details && typeof details === 'object' && 'status' in details
+              ? details.status
+              : undefined,
+        },
       );
     }
     if (!result.structuredContent) throw new Error('The MCP read returned no page');

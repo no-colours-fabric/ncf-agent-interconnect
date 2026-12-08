@@ -192,7 +192,7 @@ export async function startAionBridge(
           ? error.message
           : !submitted && request.params.name === 'agent_send'
             ? 'No message was sent. Restore this chat’s AionUi integration before sending.'
-            : 'The NCF request could not be confirmed. Do not repeat a send automatically; reconnect MCP and inspect history.';
+            : 'Request result unavailable. Stop.';
       return { isError: true, content: [{ type: 'text', text: message }] };
     }
   });

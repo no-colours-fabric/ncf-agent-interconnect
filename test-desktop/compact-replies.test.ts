@@ -187,7 +187,7 @@ test('MCP history rejects a cleared and reinserted raw row even when its message
   f.service.store.ready(row.envelope.id);
   assert.notEqual(f.service.store.get(row.envelope.id, 'in')!.sequence, before);
   release();
-  await assert.rejects(reading, /original history row was replaced/);
+  await assert.rejects(reading, { cause: 'history_row_replaced' });
   assert.equal(f.service.store.get(row.envelope.id, 'in')?.state, 'ready');
   assert.equal(f.service.store.deliveryFenced(row.envelope.id), false);
 });

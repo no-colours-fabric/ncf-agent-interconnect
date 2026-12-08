@@ -23,5 +23,4 @@ export const sendInputSchema = z
   })
   .strict();
 
-export const cursorSendPending =
-  'The sending result is unavailable. Check outgoing history before retrying. If Cursor setup needs an update, apply it in NCF Agent Interconnect.';
+export const cursorSendPending = 'Send result unavailable. Do not resend this message.';

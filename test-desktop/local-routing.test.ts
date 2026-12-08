@@ -119,6 +119,12 @@ test('MCP resolves a committed send without a model continuation or a second wri
   const result = lost.structuredContent as { accepted?: boolean; id?: string };
   assert.equal(result.accepted, true);
   assert.equal(result.id, args.id);
+  assert.deepEqual(lost.structuredContent, {
+    accepted: true,
+    id: args.id,
+    recipientNode: args.recipientNode,
+    recipientNickname: args.recipientNickname,
+  });
   assert.doesNotMatch(JSON.stringify(lost), /agent_history|nextCall/);
   assert.ok(!JSON.stringify(lost).includes(internalDetails));
   const history = await c.callTool({
@@ -130,6 +136,40 @@ test('MCP resolves a committed send without a model continuation or a second wri
   assert.equal(messages[0].envelope.id, args.id);
   assert.equal(messages[0].envelope.text, args.text);
   assert.equal(calls, 1);
+
+  const uncertainId = randomUUID();
+  service.send = async (...params) => {
+    await send(...params);
+    t.mock.method(
+      service.store,
+      'get',
+      () => {
+        throw new Error(internalDetails);
+      },
+      { times: 1 },
+    );
+    throw new Error(internalDetails);
+  };
+  const uncertain = await c.callTool({
+    name: 'agent_send',
+    arguments: { ...args, id: uncertainId },
+  });
+  assert.equal(uncertain.isError, true);
+  const failure = uncertain.structuredContent as Record<string, unknown>;
+  assert.equal(failure.status, 'send_outcome_unverified');
+  assert.equal(failure.id, uncertainId);
+  assert.match(String(failure.description), /Do not resend/);
+  assert.ok(!JSON.stringify(uncertain).includes(internalDetails));
+  assert.doesNotMatch(
+    JSON.stringify(uncertain),
+    /agent_history|agent_read|agent_connect|nextCall|nextAction|private row/,
+  );
+  assert.equal(
+    service.store
+      .history(nicknameKey('Автор'))
+      .messages.filter((row) => row.envelope.id === uncertainId).length,
+    1,
+  );
 });
 
 test('two MCP chats exchange local text/files and automatic delivery receipts without any configured peer or network dispatch', async (t) => {

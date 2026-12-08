@@ -266,7 +266,7 @@ test('wake display rewrite preserves origin and human/foreign input unchanged', 
     return native;
   });
   const p = {
-    text: 'NCF Agent Interconnect messages are waiting for agent "Борис" in this chat. Call agent_read for this agent now and continue with nextCursor while hasMore is true. This notice contains no message content. Wake reference abc123.',
+    text: 'NCF Agent Interconnect messages are waiting for agent "Борис" in this chat. Call agent_read. Wake reference abc123.',
     origin: { kind: 'plugin', name: 'ncf-agent-interconnect' },
     isExpanded: false,
     onScreen: null,

@@ -87,6 +87,6 @@ export async function sendFromChat(
     } catch {
       // An unavailable store cannot certify the outcome. Never replay the write.
     }
-    throw new UnverifiedSend(id, binding.connectionId);
+    throw new UnverifiedSend(id);
   }
 }

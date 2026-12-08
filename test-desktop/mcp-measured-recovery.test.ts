@@ -72,10 +72,7 @@ test('MCP history withholds a temporarily invisible row and resumes from the las
   const error = refused(failed, 'history_page_unavailable', 'agent_history');
   assert.equal(faults, 1);
   assert.equal(error.resumeAfter, after);
-  assert.match(
-    String(error.description),
-    /page was withheld.*No receipt.*cursor was not advanced.*last successful nextCursor/,
-  );
+  assert.match(String(error.description), /resumeAfter as after/);
   assert.ok(!('messages' in error) && !('nextCursor' in error));
   assert.ok(!JSON.stringify(failed).includes('private row'));
   for (const id of [second.id, third.id]) {
@@ -135,7 +132,7 @@ test('MCP history reports a proved clear without releasing the remaining page or
   const error = refused(failed, 'message_cleared', 'agent_history');
   assert.equal(cleared, true);
   assert.equal(error.resumeAfter, 0);
-  assert.match(String(error.description), /The message was cleared.*page was withheld/);
+  assert.match(String(error.description), /resumeAfter as after/);
   assert.ok(!('messages' in error) && !('nextCursor' in error));
   assert.ok(!JSON.stringify(failed).includes('private row'));
   assert.ok(service.store.clearedState(removed.id, 'in'));
@@ -161,7 +158,7 @@ test('MCP staging separates a failed storage check from an unverified outcome af
   await writeFile(root, 'Fixture obstruction');
   const failed = await call('attachment_stage', args);
   const safe = refused(failed, 'attachment_stage_storage_unavailable', 'attachment_stage');
-  assert.match(String(safe.description), /No slot was created.*After the owner restores.*once/);
+  assert.match(String(safe.description), /After the owner restores.*once/);
   assert.ok(!('localPath' in safe) && !JSON.stringify(failed).includes(root));
   assert.equal(await readFile(root, 'utf8'), 'Fixture obstruction');
   assert.deepEqual(ledger(), []);
@@ -183,10 +180,7 @@ test('MCP staging separates a failed storage check from an unverified outcome af
   };
   const lost = await call('attachment_stage', { connectionId, name: 'unknown.txt' });
   const unknown = refused(lost, 'attachment_stage_outcome_unverified');
-  assert.match(
-    String(unknown.description),
-    /slot may already exist.*Do not guess a path or repeat/,
-  );
+  assert.match(String(unknown.description), /Do not repeat attachment_stage/);
   assert.ok(!('localPath' in unknown) && !JSON.stringify(lost).includes(root));
   assert.equal(faults, 1);
   assert.equal((await readdir(root)).length, 2);
@@ -224,10 +218,7 @@ test('MCP events distinguish interrupted retrieval from a successful empty page 
   const failed = await call('connection_events', { connectionId, after: 0 });
   const error = refused(failed, 'connection_events_unavailable', 'connection_events');
   assert.equal(calls, 2);
-  assert.match(
-    String(error.description),
-    /No events were returned.*cursor was not advanced.*last successfully returned event id/,
-  );
+  assert.match(String(error.description), /last returned event ID as after/);
   assert.ok(!('events' in error) && !('nextCursor' in error));
   assert.ok(!JSON.stringify(failed).includes(internal));
   assert.deepEqual(events(connectionId), originalEvents);
@@ -262,7 +253,7 @@ test('MCP directory and peer source failures direct the agent to read-only node 
     'directory_unavailable',
     'node_status',
   );
-  assert.match(String(missing.description), /No directory page.*node_status.*no arguments/);
+  assert.match(String(missing.description), /node_status with no arguments/);
   assert.ok(!('nextCursor' in missing) && !('agents' in missing));
 
   const snapshot = service.snapshot.bind(service);
@@ -272,10 +263,7 @@ test('MCP directory and peer source failures direct the agent to read-only node 
     return snapshot();
   };
   const peers = refused(await call('node_peers'), 'peer_list_unavailable', 'node_status');
-  assert.match(
-    String(peers.description),
-    /No peer list.*does not establish that pairing is absent.*node_status/,
-  );
+  assert.match(String(peers.description), /node_status with no arguments/);
   assert.ok(!('peers' in peers));
   assert.equal(dirFaults, 1);
   assert.equal(peerFaults, 1);
@@ -331,10 +319,7 @@ test('MCP agents_list uses a successful node_peers result after rejecting an unc
     'node_not_configured',
     'node_peers',
   );
-  assert.match(
-    String(failure.description),
-    /supplied nodeId is not configured.*From a successful result.*exact intended node/,
-  );
+  assert.match(String(failure.description), /node_peers.*intended node.*omit cursor/);
   assert.ok(!('nextCursor' in failure) && !('agents' in failure));
   const peers = await call('node_peers');
   assert.ok(!peers.isError);
@@ -349,17 +334,24 @@ test('MCP agents_list uses a successful node_peers result after rejecting an unc
   );
 });
 
-test('MCP initialization and agent_read catalog prioritize direct delivery and retain the MCP fallback', async (t) => {
+test('initialize and tools/list end send-only tasks on acceptance and keep reads independent', async (t) => {
   const { client, call, owner } = await fixture(t);
-  const catalog = await client.listTools();
-  const tool = catalog.tools.find((schema) => schema.name === 'agent_read');
-  for (const text of [client.getInstructions(), tool?.description]) {
-    assert.match(text ?? '', /automatic delivery is working.*directly in the bound chat/);
-    assert.match(text ?? '', /fallback if automatic delivery is unavailable or has failed/);
-    assert.match(text ?? '', /Clients without automatic delivery can receive.*MCP.*agent_read/);
-    assert.match(text ?? '', /Do not poll/);
+  const { tools } = await client.listTools();
+  const send = tools.find((tool) => tool.name === 'agent_send')!;
+  for (const text of [client.getInstructions(), send.description]) {
+    assert.match(text ?? '', /only to send a message.*accepted: true, end the turn immediately/);
+    assert.doesNotMatch(
+      text ?? '',
+      /connectionId|agent_history|agent_read|wait|receipt|queued|delivery|retry/i,
+    );
   }
-  assert.match(client.getInstructions() ?? '', /When using this fallback to await a reply/);
+  for (const tool of tools) {
+    assert.doesNotMatch(
+      tool.description ?? '',
+      /check outgoing|received_by_agent|accepted_by_node|wait for|await a reply/i,
+    );
+  }
+  assert.equal(send.inputSchema.properties?.connectionId, undefined);
   const connectionId = owner('MCP reader');
   const result = await call('agent_read', { connectionId });
   assert.ok(!result.isError);

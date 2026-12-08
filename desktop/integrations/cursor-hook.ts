@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { cursorSendPending, sendInputSchema } from '../shared/send-input.js';
 import path from 'node:path';
-import { nativeMessageId } from './send-hash.js';
 import { request } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -229,17 +228,13 @@ export async function runCursorHook(
           user_message:
             'No message was sent. Check that NCF Agent Interconnect is running and Cursor setup is applied.',
         };
-      const id = parsed.data.id ?? nativeMessageId('cursor-send', conversationId, raw.tool_use_id);
       return {
         updated_mcp_tool_output: {
           isError: true,
           content: [
             {
               type: 'text',
-              text:
-                'The result of sending message ' +
-                id +
-                ' is unknown. Check outgoing history before another send.',
+              text: cursorSendPending,
             },
           ],
         },

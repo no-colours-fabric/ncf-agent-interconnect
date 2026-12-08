@@ -152,7 +152,7 @@ test('A stored Claude confirmed flag does not become automatic-delivery authorit
   assertUnknownDelivery(f, recovered.binding.connectionId);
 });
 
-test('Generic MCP clients retain their ordinary delivery description and message receipt', async (t) => {
+test('Generic MCP clients retain their delivery mode and message receipt', async (t) => {
   const f = await claudeFixture(t);
   const client = new Client({ name: 'Generic MCP fixture', version: '1' });
   t.after(() => client.close());
@@ -165,10 +165,10 @@ test('Generic MCP clients retain their ordinary delivery description and message
   assert.equal(response.isError, undefined);
   const connected = response.structuredContent as {
     binding: { connectionId: string };
-    delivery: { automatic: boolean; description: string };
+    delivery: { automatic: boolean };
   };
   assert.equal(connected.delivery.automatic, false);
-  assert.match(connected.delivery.description, /standard MCP/);
+  assert.equal('description' in connected.delivery, false);
   const sender = f.service.connect({ nickname: 'Отправитель', client: 'MCP' });
   if (sender.status !== 'connected') throw new Error('The fixture sender did not connect');
   const sent = await f.service.send({

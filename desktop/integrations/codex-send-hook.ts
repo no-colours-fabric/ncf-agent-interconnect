@@ -2,11 +2,14 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
-import { sendInputHash } from './send-hash.js';
+import { connectInputHash, sendInputHash } from './send-hash.js';
 
 const eventSchema = z.object({
   hook_event_name: z.literal('PreToolUse'),
-  tool_name: z.literal('mcp__ncf_agent_interconnect__agent_send'),
+  tool_name: z.enum([
+    'mcp__ncf_agent_interconnect__agent_send',
+    'mcp__ncf_agent_interconnect__agent_connect',
+  ]),
   session_id: z.uuid(),
   turn_id: z.uuid(),
   tool_use_id: z.string().min(1).max(256),
@@ -37,7 +40,9 @@ export async function runCodexSendHook(directory: string, value: unknown) {
     .string()
     .regex(/^[0-9a-f]{64}$/)
     .parse(JSON.parse(await readFile(path.join(directory, 'codex-send.key'), 'utf8')));
-  const res = await fetch(new URL('/integrations/codex/send', url), {
+  const connecting = event.tool_name === 'mcp__ncf_agent_interconnect__agent_connect';
+  const route = connecting ? '/integrations/codex/connect' : '/integrations/codex/send';
+  const res = await fetch(new URL(route, url), {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.timeout(5000),
@@ -50,7 +55,8 @@ export async function runCodexSendHook(directory: string, value: unknown) {
       thread: event.session_id,
       turn: event.turn_id,
       call: event.tool_use_id,
-      hash: sendInputHash(event.tool_input),
+      hash: connecting ? connectInputHash(event.tool_input) : sendInputHash(event.tool_input),
+      ...(connecting && { nickname: event.tool_input.nickname }),
     }),
   });
   if (!res.ok) throw new Error('NCF could not register the current chat invocation');

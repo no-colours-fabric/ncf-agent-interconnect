@@ -36,13 +36,7 @@ import {
 import { AgentStore, type ConnectInput, type ConnectResult } from './agent-store.js';
 import { FileStore } from './files.js';
 import { AttachmentProvenance, type ManagedAttachmentFile } from './attachment-provenance.js';
-import {
-  PeerAttachmentLimitError,
-  peerRemovalToken,
-  PeerNetwork,
-  secretMatches,
-  type Frame,
-} from './peer.js';
+import { PeerAttachmentLimitError, peerRemovalToken, PeerNetwork, type Frame } from './peer.js';
 import { attachmentLimitSchema } from '../shared/attachment-limit.js';
 import {
   removeReceivedAttachmentsSchema,
@@ -56,6 +50,7 @@ import { AdapterRegistry, CursorHookAdapter, type AgentAdapter } from './adapter
 import { ClaudeCodeAdapter } from './claude-adapter.js';
 import { McpEndpoint } from './mcp-http.js';
 import {
+  CodexConnectUnverified,
   CodexRenameReconnectRequired,
   OwnBindingRecoveryUnavailable,
   SendChatRequired,
@@ -78,7 +73,6 @@ import {
   type WakeCodexChat,
   codexQueueHome,
   codexQueueLocator,
-  type CodexConfirmationOffer,
 } from './codex-queue.js';
 import { AionUiSessions } from './aionui-sessions.js';
 import { ClaudeSessions, helperCallSchema, type ClaudeProofLease } from './claude-sessions.js';
@@ -125,10 +119,6 @@ interface ClaudeDispatchSnapshot {
 }
 
 const messagePresentationLimit = 384 * 1024;
-const codexRecoveryLifetime = 5 * 60_000;
-const codexRecoveryQueueLifetime = 24 * 60 * 60_000;
-const codexRecoveryLimit = 16;
-
 interface McpHost {
   client: string;
   meta?: Record<string, unknown>;
@@ -152,42 +142,11 @@ interface CodexRecoveryTarget {
   epoch: string;
 }
 
-interface CodexRecoveryChallenge {
-  target: CodexRecoveryTarget;
-  digest: string;
-  issuedAt: number;
-  expires: number;
-  state: 'pending' | 'retired' | 'used';
-  offer?: Extract<CodexConfirmationOffer, { witness: unknown }>;
-  observation?: Promise<CodexRecoveryResult>;
-  launchWake?: Promise<void>;
-  launchObserved?: boolean;
-}
-
-const codexRecoveryDescriptions = {
-  codex_recovery_pending:
-    'The confirmation was dispatched to this chat. Complete it only if it arrives here before expiry.',
-  codex_recovery_queued:
-    'The confirmation is queued in this chat. Complete it within five minutes of delivery to this chat and before the stated outer deadline.',
-  codex_recovery_uncertain:
-    'Delivery of the confirmation to this chat could not be verified. No duplicate was sent. This attempt expires at the stated time.',
-  codex_recovery_unavailable:
-    'This confirmation is unavailable. No additional confirmation was sent.',
-  codex_recovery_expired: 'The confirmation expired. No additional confirmation was sent.',
-};
-type CodexRecoveryResult = {
-  status: keyof typeof codexRecoveryDescriptions;
-  description: string;
-  expiresAt?: string;
-  phase?: 'redeeming';
-};
 type ConnectedResult = ConnectResult & { delivery?: { automatic: boolean; description: string } };
-type AutomaticConnectResult = ConnectedResult | CodexRecoveryResult;
 
 interface AutomaticConnectInput {
   nickname: string;
   contextToken?: string;
-  codexRecoveryToken?: string;
   recoverOnly?: boolean;
   connectionId?: string;
   transferId?: string;
@@ -295,7 +254,7 @@ export class NodeService extends EventEmitter {
   private lifecycle: Promise<void> = Promise.resolve();
   private closing: Promise<void> | null = null;
   private adapterSetup: Promise<void> = Promise.resolve();
-  private readonly codexRecovery = new Map<string, CodexRecoveryChallenge>();
+
   private readonly codexMigrationHead = new WeakMap<AgentAdapter, string>();
   private readonly codexReconnect = new WeakMap<
     AdapterProfile,
@@ -317,6 +276,7 @@ export class NodeService extends EventEmitter {
     private readonly integrationOptions: {
       codexSockets?: () => string[];
       runningCodexConfiguration?: () => Promise<string | undefined>;
+      runningCodexConfigurations?: () => Promise<string[] | undefined>;
       wakeCodexChat?: WakeCodexChat;
       clientLeaseMs?: number;
       lanDiscovery?: Omit<LanSearchOptions, 'local' | 'changed' | 'pairedNodeIds'>;
@@ -883,18 +843,6 @@ export class NodeService extends EventEmitter {
       adapterId,
     });
     if (result.status === 'connected') {
-      for (const [threadId, challenge] of this.codexRecovery)
-        if (
-          (nicknameKey(challenge.target.nickname) === nicknameKey(result.nickname) ||
-            (profile?.kind === 'codex-desktop' && threadId === result.binding.chatId)) &&
-          !(
-            challenge.state === 'used' &&
-            nicknameKey(challenge.target.nickname) === nicknameKey(result.nickname) &&
-            result.binding.client === 'Codex' &&
-            threadId === result.binding.chatId
-          )
-        )
-          this.codexRecovery.delete(threadId);
       this.nativeIncoming.observe();
       this.mcp.notify({
         source: 'application',
@@ -947,9 +895,7 @@ export class NodeService extends EventEmitter {
     this.presence.close(session);
   }
   disconnect(connectionId: string): { disconnected: true } {
-    const { binding } = this.store.assertOwner(connectionId);
     this.store.disconnect(connectionId);
-    if (binding.client === 'Codex') this.codexRecovery.delete(binding.chatId);
     this.nativeIncoming.observe();
     for (const [key, snapshot] of this.claudeDispatchSnapshots)
       if (snapshot.connectionId === connectionId) this.claudeDispatchSnapshots.delete(key);
@@ -1148,36 +1094,11 @@ export class NodeService extends EventEmitter {
     return current;
   }
 
-  async connectAutomatic(
-    args: AutomaticConnectInput & { contextToken: string },
-    host: McpHost,
-  ): Promise<ConnectedResult>;
-  async connectAutomatic(
-    args: AutomaticConnectInput,
-    host: McpHost,
-  ): Promise<AutomaticConnectResult>;
-  async connectAutomatic(
-    args: AutomaticConnectInput,
-    host: McpHost,
-  ): Promise<AutomaticConnectResult> {
-    const { contextToken, codexRecoveryToken, recoverOnly, ...input } = args;
+  async connectAutomatic(args: AutomaticConnectInput, host: McpHost): Promise<ConnectedResult> {
+    const { contextToken, recoverOnly, ...input } = args;
+    if (/codex/i.test(host.client)) throw new CodexConnectUnverified();
     if (recoverOnly && (input.transferId || input.confirmTransfer || input.resetHistory))
       throw new OwnBindingRecoveryUnavailable();
-    const recoveryToken =
-      codexRecoveryToken ?? (/codex/i.test(host.client) ? contextToken : undefined);
-    if (recoveryToken) {
-      const threadId = codexThreadId(host);
-      if (
-        !threadId ||
-        (codexRecoveryToken && contextToken) ||
-        input.connectionId ||
-        input.transferId ||
-        input.confirmTransfer ||
-        input.resetHistory
-      )
-        throw new Error('The Codex confirmation must be submitted from its exact chat');
-      return this.confirmCodexRecovery(input.nickname, threadId, recoveryToken, recoverOnly);
-    }
     let context: ClientContext | undefined;
     if (contextToken) {
       context = this.contexts.consume(contextToken);
@@ -1207,159 +1128,6 @@ export class NodeService extends EventEmitter {
       throw new Error(
         'The NCF Claude Code plugin did not confirm this chat. Restart Claude Code after setup.',
       );
-    } else if (/codex/i.test(host.client)) {
-      const threadId = codexThreadId(host);
-      if (!threadId)
-        throw new Error(
-          'Codex did not provide the current chat context. Automatic binding is not supported by this client version.',
-        );
-      const chat = { client: 'Codex', chatId: threadId };
-      const recoveryBinding = recoverOnly ? this.assertOwnBindingRecovery(input, chat) : undefined;
-      const binding = recoveryBinding ?? this.store.bindingForNickname(input.nickname);
-      const profile =
-        binding && this.settings.value.adapters.find((a) => a.id === binding.adapterId);
-      const pending = this.codexRecovery.get(threadId);
-      const epoch = this.deliveryIncarnation;
-      const assertCurrentRecovery =
-        recoveryBinding &&
-        (() => {
-          if (!this.integrationsReady || this.deliveryIncarnation !== epoch)
-            throw new OwnBindingRecoveryUnavailable();
-          this.assertOwnBindingRecovery(input, chat, recoveryBinding);
-        });
-      // Recovering an already active proof must not issue a second one.
-      if (recoveryBinding && pending && pending.state !== 'retired') {
-        if (
-          pending.target.binding?.connectionId !== recoveryBinding.connectionId ||
-          pending.target.binding.generation !== recoveryBinding.generation ||
-          pending.target.binding.adapterId !== recoveryBinding.adapterId
-        )
-          throw new OwnBindingRecoveryUnavailable();
-        if (pending.expires <= Date.now()) {
-          this.codexRecovery.delete(threadId);
-          return this.codexRecoveryStatus('codex_recovery_expired');
-        }
-        if (pending.state === 'used') {
-          if (!this.integrationsReady || pending.target.epoch !== this.deliveryIncarnation)
-            throw new OwnBindingRecoveryUnavailable();
-          return {
-            ...this.codexRecoveryStatus('codex_recovery_uncertain', pending.expires),
-            phase: 'redeeming',
-            description:
-              'Confirmation is already being completed in this chat. Wait for that result. Do not send the token again, restart the attempt, or poll.',
-          };
-        }
-        this.assertCodexRecoveryTarget(pending.target);
-        return this.codexRecoveryOffered(pending);
-      }
-      const checkpoint = profile && this.codexReconnect.get(profile);
-      const resume =
-        checkpoint &&
-        (!pending || pending.state === 'used') &&
-        binding &&
-        input.connectionId === checkpoint.connectionId &&
-        binding.connectionId === input.connectionId &&
-        binding.generation === checkpoint.generation &&
-        binding.chatId === threadId &&
-        checkpoint.expires > Date.now() &&
-        !input.transferId &&
-        !input.confirmTransfer &&
-        !input.resetHistory;
-      if (!resume) {
-        try {
-          const result = await this.connectCodex(
-            {
-              ...input,
-              client: 'Codex',
-              ...(recoveryBinding && {
-                adapterId: recoveryBinding.adapterId,
-                connectionId: recoveryBinding.connectionId,
-              }),
-            },
-            { threadId },
-            assertCurrentRecovery,
-          );
-          if (
-            result.status === 'connected' &&
-            pending &&
-            this.codexRecovery.get(threadId) === pending
-          )
-            this.codexRecovery.delete(threadId);
-          return {
-            ...result,
-            delivery: {
-              automatic: true,
-              description:
-                'Messages with their sender, body and attachment links are delivered automatically to this chat. Automatic delivery is experimental.',
-            },
-          };
-        } catch (error) {
-          if (
-            !(error instanceof CodexDesktopUnavailable) ||
-            !['darwin', 'win32', 'linux'].includes(process.platform)
-          )
-            throw error;
-          if (input.transferId || input.confirmTransfer || input.resetHistory) {
-            if (!input.connectionId || !input.transferId || !input.confirmTransfer) throw error;
-            return this.confirmCodexQueueTransfer(
-              input,
-              threadId,
-              input.connectionId,
-              input.transferId,
-            );
-          }
-        }
-      }
-      if (!input.connectionId) {
-        if (pending && this.codexRecovery.get(threadId) !== pending)
-          throw new Error('The Codex confirmation is no longer current');
-        assertCurrentRecovery?.();
-        return this.requestCodexRecovery(input.nickname, threadId);
-      }
-      // A saved credential can recover only its current owner and exact chat.
-      const owner = this.store.assertOwner(input.connectionId);
-      if (
-        owner.key !== this.store.keyForNickname(input.nickname) ||
-        binding?.connectionId !== input.connectionId ||
-        binding.client !== 'Codex' ||
-        binding.chatId !== threadId ||
-        profile?.kind !== 'codex-desktop' ||
-        profile.threadId !== threadId
-      )
-        throw new CodexDesktopUnavailable();
-      try {
-        if (!(await this.codexQueueCanRecover(profile)))
-          throw new CodexConnectFailure('desktop_owner');
-        const result = await this.reconnectCodexQueue(input.nickname, input.connectionId, profile);
-        this.codexReconnect.delete(profile);
-        return result;
-      } catch (error) {
-        if (error instanceof CodexConnectFailure) {
-          const current = this.store.bindingForNickname(input.nickname);
-          if (
-            !this.integrationsReady ||
-            current?.connectionId !== binding.connectionId ||
-            current.generation !== binding.generation ||
-            current.adapterId !== binding.adapterId ||
-            current.chatId !== threadId
-          )
-            throw new Error('The saved Codex connection changed');
-          error.savedMailbox = true;
-          // Resume the verified binding's recovery route within a bounded window.
-          // Repeated failures never extend it or skip native identity checks.
-          const currentProfile = this.settings.value.adapters.find(
-            (a) => a.id === current.adapterId,
-          );
-          if (currentProfile?.threadId === threadId && error.stage !== 'desktop_owner') {
-            this.codexReconnect.set(currentProfile, {
-              connectionId: binding.connectionId,
-              generation: binding.generation,
-              expires: resume ? checkpoint.expires : Date.now() + codexRecoveryLifetime,
-            });
-          }
-        }
-        throw error;
-      }
     } else if (/aionui/i.test(host.client))
       throw new Error('Connect AionUi using its bundled MCP bridge from Applications.');
     else if (/opencode/i.test(host.client))
@@ -1427,6 +1195,122 @@ export class NodeService extends EventEmitter {
             : 'This client uses standard MCP. Automatic wake-up is not supported; history is available in the app and through MCP.',
       },
     };
+  }
+  async connectVerifiedCodex(
+    args: AutomaticConnectInput,
+    threadId: string,
+    assertCurrent: () => void,
+  ): Promise<ConnectedResult> {
+    const { recoverOnly, ...input } = args;
+    assertCurrent();
+    if (recoverOnly && (input.transferId || input.confirmTransfer || input.resetHistory))
+      throw new OwnBindingRecoveryUnavailable();
+    const chat = { client: 'Codex', chatId: threadId };
+    const recoveryBinding = recoverOnly ? this.assertOwnBindingRecovery(input, chat) : undefined;
+    const binding = recoveryBinding ?? this.store.bindingForNickname(input.nickname);
+    const profile = binding && this.settings.value.adapters.find((a) => a.id === binding.adapterId);
+    const checkpoint = profile && this.codexReconnect.get(profile);
+    const resume =
+      checkpoint &&
+      binding &&
+      input.connectionId === checkpoint.connectionId &&
+      binding.connectionId === input.connectionId &&
+      binding.generation === checkpoint.generation &&
+      binding.chatId === threadId &&
+      checkpoint.expires > Date.now() &&
+      !input.transferId &&
+      !input.confirmTransfer &&
+      !input.resetHistory;
+    if (!resume) {
+      try {
+        const result = await this.connectCodex(
+          {
+            ...input,
+            client: 'Codex',
+            ...(recoveryBinding && {
+              adapterId: recoveryBinding.adapterId,
+              connectionId: recoveryBinding.connectionId,
+            }),
+          },
+          { threadId },
+          assertCurrent,
+        );
+        return { ...result, delivery: this.codexQueueDelivery() };
+      } catch (error) {
+        if (
+          !(error instanceof CodexDesktopUnavailable) ||
+          !['darwin', 'win32', 'linux'].includes(process.platform)
+        )
+          throw error;
+        if (input.transferId || input.confirmTransfer || input.resetHistory) {
+          if (!input.connectionId || !input.transferId || !input.confirmTransfer) throw error;
+          return this.confirmCodexQueueTransfer(
+            input,
+            threadId,
+            input.connectionId,
+            input.transferId,
+            assertCurrent,
+          );
+        }
+      }
+    }
+    if (!input.connectionId) {
+      try {
+        return await this.bindCodexQueue(input.nickname, threadId, assertCurrent);
+      } catch (error) {
+        if (error instanceof CodexConnectFailure && binding?.chatId !== threadId)
+          error.newDestination = true;
+        throw error;
+      }
+    }
+    // A saved credential can recover only its current owner and exact chat.
+    const owner = this.store.assertOwner(input.connectionId);
+    if (
+      owner.key !== this.store.keyForNickname(input.nickname) ||
+      binding?.connectionId !== input.connectionId ||
+      binding.client !== 'Codex' ||
+      binding.chatId !== threadId ||
+      profile?.kind !== 'codex-desktop' ||
+      profile.threadId !== threadId
+    )
+      throw new CodexDesktopUnavailable();
+    try {
+      if (!(await this.codexQueueCanRecover(profile)))
+        throw new CodexConnectFailure('desktop_owner');
+      const result = await this.reconnectCodexQueue(
+        input.nickname,
+        input.connectionId,
+        profile,
+        undefined,
+        assertCurrent,
+      );
+      this.codexReconnect.delete(profile);
+      return result;
+    } catch (error) {
+      if (error instanceof CodexConnectFailure) {
+        const current = this.store.bindingForNickname(input.nickname);
+        if (
+          !this.integrationsReady ||
+          current?.connectionId !== binding.connectionId ||
+          current.generation !== binding.generation ||
+          current.adapterId !== binding.adapterId ||
+          current.chatId !== threadId
+        )
+          throw new Error('The saved Codex connection changed');
+        error.savedMailbox = true;
+        // Resume the verified binding's recovery route within a bounded window.
+        // Repeated failures never extend it or skip native identity checks.
+        const currentProfile = this.settings.value.adapters.find((a) => a.id === current.adapterId);
+        if (currentProfile?.threadId === threadId && error.stage !== 'desktop_owner') {
+          this.codexReconnect.set(currentProfile, {
+            connectionId: binding.connectionId,
+            generation: binding.generation,
+            expires: resume ? checkpoint.expires : Date.now() + 5 * 60_000,
+          });
+        }
+      }
+      throw error;
+    }
   }
   renameFromChat(
     input: { connectionId: string; nickname: string; contextToken?: string },
@@ -1709,7 +1593,6 @@ export class NodeService extends EventEmitter {
       .parse(target);
     if (args.chatId && args.chatId !== validated.threadId)
       throw new Error('chatId and codexTarget.threadId must refer to the same chat');
-    let adapterId = '';
     const assertNoOtherOwner = () => {
       if (this.codexChatOwned(validated.threadId, this.store.keyForNickname(args.nickname)))
         throw new Error('The Codex chat already has an active binding');
@@ -1734,64 +1617,81 @@ export class NodeService extends EventEmitter {
           ],
         ));
       assertRecoveryCurrent?.();
-      let profile = this.settings.value.adapters.find(
-        (a) => a.kind === 'codex-desktop' && a.threadId === validated.threadId,
+      const previous = this.settings.value.adapters.find(
+        (p) => p.kind === 'codex-desktop' && p.threadId === validated.threadId,
       );
-      if (args.adapterId && profile?.id !== args.adapterId)
+      if (args.adapterId && previous?.id !== args.adapterId)
         throw new Error('A different adapter was selected; use the integration for this chat');
-      if (!profile) {
-        profile = {
-          id: randomUUID(),
-          label: 'Codex',
-          kind: 'codex-desktop',
-          threadId: validated.threadId,
-          socket,
-        };
-        this.settings.value.adapters.push(profile);
-        await this.settings.save();
-        await this.adapters.add(profile);
-      } else if (
-        profile.codexQueue ||
-        profile.socket !== socket ||
-        this.adapters.get(profile.id).status().state !== 'ready'
-      ) {
-        if (assertRecoveryCurrent) {
-          const { codexQueue: _queue, ...updated } = { ...profile, socket };
-          await this.settings.replaceAdapter(profile, updated, assertRecoveryCurrent);
-          profile = updated;
-        } else {
-          profile.socket = socket;
-          delete profile.codexQueue;
-          await this.settings.save();
-        }
-        await this.adapters.add(profile);
+      const prior = previous && this.adapters.get(previous.id);
+      const bind = (adapterId: string) => {
+        assertRecoveryCurrent?.();
+        assertNoOtherOwner();
+        const owner = this.store.bindingForNickname(args.nickname);
+        const connectionId =
+          args.connectionId ??
+          (owner?.client === args.client &&
+          owner.chatId === validated.threadId &&
+          owner.adapterId === adapterId
+            ? owner.connectionId
+            : undefined);
+        return this.connect({ ...args, connectionId, chatId: validated.threadId, adapterId });
+      };
+      if (
+        previous &&
+        !previous.codexQueue &&
+        previous.socket === socket &&
+        prior?.status().state === 'ready'
+      )
+        return bind(previous.id);
+      const updated: AdapterProfile = {
+        ...previous,
+        id: previous?.id ?? randomUUID(),
+        kind: 'codex-desktop',
+        label: previous?.label ?? 'Codex',
+        threadId: validated.threadId,
+        socket,
+      };
+      delete updated.codexQueue;
+      const candidate = this.adapters.prepareCodexDesktop(updated);
+      let installed = false;
+      const guard = () => {
+        assertRecoveryCurrent?.();
+        assertNoOtherOwner();
+        this.adapters.assertCurrent(updated.id, prior);
+        const status = candidate.status();
+        if (status.state !== 'ready')
+          throw new Error(status.error ?? 'The exact Codex chat is unavailable');
+      };
+      try {
+        await candidate.start();
+        const result = await this.settings.commitAdapter(previous, updated, guard, () => {
+          const undo = this.adapters.activateCodexAdapter(prior, candidate);
+          try {
+            return bind(updated.id);
+          } catch (error) {
+            undo();
+            throw error;
+          }
+        });
+        installed = true;
+        return result;
+      } finally {
+        if (installed) await prior?.stop();
+        else await candidate.stop();
       }
-      adapterId = profile.id;
-      this.emit('change');
-      const status = this.adapters.get(adapterId).status();
-      if (status.state !== 'ready')
-        throw new Error(status.error ?? 'The exact Codex chat is unavailable');
     });
-    this.adapterSetup = setup.catch(() => {});
-    await setup;
-    assertRecoveryCurrent?.();
-    assertNoOtherOwner();
-    const existing = this.store.bindingForNickname(args.nickname);
-    const connectionId =
-      args.connectionId ??
-      (existing?.chatId === validated.threadId &&
-      existing.adapterId === adapterId &&
-      existing.client === args.client
-        ? existing.connectionId
-        : undefined);
-    return this.connect({ ...args, connectionId, chatId: validated.threadId, adapterId });
+    this.adapterSetup = setup.then(
+      () => {},
+      () => {},
+    );
+    return setup;
   }
   private async reconnectCodexQueue(
     nickname: string,
     connectionId: string,
     profile: AdapterProfile,
     requestedSocket?: string,
-    challenge?: CodexRecoveryChallenge,
+    assertVerified?: (expected?: AdapterProfile) => void,
   ) {
     const epoch = this.deliveryIncarnation;
     const setup = this.adapterSetup.then(async () => {
@@ -1799,11 +1699,7 @@ export class NodeService extends EventEmitter {
       if (!saved || saved.socket !== profile.socket || saved.threadId !== profile.threadId)
         throw new Error('The saved Codex profile changed');
       const assertSameBinding = (expected = saved) => {
-        if (challenge)
-          this.assertRedeemingCodexChallenge(
-            challenge,
-            expected === saved ? challenge.target.profile : expected,
-          );
+        assertVerified?.(expected);
         if (!this.settings.value.adapters.includes(expected))
           throw new Error('The saved Codex profile changed');
         if (!this.integrationsReady || this.deliveryIncarnation !== epoch)
@@ -1867,7 +1763,7 @@ export class NodeService extends EventEmitter {
         assertSameBinding(migrating ? updated : saved);
         if (candidate) {
           candidate.requireReady();
-          this.adapters.activateCodexQueue(previous, candidate);
+          this.adapters.activateCodexAdapter(previous, candidate);
           activated = true;
         }
         const result = this.connect({
@@ -1914,9 +1810,11 @@ export class NodeService extends EventEmitter {
     threadId: string,
     connectionId: string,
     transferId: string,
+    assertCurrent: () => void,
   ): Promise<ConnectedResult> {
     const epoch = this.deliveryIncarnation;
     const setup = this.adapterSetup.then(async () => {
+      assertCurrent();
       const context = this.store.transferContext(connectionId, transferId, input.nickname);
       if (context.client !== 'Codex' || context.chatId !== threadId)
         throw new Error('The transfer belongs to another Codex chat');
@@ -1945,6 +1843,7 @@ export class NodeService extends EventEmitter {
         this.codexChatOwned(threadId)
       )
         throw new Error('The Codex transfer destination changed');
+      assertCurrent();
       const result = this.connect({ ...input, ...context });
       return { ...result, delivery: this.codexQueueDelivery() };
     });
@@ -1975,6 +1874,14 @@ export class NodeService extends EventEmitter {
         selected ??
         (await this.integrationOptions.runningCodexConfiguration?.()) ??
         (process.platform === 'win32' ? path.join(homedir(), '.codex', 'config.toml') : undefined);
+      return await this.verifiedCodexQueueSocket(filename);
+    } catch {
+      throw new CodexConnectFailure('profile');
+    }
+  }
+
+  private async verifiedCodexQueueSocket(filename: string | undefined): Promise<string> {
+    try {
       if (!filename || path.basename(filename) !== 'config.toml') throw new Error();
       const socket = codexQueueLocator(path.dirname(filename));
       await codexQueueHome(socket);
@@ -1996,6 +1903,40 @@ export class NodeService extends EventEmitter {
     } catch {
       throw new CodexConnectFailure('profile');
     }
+  }
+
+  private async newCodexChatSocket(threadId: string): Promise<string> {
+    const running = await this.integrationOptions.runningCodexConfigurations?.();
+    if (!running?.length) return this.configuredCodexQueueSocket();
+    const selected = await new McpSetupPaths(this.directory).get('codex');
+    const files = new Set(running);
+    if (selected) files.add(selected);
+    const verified = await Promise.all(
+      [...files].map((file) => this.verifiedCodexQueueSocket(file).catch(() => undefined)),
+    );
+    const sockets = verified.filter((socket): socket is string => socket !== undefined);
+    if (!sockets.length) throw new CodexConnectFailure('profile');
+    if (sockets.length === 1) return sockets[0];
+    // The setup selection is an editing preference. Only the native chat and
+    // its profile-local transcript identify a destination for confirmation.
+    const matches = await Promise.all(
+      sockets.map(async (socket) => {
+        const adapter = this.codexRecoveryAdapter({ threadId, socket });
+        try {
+          return (await adapter.hasExactChat()) ? socket : undefined;
+        } catch (error) {
+          if (error instanceof CodexConnectFailure) throw error;
+          throw new CodexConnectFailure('app_server');
+        } finally {
+          this.codexRecoveryAdapters.delete(adapter);
+          await adapter.stop();
+        }
+      }),
+    );
+    const owners = matches.filter((socket): socket is string => socket !== undefined);
+    if (owners.length !== 1)
+      throw new CodexConnectFailure('chat', owners.length ? 'ambiguous' : 'missing');
+    return owners[0];
   }
 
   private async savedCodexQueueSocket(profile: AdapterProfile): Promise<string> {
@@ -2066,12 +2007,12 @@ export class NodeService extends EventEmitter {
     return profiles[0];
   }
 
-  private async requestCodexRecovery(
+  private async bindCodexQueue(
     nickname: string,
     threadId: string,
-  ): Promise<AutomaticConnectResult> {
-    const pending = this.codexRecovery.get(threadId);
-    if (pending) return this.resumeCodexConfirmation(nickname, pending);
+    assertCurrent: () => void,
+  ): Promise<ConnectedResult> {
+    assertCurrent();
     const key = this.store.keyForNickname(nickname);
     const epoch = this.deliveryIncarnation;
     const binding = this.store.bindingForNickname(nickname);
@@ -2110,110 +2051,23 @@ export class NodeService extends EventEmitter {
       !(await this.codexQueueCanRecover(profile))
     )
       throw new Error('The saved Codex profile cannot use native recovery');
-    const socket = await this.recoverySocket(profile, sameChat);
+    const socket = await this.recoverySocket(profile, sameChat, threadId);
     const target: CodexRecoveryTarget = { ...savedTarget, socket };
     this.assertCodexRecoveryTarget(target);
 
-    const now = Date.now();
-    const current = this.codexRecovery.get(threadId);
-    for (const [id, challenge] of this.codexRecovery)
-      if (id !== threadId && challenge.expires <= now) this.codexRecovery.delete(id);
-    // Another request may have issued a proof while the profile was being verified.
-    if (current) return this.resumeCodexConfirmation(nickname, current, socket);
-    if (this.codexRecovery.size >= codexRecoveryLimit)
-      throw new Error(
-        'Too many Codex confirmations are pending. Wait for an existing attempt to finish or expire.',
-      );
-
-    const token = randomUUID();
-    const challenge: CodexRecoveryChallenge = {
-      target,
-      digest: contentHash(token),
-      issuedAt: now,
-      expires: now + codexRecoveryLifetime,
-      state: 'pending',
+    assertCurrent();
+    const verify = (expected = target.profile) => {
+      assertCurrent();
+      return this.assertCodexRecoveryTarget(target, expected);
     };
-    this.codexRecovery.set(threadId, challenge);
-    const adapter = this.codexRecoveryAdapter(target);
-    try {
-      if (!sameChat && profile && !profile.codexQueue) {
-        await adapter.start();
-        adapter.requireReady();
-      }
-      const outcome = await adapter.challenge(token, () => {
-        this.assertCodexRecoveryTarget(target);
-        return (
-          this.codexRecovery.get(threadId) === challenge &&
-          challenge.state === 'pending' &&
-          challenge.expires > Date.now()
-        );
-      });
-      if (this.codexRecovery.get(threadId) !== challenge)
-        throw new Error('The Codex connection lifecycle changed');
-      if (challenge.expires <= Date.now()) {
-        this.codexRecovery.delete(threadId);
-        return this.codexRecoveryStatus('codex_recovery_expired');
-      }
-      if (outcome.state === 'failed' && outcome.stage) throw new CodexConnectFailure(outcome.stage);
-      if (outcome.state === 'failed')
-        throw new Error(
-          'The exact Codex chat, input queue or transcript could not be verified for confirmation.',
-        );
-      if (outcome.state === 'blocked') {
-        challenge.state = 'retired';
-        return this.codexRecoveryStatus('codex_recovery_unavailable');
-      }
-      if ('witness' in outcome) challenge.offer = outcome;
-      if (outcome.state === 'queued' || outcome.state === 'uncertain')
-        challenge.expires = now + codexRecoveryQueueLifetime;
-      if (challenge.launchObserved) this.wakeCodexConfirmation(challenge);
-      return this.codexRecoveryOffered(challenge);
-    } catch (error) {
-      if (this.codexRecovery.get(threadId) === challenge && challenge.state === 'pending')
-        this.codexRecovery.delete(threadId);
-      throw error;
-    } finally {
-      await adapter.stop();
-      this.codexRecoveryAdapters.delete(adapter);
-    }
+    return this.completeCodexBinding(target, verify);
   }
 
-  private recoverySocket(profile: AdapterProfile | undefined, sameChat: boolean) {
-    return !profile || (sameChat && process.platform === 'win32' && !profile.codexQueue)
+  private recoverySocket(profile: AdapterProfile | undefined, sameChat: boolean, threadId: string) {
+    if (!profile) return this.newCodexChatSocket(threadId);
+    return sameChat && process.platform === 'win32' && !profile.codexQueue
       ? this.configuredCodexQueueSocket()
       : this.savedCodexQueueSocket(profile);
-  }
-
-  private async resumeCodexConfirmation(
-    nickname: string,
-    challenge: CodexRecoveryChallenge,
-    verifiedSocket?: string,
-  ) {
-    const { target } = challenge;
-    const expired = () => {
-      if (this.codexRecovery.get(target.threadId) !== challenge)
-        throw new Error('The Codex confirmation is no longer current');
-      if (challenge.expires > Date.now()) return false;
-      this.codexRecovery.delete(target.threadId);
-      return true;
-    };
-    if (expired()) return this.codexRecoveryStatus('codex_recovery_expired');
-    this.assertCodexRecoveryTarget(target);
-    if (nicknameKey(target.nickname) !== nicknameKey(nickname) || challenge.state === 'used')
-      throw new Error(
-        'A different Codex confirmation was already requested for this chat. Wait for it to expire.',
-      );
-    if (challenge.state === 'retired')
-      return this.codexRecoveryStatus('codex_recovery_unavailable');
-    const socket =
-      verifiedSocket ??
-      (await this.recoverySocket(target.profile, target.binding?.chatId === target.threadId));
-    if (expired()) return this.codexRecoveryStatus('codex_recovery_expired');
-    if (socket !== target.socket) throw new Error('The selected Codex profile changed');
-    if (this.codexRecovery.get(target.threadId)?.state !== 'pending')
-      throw new Error('The Codex confirmation is no longer current');
-    this.assertCodexRecoveryTarget(target);
-    return this.checkCodexRecovery(challenge);
   }
 
   private codexRecoveryAdapter(
@@ -2234,181 +2088,27 @@ export class NodeService extends EventEmitter {
     return adapter;
   }
 
-  private codexRecoveryStatus(
-    status: CodexRecoveryResult['status'],
-    expires?: number,
-  ): CodexRecoveryResult {
-    return {
-      status,
-      description: codexRecoveryDescriptions[status],
-      ...(expires === undefined ? {} : { expiresAt: new Date(expires).toISOString() }),
-    };
-  }
-
-  private codexRecoveryOffered(challenge: CodexRecoveryChallenge): CodexRecoveryResult {
-    const state = challenge.offer?.state;
-    if (state === 'dispatched')
-      return this.codexRecoveryStatus('codex_recovery_pending', challenge.expires);
-    if (state === 'queued')
-      return this.codexRecoveryStatus('codex_recovery_queued', challenge.expires);
-    return this.codexRecoveryStatus('codex_recovery_uncertain', challenge.expires);
-  }
-
-  private checkCodexRecovery(challenge: CodexRecoveryChallenge): Promise<CodexRecoveryResult> {
-    return (challenge.observation ??= this.observeCodexRecovery(challenge).finally(() => {
-      challenge.observation = undefined;
-    }));
-  }
-
-  private async observeCodexRecovery(
-    challenge: CodexRecoveryChallenge,
-  ): Promise<CodexRecoveryResult> {
-    const { offer, target, expires } = challenge;
-    if (!offer || offer.state === 'dispatched') return this.codexRecoveryOffered(challenge);
-    const adapter = this.codexRecoveryAdapter(target);
-    try {
-      const observed = await adapter.observeConfirmation(offer.witness);
-      if (this.codexRecovery.get(target.threadId) !== challenge || challenge.state === 'used')
-        throw new Error('The Codex confirmation is no longer current');
-      this.assertCodexRecoveryTarget(target);
-      if (expires <= Date.now()) {
-        this.codexRecovery.delete(target.threadId);
-        return this.codexRecoveryStatus('codex_recovery_expired');
-      }
-      if (challenge.state === 'retired')
-        return this.codexRecoveryStatus('codex_recovery_unavailable');
-      if (challenge.offer !== offer) return this.codexRecoveryOffered(challenge);
-      if (typeof observed === 'object') {
-        if (observed.admittedAt < challenge.issuedAt || observed.admittedAt > Date.now())
-          return this.codexRecoveryStatus('codex_recovery_uncertain', challenge.expires);
-        challenge.expires = Math.min(expires, observed.admittedAt + codexRecoveryLifetime);
-        if (challenge.expires <= Date.now()) {
-          challenge.state = 'retired';
-          return this.codexRecoveryStatus('codex_recovery_expired');
-        }
-        challenge.offer = { state: 'dispatched', witness: offer.witness };
-        return this.codexRecoveryOffered(challenge);
-      }
-      if (observed === 'queued') {
-        challenge.offer = { state: 'queued', witness: offer.witness };
-        return this.codexRecoveryOffered(challenge);
-      }
-      if (observed === 'missing' && offer.state === 'queued') {
-        challenge.expires = Math.min(expires, Date.now() + codexRecoveryLifetime);
-        challenge.state = 'retired';
-        return this.codexRecoveryStatus('codex_recovery_unavailable');
-      }
-      return this.codexRecoveryStatus('codex_recovery_uncertain', expires);
-    } finally {
-      await adapter.stop();
-      this.codexRecoveryAdapters.delete(adapter);
-    }
-  }
-
-  private async confirmCodexRecovery(
-    nickname: string,
-    threadId: string,
-    token: string,
-    recoverOnly?: boolean,
-  ): Promise<ConnectedResult> {
-    const challenge = this.codexRecovery.get(threadId);
-    if (
-      !challenge ||
-      challenge.state !== 'pending' ||
-      challenge.expires <= Date.now() ||
-      nicknameKey(challenge.target.nickname) !== nicknameKey(nickname) ||
-      !secretMatches(contentHash(token), challenge.digest)
-    )
-      throw new Error('The Codex confirmation is invalid or expired');
-    if (recoverOnly) {
-      if (!challenge.target.binding || challenge.target.binding.chatId !== threadId)
-        throw new OwnBindingRecoveryUnavailable();
-      this.assertOwnBindingRecovery(
-        { nickname },
-        { client: 'Codex', chatId: threadId },
-        challenge.target.binding,
-      );
-    }
-    // After the original proof window, only a recent ordinary item from the exact
-    // transcript can authorize redemption. Merely finding the token in the queue
-    // or retrying agent_connect cannot restart the clock.
-    if (
-      Date.now() >= challenge.issuedAt + codexRecoveryLifetime &&
-      challenge.offer?.state !== 'dispatched'
-    ) {
-      const result = await this.checkCodexRecovery(challenge);
-      if (result.status !== 'codex_recovery_pending')
-        throw new Error('The Codex confirmation is invalid or expired');
-    }
-    if (
-      this.codexRecovery.get(threadId) !== challenge ||
-      challenge.state !== 'pending' ||
-      challenge.expires <= Date.now()
-    )
-      throw new Error('The Codex confirmation is invalid or expired');
-    const target = challenge.target;
-    const profile = this.assertCodexRecoveryTarget(target);
-    // Consume synchronously before any adapter or profile changes.
-    challenge.expires = Math.min(challenge.expires, Date.now() + codexRecoveryLifetime);
-    challenge.state = 'used';
-    try {
-      const result = await this.completeCodexBinding(challenge, profile);
-      if (this.codexRecovery.get(threadId) === challenge) this.codexRecovery.delete(threadId);
-      return result;
-    } catch (error) {
-      // A failed readiness check precedes binding/transfer. The verified caller
-      // may retry with the same proof, within its original lifetime.
-      if (error instanceof CodexConnectFailure) {
-        if (this.codexRecovery.get(threadId) !== challenge || challenge.expires <= Date.now())
-          throw new Error('The Codex confirmation is invalid or expired');
-        this.assertCodexRecoveryTarget(target);
-        challenge.state = 'pending';
-        error.expiresAt = new Date(challenge.expires).toISOString();
-      } else if (this.codexRecovery.get(threadId) === challenge) {
-        // This redemption ended without a result. Keep its token unusable and
-        // do not treat a later recovery check as an in-progress redemption.
-        challenge.state = 'retired';
-      }
-      throw error;
-    }
-  }
-
-  private assertRedeemingCodexChallenge(
-    challenge: CodexRecoveryChallenge,
-    expected = challenge.target.profile,
-  ) {
-    if (
-      challenge.state !== 'used' ||
-      this.codexRecovery.get(challenge.target.threadId) !== challenge ||
-      challenge.expires <= Date.now()
-    )
-      throw new Error('The Codex confirmation is invalid or expired');
-    return this.assertCodexRecoveryTarget(challenge.target, expected);
-  }
-
   private async completeCodexBinding(
-    challenge: CodexRecoveryChallenge,
-    profile?: AdapterProfile,
+    target: CodexRecoveryTarget,
+    assertCurrent: (expected?: AdapterProfile) => AdapterProfile | undefined,
   ): Promise<ConnectedResult> {
-    const target = challenge.target;
     const { nickname, threadId } = target;
+    const profile = assertCurrent();
     if (target.binding?.chatId === threadId && profile)
       return this.reconnectCodexQueue(
         nickname,
         target.binding.connectionId,
         profile,
         target.socket,
-        challenge,
+        assertCurrent,
       );
 
     const setup = this.adapterSetup.then(async () => {
-      const assertCurrent = (expected = target.profile) =>
-        this.assertRedeemingCodexChallenge(challenge, expected);
       const previous = assertCurrent();
       if (
         (await (previous
           ? this.savedCodexQueueSocket(previous)
-          : this.configuredCodexQueueSocket())) !== target.socket
+          : this.newCodexChatSocket(threadId))) !== target.socket
       )
         throw new Error('The selected Codex profile changed');
       assertCurrent();
@@ -2432,7 +2132,7 @@ export class NodeService extends EventEmitter {
         await candidate.start();
         const result = await this.settings.commitAdapter(previous, profile, guard, () => {
           candidate.requireReady();
-          const undo = this.adapters.activateCodexQueue(priorAdapter, candidate);
+          const undo = this.adapters.activateCodexAdapter(priorAdapter, candidate);
           try {
             assertCurrent(profile);
             return this.connect({
@@ -3821,44 +3521,8 @@ export class NodeService extends EventEmitter {
     );
   }
 
-  private wakeCodexConfirmation(challenge: CodexRecoveryChallenge): void {
-    if (
-      !this.integrationOptions.wakeCodexChat ||
-      challenge.state !== 'pending' ||
-      challenge.expires <= Date.now()
-    )
-      return;
-    // A desktop launch can race the queue acknowledgement. Recheck that same row once
-    // its witness is available, without submitting the challenge again.
-    challenge.launchObserved = true;
-    const offer = challenge.offer;
-    if (!offer || offer.state === 'dispatched' || challenge.launchWake) return;
-    const { target } = challenge;
-    const current = () => {
-      if (
-        !this.integrationsReady ||
-        this.codexRecovery.get(target.threadId) !== challenge ||
-        challenge.state !== 'pending' ||
-        challenge.expires <= Date.now()
-      )
-        return false;
-      this.assertCodexRecoveryTarget(target);
-      return true;
-    };
-    const adapter = this.codexRecoveryAdapter(target);
-    challenge.launchWake = adapter
-      .observeConfirmation(offer.witness, current)
-      .then(() => {})
-      .finally(async () => {
-        await adapter.stop();
-        this.codexRecoveryAdapters.delete(adapter);
-        challenge.launchWake = undefined;
-      });
-  }
-
   desktopChatGptLaunched(): void {
     if (!this.integrationsReady) return;
-    for (const challenge of this.codexRecovery.values()) this.wakeCodexConfirmation(challenge);
     for (const profile of this.settings.value.adapters) {
       if (profile.kind !== 'codex-desktop') continue;
       const adapter = this.adapters.get(profile.id);
@@ -4623,7 +4287,6 @@ export class NodeService extends EventEmitter {
     this.contexts.clear();
     this.codexSends.clear();
     this.claudeContextLeases.clear();
-    this.codexRecovery.clear();
     await Promise.allSettled([...this.codexRecoveryAdapters].map((adapter) => adapter.stop()));
     await this.adapterSetup;
     this.store.invalidateClearRequests();
