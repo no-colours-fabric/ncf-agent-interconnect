@@ -2,6 +2,13 @@
 
 LLM-optimized documentation: [llms.txt](llms.txt).
 
+## 3.0.0 — 2026-12-08
+
+- **Breaking MCP API change:** Removed `delivery` from the `agent_send` response. Look up the returned message ID in `agent_history` for delivery status. MCP guidance ends send-only tasks on `accepted: true`.
+- Resolve ChatGPT connections against the profile that owns the exact chat. The updated trusted hook confirms the connection in the original call without posting a code. Moving an occupied name still requires explicit approval.
+- Shortened MCP connection and recovery instructions.
+- Apply the updated ChatGPT integration once per profile and approve the updated hook if prompted. An older Cursor bridge may require a Cursor restart.
+
 ## 2.0.1
 
 - On macOS, background chat delivery starts the CLI bundled with the installed ChatGPT app. A fresh service start picks up the CLI from the current installation. If setup fails, NCF Agent Interconnect identifies the failed operation and displays a diagnostic code.
