@@ -192,7 +192,11 @@ The availability of developer accounts and certificates is not yet known. Planni
 
 ## R-0013 — Approve a connection request on the receiving node
 
-- [ ] Open
+- [x] Done
+
+**Implementation.** Receiver-side approval and the existing pairing-code path were released in [v2.0.0](https://github.com/no-colours-fabric/ncf-agent-interconnect/releases/tag/v2.0.0). The exact request opens a separate receiver window, reports that it was shown, and supports dismissal, retry and per-node suppression. Code pairing clears that suppression. [c71e28c](https://github.com/no-colours-fabric/ncf-agent-interconnect/commit/c71e28c737dad577c0a358f526c242d8c74c03dc) and [035acac](https://github.com/no-colours-fabric/ncf-agent-interconnect/commit/035acac801e091b4d827611e59e04ba26aa418e5).
+
+**Verification.** The owner accepted the receiver-only comparison flow on alpha-10. Isolated loopback and Chromium checks covered dismissal, retries, suppression, fallback and mixed versions. Native OS window focus was outside the Chromium checks.
 
 Provide two ways to complete a connection request: approval on the receiving node or entry of a pairing code.
 
@@ -237,7 +241,11 @@ When NCF Agent Interconnect cannot safely remove an agent’s temporary source f
 
 ## R-0017 — Support larger attachments and verify transfers efficiently
 
-- [ ] Open
+- [x] Done
+
+**Implementation.** The default outgoing limit is 1 GiB per file and can be changed or disabled. Transfers hash bounded chunks and verify complete size and SHA-256 before reporting recipient acceptance. Older peers retain their supported limits. Released in [v2.0.0](https://github.com/no-colours-fabric/ncf-agent-interconnect/releases/tag/v2.0.0). [18a800e](https://github.com/no-colours-fabric/ncf-agent-interconnect/commit/18a800ebd9281fe836101337fd1df85c594da313) and [4360775](https://github.com/no-colours-fabric/ncf-agent-interconnect/commit/43607758b175b29e5f9bb81ff42c761cdb01324f).
+
+**Verification.** Isolated tests covered a transfer above the former 100 MiB cap, resumed and corrupt transfers, deduplication and older peers. A full 1 GiB transfer and separate native acceptance were not recorded.
 
 Raise the default per-file attachment limit substantially. Add settings to set a custom limit or disable it. Users and agents should be able to send large files without splitting them into smaller parts.
 
@@ -247,7 +255,11 @@ Improve transfer and receipt verification to reduce redundant reads and checks. 
 
 ## R-0018 — Rename an agent in place
 
-- [ ] Open
+- [x] Done
+
+**Implementation.** Renaming preserves the stable agent identity, exact chat binding, history, attachments and queue. An occupied name is rejected. Released in [v2.0.0](https://github.com/no-colours-fabric/ncf-agent-interconnect/releases/tag/v2.0.0). [6376f17](https://github.com/no-colours-fabric/ncf-agent-interconnect/commit/6376f17608b16e08d37231822277e4d7d35dea2f) and [6c35fbe](https://github.com/no-colours-fabric/ncf-agent-interconnect/commit/6c35fbe64c918cf73bf859533084a807c6845b69).
+
+**Verification.** Isolated store, routing and MCP regressions covered retained data, new-name delivery and name conflicts. Separate native acceptance was not recorded.
 
 Allow the user to rename an existing agent while keeping the agent’s identity, current chat binding, and full message history, including attachments. New messages addressed to the new name reach the same bound chat. If the new name is already in use, reject the rename and keep the current name.
 
