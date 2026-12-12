@@ -530,15 +530,17 @@ interface Arm {
   authorityRevision: number;
   consumed: boolean;
 }
-interface BoundSession {
+interface SessionActivity {
+  busy?: boolean;
+  compacting?: boolean;
+}
+interface BoundSession extends SessionActivity {
   owner: OpenCodeV2Owner;
   projectID: string;
   created: number;
   authorityRevision: number;
   receiveRevision: number;
   requested: boolean;
-  busy?: boolean;
-  compacting?: boolean;
   arm?: Arm;
   unusedArms: Set<string>;
   attempt?: Attempt;
@@ -701,6 +703,9 @@ export async function startOpenCodeV2(
     bridgeCredential = randomBytes(32).toString('hex');
   const abort = new AbortController();
   const sessions = new Map<string, BoundSession>();
+  // A model can bind from a turn whose execution.started event already arrived.
+  // These location-local hints carry no authority and expire at the end of activity.
+  const beforeBind = new Map<string, SessionActivity>();
   // Uncancellable host waits remain here until actual settlement, even after revoke.
   const waits = new Map<string, Wait>();
   const attempts = new Map<string, Attempt>();
@@ -789,6 +794,7 @@ export async function startOpenCodeV2(
     sessions.delete(bound.owner.chatId);
   };
   const revokeAll = (reason: string): void => {
+    beforeBind.clear();
     for (const proof of proofs.values()) proof.valid = false;
     for (const bound of [...sessions.values()]) revoke(bound, reason);
   };
@@ -943,6 +949,7 @@ export async function startOpenCodeV2(
       event.type === 'session.moved' ||
       event.type === 'session.revert.committed'
     ) {
+      beforeBind.delete(id);
       for (const proof of proofs.values()) if (proof.sessionID === id) proof.valid = false;
       const bound = sessions.get(id);
       if (bound) revoke(bound, 'V2_SESSION_ENDED');
@@ -974,12 +981,13 @@ export async function startOpenCodeV2(
       return;
     }
     const bound = sessions.get(id);
-    if (!bound) return;
     // Execution events drive current v2 hosts. Older hosts may report session.status instead.
     const status = event.type === 'session.status' ? object(event.data.status).type : undefined;
     const busy = event.type === 'session.execution.started' || status === 'busy';
     const idle =
       event.type === 'session.execution.succeeded' ||
+      event.type === 'session.execution.failed' ||
+      event.type === 'session.execution.interrupted' ||
       event.type === 'session.idle' ||
       status === 'idle';
     const compactStart = event.type === 'session.compaction.started';
@@ -990,13 +998,19 @@ export async function startOpenCodeV2(
       compactStart ||
       compactEnd ||
       event.type === 'session.status' ||
-      event.type === 'session.execution.failed' ||
-      event.type === 'session.execution.interrupted' ||
       event.type === 'session.retry.scheduled'
     ) {
-      if (busy && bound.busy) return;
-      if (compactStart || compactEnd) bound.compacting = compactStart;
-      else bound.busy = busy;
+      const activity = bound ?? beforeBind.get(id) ?? {};
+      if (busy && activity.busy) return;
+      if (compactStart || compactEnd) activity.compacting = compactStart;
+      else activity.busy = busy;
+      if (!bound) {
+        if (activity.busy || activity.compacting) {
+          beforeBind.set(id, activity);
+          if (beforeBind.size > 256) beforeBind.delete(beforeBind.keys().next().value!);
+        } else beforeBind.delete(id);
+        return;
+      }
       bound.receiveRevision++;
       if (!idle)
         publish({
@@ -1129,6 +1143,8 @@ export async function startOpenCodeV2(
       )
         fail('V2_BIND_UNAVAILABLE');
       const previous = sessions.get(command.owner.chatId);
+      const activity = previous ?? beforeBind.get(command.owner.chatId);
+      beforeBind.delete(command.owner.chatId);
       if (previous) revoke(previous, 'V2_OWNER_REPLACED');
       const bound: BoundSession = {
         owner: command.owner,
@@ -1137,6 +1153,8 @@ export async function startOpenCodeV2(
         authorityRevision: ++authoritySerial,
         receiveRevision: 0,
         requested: true,
+        busy: activity?.busy,
+        compacting: activity?.compacting,
         unusedArms: new Set(),
       };
       sessions.set(command.owner.chatId, bound);

@@ -373,6 +373,42 @@ test('native execution starts while an unused idle grant is in flight', async (t
   assert.equal(host.prompts.length, 1);
 });
 
+test('bind inside a running turn steers, and terminal failure rearms without a separate idle event', async (t) => {
+  const { host, peer } = await runtime(t);
+  const id = host.addSession(),
+    captured = owner(id);
+  const execution = (type: 'session.execution.started' | 'session.execution.failed') =>
+    host.events.publish({
+      type,
+      id: 'evt_' + type,
+      created: 1,
+      location: { directory: host.workspace },
+      data: { sessionID: id },
+    });
+  execution('session.execution.started');
+  await bind(peer, captured);
+  const busy = await peer.wait('ready', (e) => e.delivery === 'steer');
+  const first = submit(peer, captured, busy.armId, 'During bind', 'steer');
+  assert.equal((await peer.command(first)).value.kind, 'submitted');
+  await peer.wait('projected', (e) => e.attemptId === first.attemptId);
+  execution('session.execution.failed');
+  const idle = await peer.wait(
+    'ready',
+    (e) => !e.delivery && e.receiveRevision > busy.receiveRevision,
+  );
+  const second = submit(peer, captured, idle.armId, 'After error');
+  assert.equal((await peer.command(second)).value.kind, 'submitted');
+  await peer.wait('projected', (e) => e.attemptId === second.attemptId);
+  assert.deepEqual(
+    host.prompts.map((p) => [p.sessionID, p.delivery, p.text]),
+    [
+      [id, 'steer', first.text],
+      [id, 'queue', second.text],
+    ],
+  );
+  assert.equal(peer.evidence.filter((e) => e.kind === 'projected').length, 2);
+});
+
 test('concurrent duplicate arm cannot obtain false not-released after another submit', async (t) => {
   const { host, peer } = await runtime(t);
   const id = host.addSession(),
