@@ -8,6 +8,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { startOpenCodeV2 } from '../desktop/integrations/opencode-v2.js';
 import { until } from './aionui-fixture.js';
+import type { ConnectResult } from '../desktop/core/agent-store.js';
 import type { NodeService } from '../desktop/core/service.js';
 import { openCodeV2PayloadHash } from '../desktop/core/opencode-v2-protocol.js';
 
@@ -333,3 +334,79 @@ test('v2 reattaches its private transport after the node restarts, before the ne
     1,
   );
 });
+
+for (const late of [false, true])
+  test(
+    'approved v2 transfer notifies only the former chat once and keeps history, delayed receipt=' +
+      late,
+    async (t) => {
+      const { service, host, call } = await openCodeV2ProductFixture(t, {
+        timeoutMs: late ? 120 : 3000,
+      });
+      const former = host.addSession('ses_former');
+      const current = host.addSession('ses_current');
+      const nickname = 'Transfer fixture';
+      const connect = async (chat: string, options = {}) => {
+        const reply = await call(chat, 'agent_connect', { nickname, ...options });
+        assert.equal(reply.isError, undefined, JSON.stringify(reply));
+        return reply.structuredContent as unknown as ConnectResult;
+      };
+      const first = await connect(former);
+      if (first.status !== 'connected') assert.fail(first.status);
+      const sender = service.connect({ nickname: 'Transfer source', client: 'fixture' });
+      if (sender.status !== 'connected') assert.fail(sender.status);
+      const sent = await service.send({
+        connectionId: sender.binding.connectionId,
+        recipientNode: service.settings.value.nodeId,
+        recipientNickname: nickname,
+        text: 'Keep this history',
+      });
+      await changed(service, () => service.store.get(sent.id, 'in')?.state === 'processed');
+      const pending = await connect(current);
+      if (pending.status !== 'nickname_in_use') assert.fail(pending.status);
+      assert.equal(host.prompts.length, 1);
+      if (late) host.promptResult = async (input) => host.user(input);
+      const moved = await connect(current, {
+        connectionId: pending.connectionId,
+        transferId: pending.transferId,
+        confirmTransfer: true,
+      });
+      if (moved.status !== 'connected') assert.fail(moved.status);
+      assert.equal(moved.binding.chatId, current);
+      assert.throws(() => service.store.assertOwner(first.binding.connectionId));
+      const notice =
+        'Agent ' +
+        nickname +
+        ' was moved to another chat by the user. This connection is disabled.';
+      const noticeState = () =>
+        service.store.db.prepare('SELECT dispatch_state FROM system_events').get()?.dispatch_state;
+      if (late) {
+        await until(() => noticeState() === 'uncertain');
+        assert.equal(host.prompts[1].sessionID, former);
+        host.delivered(former, host.prompts[1].id!);
+      }
+      await until(() => noticeState() === 'admitted');
+      assert.deepEqual(
+        host.prompts.slice(1).map(({ sessionID, text }) => [sessionID, text]),
+        [[former, notice]],
+      );
+      const history = service.store.history(service.store.keyForNickname(nickname)!).messages;
+      assert.deepEqual(
+        history.map((row) => row.envelope.id),
+        [sent.id],
+      );
+      const blocked = await call(former, 'agent_send', {
+        recipientNode: service.settings.value.nodeId,
+        recipientNickname: 'Transfer source',
+        text: 'retired sender',
+      });
+      assert.equal(blocked.isError, true);
+      const reply = await call(current, 'agent_send', {
+        recipientNode: service.settings.value.nodeId,
+        recipientNickname: 'Transfer source',
+        text: 'current sender',
+      });
+      assert.equal(reply.isError, undefined, JSON.stringify(reply));
+      assert.equal(host.prompts.length, 2);
+    },
+  );

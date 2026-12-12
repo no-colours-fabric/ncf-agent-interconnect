@@ -91,6 +91,20 @@ const messages: Record<Locale, readonly [string, string, string, string]> = {
 };
 
 export type OpenCodeRuntimeSnapshot = Partial<Pick<Snapshot, 'running' | 'openCodeV2Runtime'>>;
+export function registeredOpenCodeV2(
+  snapshot?: OpenCodeRuntimeSnapshot,
+  status?: OpenCodeV2SetupStatus,
+) {
+  return (
+    snapshot?.running !== false &&
+    !!snapshot?.openCodeV2Runtime?.some(
+      (entry) =>
+        entry.state === 'registered' &&
+        (!status || (entry.targetId === status.targetId && entry.generation === status.generation)),
+    )
+  );
+}
+
 export function openCodeRuntimeText(
   locale: Locale,
   status?: OpenCodeV2SetupStatus,

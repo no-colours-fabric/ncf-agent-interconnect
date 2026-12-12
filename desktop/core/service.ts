@@ -3548,6 +3548,11 @@ export class NodeService extends EventEmitter {
             binding: event.binding,
             messageId: 'system:' + event.id,
             systemEvent: event,
+            ...(adapter instanceof OpenCodeV2Adapter && {
+              isCurrent: () =>
+                !this.store.hasBoundOpenCodeV2Chat(event.binding.adapterId, event.binding.chatId),
+              onNativeProjected: () => this.store.systemDispatch(event.id, 'admitted'),
+            }),
           });
           this.store.systemDispatch(event.id, result.state, result.error ?? null);
         } catch (e) {

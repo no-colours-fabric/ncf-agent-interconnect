@@ -586,6 +586,13 @@ export class AgentStore {
       .all(client, chatId, adapterId ?? null, adapterId ?? null);
     if (rows.length === 1) return JSON.parse(String(rows[0].binding)) as Binding;
   }
+  hasBoundOpenCodeV2Chat(adapterId: string, chatId: string): boolean {
+    return !!this.db
+      .prepare(
+        "SELECT 1 FROM agents WHERE json_extract(binding, '$.adapterId')=? AND json_extract(binding, '$.chatId')=? LIMIT 1",
+      )
+      .get(adapterId, chatId);
+  }
   assertOwner(connectionId: string): { key: string; nickname: string; binding: Binding } {
     for (const row of this.db
       .prepare('SELECT key,nickname,binding FROM agents WHERE binding IS NOT NULL')
@@ -689,7 +696,9 @@ export class AgentStore {
   }
   systemDispatch(id: number, state: string, error: string | null = null): void {
     this.db
-      .prepare('UPDATE system_events SET dispatch_state=?,error=? WHERE id=?')
+      .prepare(
+        "UPDATE system_events SET dispatch_state=?,error=? WHERE id=? AND dispatch_state!='admitted'",
+      )
       .run(state, error, id);
   }
   insert(

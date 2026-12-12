@@ -431,3 +431,64 @@ test('configuration, waiting, unsupported interface, live registration and stopp
     assert.ok(connected.includes('2.2.5') && unsupported.includes('2.2.5'));
   }
 });
+
+test('Applications replaces the restart step with chat connection when the configured v2 plugin registers', async () => {
+  const f = fixture();
+  const status: OpenCodeV2SetupStatus = {
+    client: 'opencode-v2',
+    state: 'configured',
+    target,
+    targetId: 'selected',
+    generation: 'current',
+    remembered: true,
+    setupAvailability: { state: 'available' },
+    files: [],
+  };
+  const invoke = (async (method, params) =>
+    method === 'opencodeV2SetupStatus' ? status : f.invoke(method, params)) as McpSetupInvoke;
+  const flow = new ApplicationSetupFlow(invoke);
+  await flow.openCodeV2.refresh();
+  const discovery: ApplicationDiscoveryModel = {
+    snapshot: undefined,
+    busy: false,
+    failed: false,
+    offers: [],
+    offerError: false,
+    acknowledge: async () => {},
+    dismiss: async () => {},
+    refresh: async () => {},
+    choose: async () => {},
+  };
+  for (const generation of [undefined, 'old', 'current']) {
+    const html = renderToStaticMarkup(
+      React.createElement(ApplicationRows, {
+        flow,
+        invoke,
+        discovery,
+        locale: 'en',
+        onManualSetup: () => {},
+        statuses: { statuses: {}, errors: {}, refreshAll: async () => {} },
+        snapshot: {
+          running: true,
+          adapters: [],
+          agents: [],
+          openCodeV2Runtime: generation
+            ? [{ targetId: 'selected', generation, state: 'registered', version: '2.4.2' }]
+            : [],
+        },
+      }),
+    );
+    const row = html.slice(
+      html.indexOf('data-testid="application-row-opencode-v2"'),
+      html.indexOf('data-testid="application-row-codex"'),
+    );
+    assert.equal(row.includes('Plugin connected'), generation === 'current');
+    assert.equal(row.includes('Restart OpenCode v2'), generation !== 'current');
+    assert.equal(
+      row.includes('Connect as agent &lt;a name you choose&gt;'),
+      generation === 'current',
+    );
+    assert.ok(!row.includes(applicationSetupMessages('en').automaticAvailable));
+    assert.ok(!row.includes('data-testid="application-connect-opencode-v2"'));
+  }
+});

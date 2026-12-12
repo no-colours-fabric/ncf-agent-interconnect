@@ -1,7 +1,11 @@
 import { deliveryDiagnosticText } from './i18n/delivery-diagnostic.js';
 import { CodexSendHookStatus } from './CodexSendHookStatus.js';
 import { sessionDeliveryMessages } from './i18n/session-delivery.js';
-import { openCodeRuntimeText, type OpenCodeRuntimeSnapshot } from './i18n/opencode-runtime.js';
+import {
+  registeredOpenCodeV2,
+  openCodeRuntimeText,
+  type OpenCodeRuntimeSnapshot,
+} from './i18n/opencode-runtime.js';
 import { configurationProfile } from '../shared/desktop-session-delivery.js';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
@@ -256,7 +260,7 @@ export function NextStep({
         {copy.nextStep}
       </Typography>
       <Typography variant="body2" color="text.secondary">
-        {applicationNextStep(client, locale, m)}
+        {working ? <ReadyChatGuidance locale={locale} /> : applicationNextStep(client, locale, m)}
       </Typography>
       {showConnectionPrompt && (
         <Box
@@ -566,7 +570,9 @@ export function setupView(
     return {
       state,
       hasBoundAdapter,
-      adapterReady: hasBoundAdapter,
+      adapterReady:
+        hasBoundAdapter ||
+        (status?.state === 'configured' && registeredOpenCodeV2(snapshot, status)),
       selectedConfigurationChanged: false,
       configured:
         state.phase === 'succeeded' ||
@@ -695,12 +701,16 @@ function ApplicationCompactList({
     onManualSetup(client === 'opencode-v2' ? 'opencode' : client);
   };
   const row = (client: ApplicationSetupClient, border: boolean) => {
-    const { state, configured, detected, hasStatus, unavailable, checking, automatic } = setupView(
-      client,
-      states,
-      statuses,
-      discovery,
-    );
+    const {
+      state,
+      configured,
+      detected,
+      hasStatus,
+      unavailable,
+      checking,
+      automatic,
+      adapterReady,
+    } = setupView(client, states, statuses, discovery, snapshot);
     const busy = flow.busy(client);
     const pending = hasPendingSetupResult(state);
     const needsRetry = state.phase === 'failed' || pending;
@@ -833,6 +843,7 @@ function ApplicationCompactList({
                 invoke={invoke}
                 locale={locale}
                 compact
+                working={client === 'opencode-v2' && adapterReady}
                 showConnectionPrompt={context !== 'application'}
                 onManualSetup={() => manual(client)}
               />
@@ -1183,11 +1194,13 @@ export function ApplicationRows({
               {setupApplicationName(client, locale)}
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              {detected
-                ? copy.detected
-                : automatic
-                  ? copy.automaticAvailable
-                  : copy.automaticUnavailable}
+              {client === 'opencode-v2' && configured
+                ? runtime || m.configured
+                : detected
+                  ? copy.detected
+                  : automatic
+                    ? copy.automaticAvailable
+                    : copy.automaticUnavailable}
             </Typography>
             {client === 'claude' && action && (
               <Typography variant="caption" color="text.secondary">
@@ -1318,7 +1331,7 @@ export function ApplicationRows({
             }
           />
         )}
-        {showStatus && runtime && (
+        {showStatus && runtime && !configured && (
           <Typography variant="body2" role="status">
             {runtime}
           </Typography>

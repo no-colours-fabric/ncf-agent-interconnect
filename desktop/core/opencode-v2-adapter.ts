@@ -702,14 +702,23 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       !owner ||
       !arm ||
       this.pending ||
-      !input.deliveryAttempt ||
-      input.systemEvent
+      (!input.deliveryAttempt && !input.systemEvent)
     )
       return { state: 'waiting', definiteNoBody: true };
-    if (!same(owner, input.deliveryAttempt.meta.owner) || input.isCurrent?.() === false)
+    // A transfer notice belongs to the retired binding. Ordinary inbox content
+    // still requires its current, reserved delivery attempt.
+    const event = input.systemEvent;
+    const addressed = event
+      ? event.connectionId === owner.connectionId &&
+        event.binding.connectionId === owner.connectionId &&
+        event.binding.adapterId === owner.adapterId &&
+        event.binding.chatId === owner.chatId &&
+        event.binding.generation === owner.generation
+      : same(owner, input.deliveryAttempt!.meta.owner);
+    if (!addressed || input.isCurrent?.() === false)
       return { state: 'revoked', definiteNoBody: true };
     const text = agentMessageText(input),
-      attemptId = input.deliveryAttempt.id,
+      attemptId = event ? randomUUID() : input.deliveryAttempt!.id,
       hostMessageId = openCodeV2HostMessageId(attemptId);
     const prompt = openCodeV2Prompt(owner.chatId, hostMessageId, text, arm.delivery),
       outboundHash = openCodeV2PayloadHash(prompt);
@@ -756,7 +765,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       void this.bridges
         .command(identity, command, () => {
           identity.assertCurrent();
-          if (this.stopped || input.isCurrent?.() === false)
+          if (this.stopped || this.owner !== owner || input.isCurrent?.() === false)
             throw new Error('V2_SCOPE_UNAVAILABLE');
           // No await separates this durable node CAS from the bridge content write.
           input.beforeRelease?.(JSON.stringify(prompt), {

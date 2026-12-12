@@ -37,6 +37,12 @@ import type { ApplicationDiscoveryModel } from './useApplicationDiscovery.js';
 import { t, type Locale } from './i18n/index.js';
 import { designTokens, surfaceSx } from './theme.js';
 
+import {
+  registeredOpenCodeV2,
+  openCodeRuntimeText,
+  type OpenCodeRuntimeSnapshot,
+} from './i18n/opencode-runtime.js';
+
 const applications = [
   { client: 'cursor', kind: 'cursor-hook' },
   { client: 'opencode-v2', kind: 'opencode-v2' },
@@ -46,7 +52,7 @@ const applications = [
   { client: 'claude', kind: 'claude-code' },
 ] as const;
 
-type ApplicationSnapshot = Pick<Snapshot, 'adapters' | 'agents'>;
+type ApplicationSnapshot = Pick<Snapshot, 'adapters' | 'agents'> & OpenCodeRuntimeSnapshot;
 
 const cardSx = {
   ...surfaceSx('soft'),
@@ -64,7 +70,11 @@ const cardSx = {
 
 export function connectedOverviewApplications(snapshot: ApplicationSnapshot) {
   return applications
-    .filter(({ client }) => hasConnectedClientChat(client, snapshot))
+    .filter(
+      ({ client }) =>
+        hasConnectedClientChat(client, snapshot) ||
+        (client === 'opencode-v2' && registeredOpenCodeV2(snapshot)),
+    )
     .map((application) => ({
       ...application,
       ...applicationStatus(application.kind, snapshot),
@@ -107,7 +117,7 @@ export function OverviewApplications({
     // The generic OpenCode installation probe does not establish the major version.
     return (
       !!(openCodeV2Target?.installationId && openCodeV2Target.installationPath) ||
-      (detected.has('opencode') && connected.some((item) => item.client === client))
+      states['opencode-v2'].status?.state === 'configured'
     );
   });
   if (!visible.length) return null;
@@ -141,7 +151,10 @@ export function OverviewApplications({
           const busy = flow.busy(client);
           const configured = view.configured && !pending && !busy;
           const ready =
-            view.adapterReady &&
+            (view.adapterReady ||
+              (client === 'opencode-v2' &&
+                registeredOpenCodeV2(snapshot) &&
+                !states[client].status)) &&
             (client !== 'codex' ||
               !statuses.statuses.codex?.codexSendHook ||
               statuses.statuses.codex.codexSendHook === 'trusted') &&
@@ -150,6 +163,10 @@ export function OverviewApplications({
             !failed &&
             !busy;
           const action = applicationSetupAction(view, locale, busy, anyBusy);
+          const runtime =
+            client === 'opencode-v2'
+              ? openCodeRuntimeText(locale, states[client].status, snapshot)
+              : '';
           const status = configured
             ? copy.configuredStatus
             : pending
@@ -213,7 +230,7 @@ export function OverviewApplications({
                   />
                 )}
                 <Typography component="span" variant="body2">
-                  {status}
+                  {[status, runtime].filter(Boolean).join(' · ')}
                 </Typography>
               </Stack>
               {client === 'codex' && !statuses.errors.codex && (

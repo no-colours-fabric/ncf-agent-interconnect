@@ -323,3 +323,72 @@ test('Overview uses the shared card span for browser and queue warnings', async 
     }
   }
 });
+
+test('v2 live plugin is visible independently of bindings, v1 and installation discovery', () => {
+  for (const v1 of [false, true]) {
+    for (const bound of [false, true]) {
+      for (const registered of [false, true]) {
+        const setup = setupFixture(v1 ? detected('opencode') : undefined);
+        const target = {
+          major: 2,
+          installationId: null,
+          installationPath: null,
+          profilePath: '/fixture/v2',
+          configurationPath: '/fixture/v2/opencode.json',
+        } as const;
+        const states = {
+          ...setup.states,
+          'opencode-v2': {
+            ...setup.states['opencode-v2'],
+            availability: 'available' as const,
+            target,
+            status: {
+              target,
+              client: 'opencode-v2' as const,
+              state: 'configured' as const,
+              targetId: 'v2',
+              generation: 'current',
+              remembered: true,
+              files: [],
+              setupAvailability: { state: 'available' as const },
+            },
+          },
+        };
+        const snapshot = {
+          adapters: [
+            ...(v1 ? [profile('one', 'opencode-http')] : []),
+            ...(bound
+              ? [profile('two', 'opencode-v2', { state: registered ? 'ready' : 'recovering' })]
+              : []),
+          ],
+          agents: [
+            ...(v1 ? [agent('One', 'one')] : []),
+            ...(bound ? [agent('Two', 'two', 7)] : []),
+          ],
+          openCodeV2Runtime: registered
+            ? [
+                {
+                  targetId: 'v2',
+                  generation: 'current',
+                  version: '2.4.2',
+                  state: 'registered' as const,
+                },
+              ]
+            : [],
+        };
+        const html = renderToStaticMarkup(
+          React.createElement(OverviewApplications, { ...setup, states, snapshot }),
+        );
+        assert.ok(html.includes('overview-application-opencode-v2"'));
+        assert.equal(html.includes('overview-application-opencode"'), v1);
+        assert.equal(
+          html.includes('overview-application-opencode-v2" data-connected="true"'),
+          registered,
+        );
+        assert.equal(html.includes('Restart OpenCode v2'), !registered);
+        assert.equal(html.includes('OpenCode 2.4.2'), registered);
+        if (registered && bound) assert.ok(html.includes('Inbox: 7'));
+      }
+    }
+  }
+});
