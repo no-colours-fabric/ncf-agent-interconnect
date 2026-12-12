@@ -2,6 +2,10 @@
 
 LLM-optimized documentation: [llms.txt](llms.txt).
 
+## 3.1.0 — 2026-12-12
+
+- Deliver incoming messages to the next model step of an active OpenCode v2 turn in the connected chat. Delivery waits during context compaction, and idle chats can still wake on receipt.
+
 ## 3.0.1 — 2026-12-08
 
 - Keep Cursor’s MCP tools discoverable while the local node is offline and reconnect on the next tool call after it starts or restarts, using the same bridge without `mcp_auth` or a Cursor restart. Report missing connection files, refused connections, and authorization failures separately. [#18](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/18)

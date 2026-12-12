@@ -24,9 +24,13 @@ Setup adds missing permissions for routine NCF actions in the selected OpenCode 
 
 For v2, open **Configure OpenCode v2**. Review the selected file and preview before **Apply**. Your provider and account settings are preserved. Restart OpenCode v2 and ask the assistant to connect in the intended chat. Saved configuration and a connected plugin are separate. The v2 setup shows the plugin status. Messages and attachments can reach their connected chats even when several project directories are open in one process. During an active OpenCode v2 turn, a message can reach the next model step after the current tool or model request finishes. An idle connected chat can wake on receipt.
 
+If you already use OpenCode v2, open **Configure OpenCode v2**, review the preview, select **Apply** to install the updated plugin, then restart OpenCode.
+
 If the setup shows **NCF node stopped**, use the power button next to **Stopped** in the sidebar to start it. Keep the existing OpenCode setup. If the plugin still has not connected, reopen OpenCode v2 and return to the intended chat. If prompted to approve a transfer for the same agent name, approve it to keep the history.
 
 Message and attachment delivery was verified with the official OpenCode CLI versions **2.2.5**, **2.3.0**, **2.3.2**, and **2.4.2** on Apple Silicon macOS, and **2.3.2** and **2.4.2** in an emulated Linux/amd64 Docker environment. Both used isolated profiles and a local test model. OpenCode Desktop and Windows CLI delivery were outside these checks.
+
+The checks listed above covered regular message and attachment delivery, while delivery into an already active turn was verified separately with OpenCode CLI **2.4.2** on Apple Silicon macOS (arm64).
 
 For v1, use **Configure OpenCode v1** and select the file that OpenCode loads, such as `opencode.json` or `opencode.jsonc`. Review the preview, click **Apply**, then restart OpenCode v1. If you use an OpenCode frontend, choose one that loads the included plugin from that OpenCode installation. A busy chat can receive messages when it becomes idle. Configuring v2 leaves v1 available.
 
