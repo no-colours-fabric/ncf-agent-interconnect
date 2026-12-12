@@ -1,7 +1,7 @@
-# NCF Agent Interconnect 3.1.0
+# NCF Agent Interconnect 3.1.1
 
-OpenCode v2 can now deliver incoming messages to a connected chat during an active turn. The full message can reach the next model request in the same turn, after the current tool call or model request finishes. Delivery waits during context compaction. Idle connected chats can still wake on receipt.
+- After an approved OpenCode v2 agent name transfer, the previous chat receives a notice and the transferred agent keeps its history and attachments.
+- Existing OpenCode v2 chats resume receiving messages after NCF Agent Interconnect or OpenCode restarts, or after a temporary loss of the local connection.
+- **Overview** shows OpenCode v2 as soon as its plugin registers, even with no connected chats. **Applications** shows the next step for the current setup state. [#22](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/22)
 
-If you already use the OpenCode v2 integration, open **Configure OpenCode v2** in NCF Agent Interconnect, select **Apply** to install the updated plugin, and restart OpenCode.
-
-Verified with the native OpenCode v2.4.2 CLI on Apple Silicon macOS. In Direct and standard Code Mode, the full message reached the next model request in the same turn, and receipt was recorded. The checks also covered idle delivery and attachments.
+The update is compatible with the existing OpenCode v2 plugin installation. Verified in an isolated OpenCode 2.4.2 CLI run on Apple Silicon macOS in Direct and Code Mode.

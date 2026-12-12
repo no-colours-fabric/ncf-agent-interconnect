@@ -2,6 +2,12 @@
 
 LLM-optimized documentation: [llms.txt](llms.txt).
 
+## 3.1.1 — 2026-12-12
+
+- Notify the previous OpenCode v2 chat after an approved agent name transfer, and preserve the transferred agent’s history and attachments.
+- Restore message reception for existing OpenCode v2 chats after an NCF Agent Interconnect or OpenCode restart or a local connection loss.
+- Show registered OpenCode v2 installations in **Overview** before any chat connects, and update the next step in **Applications** when the plugin registers. [#22](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/22)
+
 ## 3.1.0 — 2026-12-12
 
 - Deliver incoming messages to the next model step of an active OpenCode v2 turn in the connected chat. Delivery waits during context compaction, and idle chats can still wake on receipt.
