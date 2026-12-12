@@ -328,6 +328,11 @@ export class NodeService extends EventEmitter {
         void save.finally(() => this.jobs.delete(save));
       },
       () => this.emit('change'),
+      (scope, workspace, admissionId) => {
+        const job = this.restoreOpenCodeV2Receivers(scope, workspace, admissionId);
+        this.jobs.add(job);
+        void job.finally(() => this.jobs.delete(job));
+      },
     );
     this.adapters = new AdapterRegistry(
       this.aionui,
@@ -1400,6 +1405,61 @@ export class NodeService extends EventEmitter {
     return status;
   }
 
+  private async restoreOpenCodeV2Receivers(
+    scope: OpenCodeV2Identity['scope'],
+    workspace: string,
+    admissionId: string,
+  ): Promise<void> {
+    for (const { binding } of this.store.boundMailboxes()) {
+      const profile = this.settings.value.adapters.find((p) => p.id === binding.adapterId);
+      if (
+        profile?.kind !== 'opencode-v2' ||
+        profile.released ||
+        profile.setupTargetId !== scope.targetId ||
+        profile.workspace !== workspace ||
+        profile.sessionId !== binding.chatId ||
+        (profile.instanceId !== scope.bootId &&
+          (!profile.openCodeV2ChatFingerprint || !this.opencodeV2.soleAtLocation(scope, workspace)))
+      )
+        continue;
+      try {
+        const adapter = this.adapters.get(profile.id);
+        if (!(adapter instanceof OpenCodeV2Adapter)) continue;
+        if (adapter.receivingOn(admissionId, binding.connectionId)) continue;
+        const identity = await this.opencodeV2.receiverIdentity(scope, admissionId, binding.chatId);
+        const current = this.openCodeV2SendOwner(identity);
+        if (
+          current.binding.connectionId !== binding.connectionId ||
+          current.profile.id !== profile.id ||
+          adapter.receivingOn(admissionId, binding.connectionId)
+        )
+          continue;
+        await this.bindOpenCodeV2Receiver(identity, current.binding);
+      } catch {
+        // Missing, changed, or competing sessions keep their saved inbox untouched.
+      }
+    }
+    if (this.integrationsReady) this.drainAdapters(true);
+  }
+
+  private async bindOpenCodeV2Receiver(
+    identity: OpenCodeV2Identity,
+    binding: Binding,
+  ): Promise<void> {
+    const agent = this.store.assertOwner(binding.connectionId);
+    const adapter = this.adapters.get(binding.adapterId);
+    if (!(adapter instanceof OpenCodeV2Adapter)) throw new Error('V2_ADAPTER_UNAVAILABLE');
+    await adapter.bind(identity, {
+      agentKey: agent.key,
+      incarnation: this.store.sourceStampByKey(agent.key).incarnation!,
+      connectionId: binding.connectionId,
+      generation: binding.generation,
+      adapterId: binding.adapterId,
+      chatId: binding.chatId,
+    });
+    identity.assertCurrent();
+  }
+
   async connectOpenCodeV2(
     args: {
       nickname: string;
@@ -1465,20 +1525,7 @@ export class NodeService extends EventEmitter {
       chatId: identity.sessionID,
       adapterId: profile.id,
     });
-    if (result.status === 'connected') {
-      const agent = this.store.assertOwner(result.binding.connectionId),
-        adapter = this.adapters.get(profile.id);
-      if (!(adapter instanceof OpenCodeV2Adapter)) throw new Error('V2_ADAPTER_UNAVAILABLE');
-      await adapter.bind(identity, {
-        agentKey: agent.key,
-        incarnation: this.store.sourceStampByKey(agent.key).incarnation!,
-        connectionId: agent.binding.connectionId,
-        generation: agent.binding.generation,
-        adapterId: agent.binding.adapterId,
-        chatId: agent.binding.chatId,
-      });
-      identity.assertCurrent();
-    }
+    if (result.status === 'connected') await this.bindOpenCodeV2Receiver(identity, result.binding);
     return result;
   }
   /** Verifies a Claude Code helper call before the helper forwards it to MCP. */

@@ -1,3 +1,5 @@
+import { setTimeout as wait } from 'node:timers/promises';
+import { get, type IncomingMessage } from 'node:http';
 import { EventEmitter } from 'node:events';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
@@ -60,6 +62,7 @@ interface Bridge {
   active: boolean;
   ready: boolean;
   requests: number;
+  receiverReady?: boolean;
 }
 export interface OpenCodeV2Invocation {
   readonly nonce: string;
@@ -103,6 +106,11 @@ export class OpenCodeV2Bridges {
     private readonly node: () => { id: string; epoch: string; ready: boolean },
     private readonly profileRetired?: (id: string) => void,
     private readonly changed?: () => void,
+    private readonly restoreReceivers?: (
+      scope: OpenCodeV2Scope,
+      workspace: string,
+      admissionId: string,
+    ) => void,
   ) {}
   start(): void {
     this.unobserve?.();
@@ -113,11 +121,11 @@ export class OpenCodeV2Bridges {
         if (bridge.scope.targetId === id) this.retire(bridge);
     });
   }
-  sessionEnded(profile: AdapterProfile): void {
+  sessionEnded(profile: AdapterProfile, bootId = profile.instanceId): void {
     for (const bridge of this.bridges.values()) {
       if (
         bridge.scope.targetId === profile.setupTargetId &&
-        bridge.scope.bootId === profile.instanceId &&
+        bridge.scope.bootId === bootId &&
         profile.sessionId
       ) {
         const claim = bridge.sessions.get(profile.sessionId);
@@ -153,7 +161,23 @@ export class OpenCodeV2Bridges {
     }
     bridge.events.removeAllListeners();
     if (this.bridges.get(bridge.key) === bridge) this.bridges.delete(bridge.key);
-    if (bridge.ready) this.changed?.();
+    if (bridge.ready) {
+      this.changed?.();
+      for (const remaining of this.bridges.values()) {
+        if (
+          remaining.receiverReady &&
+          remaining.scope.targetId === bridge.scope.targetId &&
+          remaining.registration.workspace === bridge.registration.workspace &&
+          this.current(remaining) &&
+          this.soleAtLocation(remaining.scope, remaining.registration.workspace)
+        )
+          this.restoreReceivers?.(
+            remaining.scope,
+            remaining.registration.workspace,
+            remaining.admissionId,
+          );
+      }
+    }
   }
   runtime(): OpenCodeV2Runtime[] {
     const entries = [...this.unsupported.values()];
@@ -240,15 +264,21 @@ export class OpenCodeV2Bridges {
     const headerTimer = setTimeout(() => bridge.abort.abort(), 5000);
     headerTimer.unref();
     try {
-      const response = await fetch(new URL('/events', url), {
-        headers: { authorization: 'Bearer ' + input.bridgeCredential },
-        redirect: 'error',
-        signal: bridge.abort.signal,
+      // This is a persistent loopback event stream. Silence is normal between turns.
+      const response = await new Promise<IncomingMessage>((resolve, reject) => {
+        get(
+          new URL('/events', url),
+          {
+            headers: { authorization: 'Bearer ' + input.bridgeCredential },
+            signal: bridge.abort.signal,
+            agent: false,
+          },
+          resolve,
+        ).once('error', reject);
       });
       clearTimeout(headerTimer);
       if (
-        !response.ok ||
-        !response.body ||
+        response.statusCode !== 200 ||
         !this.node().ready ||
         this.node().epoch !== node.epoch ||
         this.bridges.get(key) !== bridge ||
@@ -263,15 +293,12 @@ export class OpenCodeV2Bridges {
         const previous = this.legacy(input.targetId, input.generation);
         if (previous) this.retire(previous);
       }
-      const reader = response.body.getReader();
       void (async () => {
         let buffer = '';
         const decoder = new TextDecoder('utf-8', { fatal: true });
         try {
-          for (;;) {
-            const item = await reader.read();
-            if (item.done) break;
-            buffer += decoder.decode(item.value, { stream: true });
+          for await (const chunk of response) {
+            buffer += decoder.decode(chunk, { stream: true });
             if (Buffer.byteLength(buffer) > 1024 * 1024) throw new Error('V2_BRIDGE_FRAME_LIMIT');
             let end: number;
             while ((end = buffer.indexOf('\n\n')) >= 0) {
@@ -289,10 +316,11 @@ export class OpenCodeV2Bridges {
         } catch {
           /* Any stream loss revokes current authority; never reconnect a content call. */
         } finally {
-          await reader.cancel().catch(() => {});
+          response.destroy();
           this.retire(bridge);
         }
       })();
+      setImmediate(() => this.receiverReady(bridge));
       return bridge.scope;
     } catch {
       clearTimeout(headerTimer);
@@ -319,6 +347,12 @@ export class OpenCodeV2Bridges {
     if (!bridge || !this.current(bridge)) throw new Error('V2_BRIDGE_UNAVAILABLE');
     return bridge;
   }
+  private receiverReady(bridge: Bridge): void {
+    if (bridge.receiverReady || !bridge.registration.instanceCredential || !this.current(bridge))
+      return;
+    bridge.receiverReady = true;
+    this.restoreReceivers?.(bridge.scope, bridge.registration.workspace, bridge.admissionId);
+  }
   verifyRoute(targetId: string, generation: string, bootId: string, proof: unknown): string {
     const bridge = this.get(targetId, generation, bootId);
     const secret = bridge.registration.instanceCredential;
@@ -329,6 +363,8 @@ export class OpenCodeV2Bridges {
       !timingSafeEqual(Buffer.from(secret), Buffer.from(proof))
     )
       throw new Error('V2_SCOPE_UNAVAILABLE');
+    // Existing plugin versions signal readiness through their first authenticated MCP handshake.
+    this.receiverReady(bridge);
     return bridge.admissionId;
   }
   async authenticate(targetId: string, generation: string, credential: string): Promise<void> {
@@ -459,27 +495,49 @@ export class OpenCodeV2Bridges {
     }
     return { ...identity, sessionFingerprint: result.sessionFingerprint };
   }
+  async receiverIdentity(
+    scope: OpenCodeV2Scope,
+    admissionId: string,
+    sessionID: string,
+  ): Promise<OpenCodeV2Identity> {
+    const { targetId, generation, bootId } = scope;
+    const bridge = this.get(targetId, generation, bootId);
+    // The registration response can cross the first identity probe. Retry only
+    // the read-only handshake on this admission, never a submitted message.
+    for (const delay of [0, 100, 500]) {
+      if (delay) await wait(delay, undefined, { signal: bridge.abort.signal });
+      try {
+        return await this.identity(targetId, generation, sessionID, bootId, admissionId);
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'V2_BRIDGE_UNAVAILABLE' || delay === 500)
+          throw error;
+      }
+    }
+    throw new Error('V2_SESSION_UNAVAILABLE');
+  }
   isSoleRuntimeForLocation(identity: OpenCodeV2Identity): boolean {
     identity.assertCurrent();
+    return this.soleAtLocation(identity.scope, identity.bridge.registration.workspace);
+  }
+  soleAtLocation(scope: OpenCodeV2Scope, workspace: string): boolean {
     return ![...this.bridges.values()].some(
       (other) =>
-        other !== identity.bridge &&
+        other.scope.bootId !== scope.bootId &&
         this.current(other) &&
-        other.scope.targetId === identity.scope.targetId &&
-        other.scope.generation === identity.scope.generation &&
-        other.registration.workspace === identity.bridge.registration.workspace,
+        other.scope.targetId === scope.targetId &&
+        other.scope.generation === scope.generation &&
+        other.registration.workspace === workspace,
     );
   }
   listen(
     profile: AdapterProfile,
     callback: (evidence: OpenCodeV2Evidence) => void,
     closed: () => void,
+    bootId = profile.instanceId,
   ): () => void {
     const bridge = [...this.bridges.values()].find(
       (b) =>
-        b.scope.targetId === profile.setupTargetId &&
-        b.scope.bootId === profile.instanceId &&
-        this.current(b),
+        b.scope.targetId === profile.setupTargetId && b.scope.bootId === bootId && this.current(b),
     );
     if (!bridge) throw new Error('V2_SCOPE_UNAVAILABLE');
     bridge.events.on('evidence', callback);
@@ -542,6 +600,14 @@ export class OpenCodeV2Adapter implements AgentAdapter {
   status(): AdapterState {
     return structuredClone(this.state);
   }
+  receivingOn(admissionId: string, connectionId: string): boolean {
+    return (
+      this.identity?.bridge.admissionId === admissionId &&
+      this.owner?.connectionId === connectionId &&
+      this.state.state !== 'error' &&
+      !this.stopped
+    );
+  }
   private unavailable(): void {
     this.arm = undefined;
     this.state.state = 'error';
@@ -580,6 +646,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
         }
       },
       () => this.unavailable(),
+      this.identity?.scope.bootId,
     );
   }
   async bind(identity: OpenCodeV2Identity, owner: OpenCodeV2Owner): Promise<void> {
@@ -587,7 +654,10 @@ export class OpenCodeV2Adapter implements AgentAdapter {
     if (
       this.stopped ||
       this.profile.released ||
-      identity.scope.bootId !== this.profile.instanceId ||
+      (identity.scope.bootId !== this.profile.instanceId &&
+        (!this.profile.openCodeV2ChatFingerprint ||
+          this.profile.openCodeV2ChatFingerprint !== identity.sessionFingerprint ||
+          !this.bridges.isSoleRuntimeForLocation(identity))) ||
       identity.scope.targetId !== this.profile.setupTargetId ||
       identity.sessionID !== this.profile.sessionId ||
       owner.chatId !== this.profile.sessionId ||
@@ -638,7 +708,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
     }
     if (event.kind === 'revoked') {
       if (event.reasonCode === 'V2_SESSION_ENDED') {
-        this.bridges.sessionEnded(this.profile);
+        this.bridges.sessionEnded(this.profile, this.identity.scope.bootId);
         this.state.released = true;
       }
       this.arm = undefined;
@@ -715,6 +785,10 @@ export class OpenCodeV2Adapter implements AgentAdapter {
         event.binding.chatId === owner.chatId &&
         event.binding.generation === owner.generation
       : same(owner, input.deliveryAttempt!.meta.owner);
+    const validRuntime = () =>
+      identity.scope.bootId === this.profile.instanceId ||
+      this.bridges.isSoleRuntimeForLocation(identity);
+    if (!validRuntime()) return { state: 'waiting', definiteNoBody: true };
     if (!addressed || input.isCurrent?.() === false)
       return { state: 'revoked', definiteNoBody: true };
     const text = agentMessageText(input),
@@ -765,7 +839,12 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       void this.bridges
         .command(identity, command, () => {
           identity.assertCurrent();
-          if (this.stopped || this.owner !== owner || input.isCurrent?.() === false)
+          if (
+            this.stopped ||
+            this.owner !== owner ||
+            !validRuntime() ||
+            input.isCurrent?.() === false
+          )
             throw new Error('V2_SCOPE_UNAVAILABLE');
           // No await separates this durable node CAS from the bridge content write.
           input.beforeRelease?.(JSON.stringify(prompt), {
