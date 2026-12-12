@@ -59,6 +59,8 @@ const env = {
 };
 const logs = [];
 const requests = [];
+const steerText = 'Incoming during a tool step\nё / Ω / 東京\nEnd of message';
+const activeRequests = [];
 let host, service;
 let busySeen = () => {},
   releaseBusy,
@@ -118,6 +120,29 @@ const mock = createServer(async (req, res) => {
       };
     }
   };
+  if (names.length && messages.some((m) => JSON.stringify(m.content).includes('OPRA_HOLD_BUSY'))) {
+    const userText = messages
+      .filter((m) => m.role === 'user')
+      .flatMap((m) =>
+        typeof m.content === 'string' ? [m.content] : (m.content ?? []).map((p) => p.text),
+      );
+    activeRequests.push({
+      fullMessages: userText.filter((text) => text?.includes(steerText)).length,
+      toolResult: messages
+        .slice(
+          messages.findLastIndex(
+            (m) => m.role === 'user' && JSON.stringify(m.content).includes('OPRA_HOLD_BUSY'),
+          ) + 1,
+        )
+        .some((m) => m.role === 'tool'),
+    });
+    if (activeRequests.length === 1) {
+      tool = names.includes('ncf_agent_interconnect_agents_list')
+        ? 'ncf_agent_interconnect_agents_list'
+        : 'execute';
+      args = tool === 'execute' ? { code: 'return 42' } : {};
+    }
+  }
   if (last?.role === 'user' && nick) nativeTool({ nickname: 'QA ' + nick });
   if (last?.role === 'tool' && current.includes('nickname_in_use')) {
     conflictCount++;
@@ -376,12 +401,35 @@ try {
       connectionId: a.connectionId,
       recipientNode: service.settings.value.nodeId,
       recipientNickname: 'QA SECOND',
-      text: 'unique queued message',
+      text: steerText,
     });
     assert.notEqual(service.store.get(queued.id, 'in')?.state, 'processed');
+    const dispatch = () =>
+      service.store.db
+        .prepare('SELECT attempt_id FROM dispatches WHERE message_id=? AND connection_id=?')
+        .get(queued.id, b.connectionId);
+    await until(
+      () =>
+        dispatch()?.attempt_id &&
+        service.store.deliveryAttempt(dispatch().attempt_id).meta.phase === 'host-accepted',
+    );
     releaseBusy();
     await busyRun;
+    assert.deepEqual(
+      activeRequests.slice(0, 2),
+      [
+        { fullMessages: 0, toolResult: false },
+        { fullMessages: 1, toolResult: true },
+      ],
+      'full message in the model request immediately after the original tool step',
+    );
+
     await until(() => service.store.get(queued.id, 'in')?.state === 'processed');
+    assert.equal(service.store.get(queued.id, 'out').state, 'processed');
+    assert.equal(activeRequests.length, 2, 'no extra turn for the same incoming item');
+    console.log(
+      'Busy session: host accepted once, full text observed at next model step, receipt committed.',
+    );
     const oldHost = host;
     const exited = once(oldHost, 'exit');
     oldHost.kill();

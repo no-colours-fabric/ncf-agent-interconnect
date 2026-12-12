@@ -80,16 +80,18 @@ function submit(
   captured: OpenCodeV2Owner,
   armId: string,
   text = 'Canonical 漢字 text',
+  delivery?: 'steer',
 ) {
   const attemptId = randomUUID(),
     hostMessageId = openCodeV2HostMessageId(attemptId);
-  const prompt = openCodeV2Prompt(captured.chatId, hostMessageId, text);
+  const prompt = openCodeV2Prompt(captured.chatId, hostMessageId, text, delivery);
   return {
     kind: 'submit' as const,
     scope: peer.scope,
     nonce: randomUUID(),
     owner: captured,
     armId,
+    ...(delivery && { delivery }),
     attemptId,
     hostMessageId,
     text,
@@ -304,6 +306,71 @@ test('preflight busy is proven not-released; no native prompt call', async (t) =
   release.resolve();
   assert.equal((await sending).value.kind, 'not-released');
   assert.equal(host.prompts.length, 0);
+});
+
+test('busy exact session steers once, retry waits, and idle wakes with queue', async (t) => {
+  const { host, peer } = await runtime(t);
+  const id = host.addSession(),
+    captured = owner(id);
+  await bind(peer, captured);
+  await peer.wait('ready');
+  host.status(id, 'busy');
+  const busy = await peer.wait('ready', (e) => e.delivery === 'steer');
+  const command = submit(
+    peer,
+    captured,
+    busy.armId,
+    'First line\nё / Ω / 東京\nLast line',
+    'steer',
+  );
+  assert.equal((await peer.command(command)).value.kind, 'submitted');
+  await peer.wait('projected', (e) => e.attemptId === command.attemptId);
+  assert.equal((await peer.command(command)).status, 409);
+  assert.deepEqual(host.prompts, [
+    openCodeV2Prompt(id, command.hostMessageId, command.text, 'steer'),
+  ]);
+  host.status(id, 'retry');
+  await tick();
+  const count = peer.evidence.filter((e) => e.kind === 'ready').length;
+  await peer.command({ kind: 'arm', scope: peer.scope, owner: captured, nonce: randomUUID() });
+  await tick();
+  assert.equal(peer.evidence.filter((e) => e.kind === 'ready').length, count);
+  host.status(id, 'idle');
+  const idle = await peer.wait(
+    'ready',
+    (e) => e.receiveRevision > busy.receiveRevision && !e.delivery,
+  );
+  const queued = submit(peer, captured, idle.armId, 'Next message');
+  assert.equal((await peer.command(queued)).value.kind, 'submitted');
+  await peer.wait('projected', (e) => e.attemptId === queued.attemptId);
+  assert.deepEqual(
+    host.prompts.map((p) => p.delivery),
+    ['steer', 'queue'],
+  );
+  assert.equal(peer.evidence.filter((e) => e.kind === 'projected').length, 2);
+});
+
+test('native execution starts while an unused idle grant is in flight', async (t) => {
+  const { host, peer } = await runtime(t);
+  const id = host.addSession(),
+    captured = owner(id);
+  await bind(peer, captured);
+  const idle = await peer.wait('ready');
+  const late = submit(peer, captured, idle.armId);
+  host.events.publish({
+    type: 'session.execution.started',
+    id: 'evt_start',
+    created: 1,
+    location: { directory: host.workspace },
+    data: { sessionID: id },
+  });
+  const busy = await peer.wait('ready', (e) => e.delivery === 'steer');
+  assert.equal((await peer.command(late)).value.kind, 'not-released');
+  assert.equal(host.prompts.length, 0);
+  const active = submit(peer, captured, busy.armId, late.text, 'steer');
+  assert.equal((await peer.command(active)).value.kind, 'submitted');
+  await peer.wait('projected', (e) => e.attemptId === active.attemptId);
+  assert.equal(host.prompts.length, 1);
 });
 
 test('concurrent duplicate arm cannot obtain false not-released after another submit', async (t) => {

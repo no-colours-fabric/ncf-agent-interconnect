@@ -711,7 +711,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
     const text = agentMessageText(input),
       attemptId = input.deliveryAttempt.id,
       hostMessageId = openCodeV2HostMessageId(attemptId);
-    const prompt = openCodeV2Prompt(owner.chatId, hostMessageId, text),
+    const prompt = openCodeV2Prompt(owner.chatId, hostMessageId, text, arm.delivery),
       outboundHash = openCodeV2PayloadHash(prompt);
     const command: Extract<OpenCodeV2Command, { kind: 'submit' }> = {
       kind: 'submit',
@@ -719,6 +719,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       nonce: randomUUID(),
       owner,
       armId: arm.armId,
+      ...(arm.delivery && { delivery: arm.delivery }),
       attemptId,
       hostMessageId,
       text,
@@ -736,6 +737,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
     } catch {
       return { state: 'failed', definiteNoBody: true };
     }
+    if (this.arm !== arm || this.pending) return { state: 'waiting', definiteNoBody: true };
     this.arm = undefined;
     this.state.capabilities.wakeIdle = false;
     this.state.capabilities.receiveActive = false;

@@ -22,7 +22,7 @@ At startup, NCF Agent Interconnect offers setup for the detected OpenCode major 
 
 Setup adds missing permissions for routine NCF actions in the selected OpenCode profile. The preview lists the permissions it will add. If a rule in the selected file requires approval or blocks one of those actions, setup reports the conflict before saving changes.
 
-For v2, open **Configure OpenCode v2**. Review the selected file and preview before **Apply**. Your provider and account settings are preserved. Restart OpenCode v2 and ask the assistant to connect in the intended chat. Saved configuration and a connected plugin are separate. The v2 setup shows the plugin status. Messages and attachments can reach their connected chats even when several project directories are open in one process.
+For v2, open **Configure OpenCode v2**. Review the selected file and preview before **Apply**. Your provider and account settings are preserved. Restart OpenCode v2 and ask the assistant to connect in the intended chat. Saved configuration and a connected plugin are separate. The v2 setup shows the plugin status. Messages and attachments can reach their connected chats even when several project directories are open in one process. During an active OpenCode v2 turn, a message can reach the next model step after the current tool or model request finishes. An idle connected chat can wake on receipt.
 
 If the setup shows **NCF node stopped**, use the power button next to **Stopped** in the sidebar to start it. Keep the existing OpenCode setup. If the plugin still has not connected, reopen OpenCode v2 and return to the intended chat. If prompted to approve a transfer for the same agent name, approve it to keep the history.
 

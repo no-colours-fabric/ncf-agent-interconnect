@@ -44,7 +44,7 @@ export interface OpenCodeV2Prompt {
   sessionID: string;
   id: string;
   text: string;
-  delivery: 'queue';
+  delivery: 'queue' | 'steer';
   resume: true;
 }
 interface HostEvent {
@@ -97,6 +97,11 @@ type HostEventType =
   | 'session.inbox.delivered'
   | 'session.status'
   | 'session.idle'
+  | 'session.execution.started'
+  | 'session.execution.succeeded'
+  | 'session.execution.failed'
+  | 'session.execution.interrupted'
+  | 'session.retry.scheduled'
   | 'session.deleted'
   | 'session.moved'
   | 'session.revert.committed'
@@ -152,6 +157,7 @@ export type OpenCodeV2Command =
       kind: 'submit';
       owner: OpenCodeV2Owner;
       armId: string;
+      delivery?: 'steer';
       attemptId: string;
       hostMessageId: string;
       text: string;
@@ -181,6 +187,7 @@ export type OpenCodeV2Evidence =
       kind: 'ready';
       owner: OpenCodeV2Owner;
       armId: string;
+      delivery?: 'steer';
     })
   | (EvidenceBase & {
       kind: 'revoked';
@@ -365,18 +372,22 @@ export function openCodeV2Prompt(
   sessionID: string,
   hostMessageId: string,
   canonicalText: string,
+  delivery: OpenCodeV2Prompt['delivery'] = 'queue',
 ): OpenCodeV2Prompt {
   session(sessionID);
   if (!hostMessageId.startsWith('msg_') || !UUID.test(hostMessageId.slice(4)))
     fail('V2_INVALID_HOST_ID');
   if (typeof canonicalText !== 'string' || Buffer.byteLength(canonicalText) > MAX_BYTES)
     fail('V2_INVALID_BODY');
-  return { sessionID, id: hostMessageId, text: canonicalText, delivery: 'queue', resume: true };
+  return { sessionID, id: hostMessageId, text: canonicalText, delivery, resume: true };
 }
 export function openCodeV2PayloadHash(input: OpenCodeV2Prompt): string {
   keys(object(input), ['sessionID', 'id', 'text', 'delivery', 'resume']);
-  if (input.delivery !== 'queue' || input.resume !== true) fail('V2_INVALID_PROMPT_MODE');
-  return digest(JSON.stringify(openCodeV2Prompt(input.sessionID, input.id, input.text)));
+  if ((input.delivery !== 'queue' && input.delivery !== 'steer') || input.resume !== true)
+    fail('V2_INVALID_PROMPT_MODE');
+  return digest(
+    JSON.stringify(openCodeV2Prompt(input.sessionID, input.id, input.text, input.delivery)),
+  );
 }
 export function parseOpenCodeV2Command(value: unknown): OpenCodeV2Command {
   const raw = object(value);
@@ -401,6 +412,7 @@ export function parseOpenCodeV2Command(value: unknown): OpenCodeV2Command {
     'nonce',
     'owner',
     'armId',
+    ...(raw.delivery === 'steer' ? ['delivery'] : []),
     'attemptId',
     'hostMessageId',
     'text',
@@ -410,7 +422,12 @@ export function parseOpenCodeV2Command(value: unknown): OpenCodeV2Command {
     attemptId = uuid(raw.attemptId);
   const hostMessageId = text(raw.hostMessageId);
   if (hostMessageId !== openCodeV2HostMessageId(attemptId)) fail('V2_INVALID_HOST_ID');
-  const prompt = openCodeV2Prompt(capturedOwner.chatId, hostMessageId, raw.text as string);
+  const prompt = openCodeV2Prompt(
+    capturedOwner.chatId,
+    hostMessageId,
+    raw.text as string,
+    raw.delivery === 'steer' ? 'steer' : 'queue',
+  );
   const outboundHash = hash(raw.outboundHash);
   if (openCodeV2PayloadHash(prompt) !== outboundHash) fail('V2_INVALID_PAYLOAD_HASH');
   return {
@@ -418,6 +435,7 @@ export function parseOpenCodeV2Command(value: unknown): OpenCodeV2Command {
     kind: 'submit',
     owner: capturedOwner,
     armId: uuid(raw.armId),
+    ...(raw.delivery === 'steer' && { delivery: 'steer' as const }),
     attemptId,
     hostMessageId,
     text: prompt.text,
@@ -460,8 +478,14 @@ export function parseOpenCodeV2Evidence(value: unknown): OpenCodeV2Evidence {
     return { ...base, kind: 'arming', owner: capturedOwner, nonce: uuid(raw.nonce) };
   }
   if (raw.kind === 'ready') {
-    keys(raw, [...baseKeys, 'owner', 'armId']);
-    return { ...base, kind: 'ready', owner: capturedOwner, armId: uuid(raw.armId) };
+    keys(raw, [...baseKeys, 'owner', 'armId', ...(raw.delivery === 'steer' ? ['delivery'] : [])]);
+    return {
+      ...base,
+      kind: 'ready',
+      owner: capturedOwner,
+      armId: uuid(raw.armId),
+      ...(raw.delivery === 'steer' && { delivery: 'steer' as const }),
+    };
   }
   if (raw.kind === 'revoked') {
     keys(raw, [...baseKeys, 'owner', 'reasonCode']);
@@ -500,6 +524,7 @@ export function parseOpenCodeV2Evidence(value: unknown): OpenCodeV2Evidence {
 }
 
 interface Arm {
+  delivery: OpenCodeV2Prompt['delivery'];
   id: string;
   receiveRevision: number;
   authorityRevision: number;
@@ -512,7 +537,10 @@ interface BoundSession {
   authorityRevision: number;
   receiveRevision: number;
   requested: boolean;
+  busy?: boolean;
+  compacting?: boolean;
   arm?: Arm;
+  unusedArms: Set<string>;
   attempt?: Attempt;
   preflight?: string;
 }
@@ -802,24 +830,50 @@ export async function startOpenCodeV2(
       fail('V2_SESSION_MISMATCH');
     return info;
   };
+  const ready = (bound: BoundSession, delivery: OpenCodeV2Prompt['delivery']): void => {
+    const previous = bound.arm;
+    if (previous && !previous.consumed) {
+      if (previous.receiveRevision === bound.receiveRevision && previous.delivery === delivery)
+        return;
+      // A submit can cross a readiness update in transit. Only retired, never-used
+      // grants can prove that the old request did not reach the native host.
+      bound.unusedArms.add(previous.id);
+      if (bound.unusedArms.size > 32)
+        bound.unusedArms.delete(bound.unusedArms.values().next().value!);
+    }
+    const arm: Arm = {
+      id: randomUUID(),
+      delivery,
+      consumed: false,
+      authorityRevision: bound.authorityRevision,
+      receiveRevision: bound.receiveRevision,
+    };
+    bound.arm = arm;
+    publish({
+      kind: 'ready',
+      ...base(bound),
+      owner: bound.owner,
+      armId: arm.id,
+      ...(delivery === 'steer' && { delivery }),
+    });
+  };
   const pump = (): void => {
     if (closed || !nativeArmed || !eventResponse || eventResponse.writableEnded) return;
     for (const bound of sessions.values()) {
       const id = bound.owner.chatId;
-      if (
-        !bound.requested ||
-        bound.attempt ||
-        bound.preflight ||
-        waits.has(id) ||
-        waits.size >= maxWaits
-      )
+      if (!bound.requested || bound.attempt || bound.preflight || bound.compacting) continue;
+      if (bound.busy) {
+        bound.requested = false;
+        ready(bound, 'steer');
         continue;
+      }
+      if (waits.has(id) || waits.size >= maxWaits) continue;
       bound.requested = false;
       const wait: Wait = { bound, receiveRevision: bound.receiveRevision, expired: false };
       waits.set(id, wait);
       wait.timer = setTimeout(() => {
         wait.expired = true;
-        if (active(bound)) {
+        if (active(bound) && wait.receiveRevision === bound.receiveRevision) {
           bound.receiveRevision++;
           if (bound.arm) bound.arm.consumed = true;
           publish({
@@ -837,17 +891,10 @@ export async function startOpenCodeV2(
           () => {
             if (wait.expired || !active(bound) || wait.receiveRevision !== bound.receiveRevision)
               return;
-            const arm: Arm = {
-              id: randomUUID(),
-              consumed: false,
-              authorityRevision: bound.authorityRevision,
-              receiveRevision: bound.receiveRevision,
-            };
-            bound.arm = arm;
-            publish({ kind: 'ready', ...base(bound), owner: bound.owner, armId: arm.id });
+            ready(bound, 'queue');
           },
           () => {
-            if (active(bound)) {
+            if (!wait.expired && active(bound) && wait.receiveRevision === bound.receiveRevision) {
               bound.receiveRevision++;
               publish({
                 kind: 'revoked',
@@ -928,28 +975,37 @@ export async function startOpenCodeV2(
     }
     const bound = sessions.get(id);
     if (!bound) return;
-    if (
-      event.type === 'session.status' ||
+    // Execution events drive current v2 hosts. Older hosts may report session.status instead.
+    const status = event.type === 'session.status' ? object(event.data.status).type : undefined;
+    const busy = event.type === 'session.execution.started' || status === 'busy';
+    const idle =
+      event.type === 'session.execution.succeeded' ||
       event.type === 'session.idle' ||
-      event.type === 'session.compaction.started' ||
-      event.type === 'session.compaction.ended'
+      status === 'idle';
+    const compactStart = event.type === 'session.compaction.started';
+    const compactEnd = event.type === 'session.compaction.ended';
+    if (
+      busy ||
+      idle ||
+      compactStart ||
+      compactEnd ||
+      event.type === 'session.status' ||
+      event.type === 'session.execution.failed' ||
+      event.type === 'session.execution.interrupted' ||
+      event.type === 'session.retry.scheduled'
     ) {
+      if (busy && bound.busy) return;
+      if (compactStart || compactEnd) bound.compacting = compactStart;
+      else bound.busy = busy;
       bound.receiveRevision++;
-      if (
-        event.type !== 'session.idle' &&
-        !(event.type === 'session.status' && object(event.data.status).type === 'idle')
-      )
+      if (!idle)
         publish({
           kind: 'revoked',
           ...base(bound),
           owner: bound.owner,
           reasonCode: 'V2_RECEIVE_CHANGED',
         });
-      if (
-        event.type === 'session.idle' ||
-        (event.type === 'session.status' && object(event.data.status).type === 'idle')
-      )
-        bound.requested = true;
+      bound.requested = !bound.compacting && (idle || busy || compactEnd);
       pump();
     }
   };
@@ -1081,6 +1137,7 @@ export async function startOpenCodeV2(
         authorityRevision: ++authoritySerial,
         receiveRevision: 0,
         requested: true,
+        unusedArms: new Set(),
       };
       sessions.set(command.owner.chatId, bound);
       pump();
@@ -1099,18 +1156,8 @@ export async function startOpenCodeV2(
     }
     if (command.kind !== 'submit') fail('V2_INVALID_COMMAND');
     const arm = bound.arm;
-    if (
-      !arm ||
-      arm.id !== command.armId ||
-      arm.consumed ||
-      bound.attempt ||
-      bound.preflight ||
-      attempts.has(command.attemptId) ||
-      pendingSubmits.has(command.attemptId)
-    )
-      fail('V2_ARM_UNAVAILABLE');
     const noBody = (reasonCode: string): OpenCodeV2Evidence => {
-      arm.consumed = true;
+      if (arm?.id === command.armId) arm.consumed = true;
       const value: OpenCodeV2Evidence = {
         kind: 'not-released',
         ...base(bound),
@@ -1122,9 +1169,27 @@ export async function startOpenCodeV2(
         reasonCode,
       };
       publish(value);
+      pump();
       return value;
     };
     if (
+      bound.unusedArms.has(command.armId) &&
+      !attempts.has(command.attemptId) &&
+      !pendingSubmits.has(command.attemptId)
+    )
+      return noBody('V2_ARM_CHANGED');
+    if (
+      !arm ||
+      arm.id !== command.armId ||
+      arm.consumed ||
+      bound.attempt ||
+      bound.preflight ||
+      attempts.has(command.attemptId) ||
+      pendingSubmits.has(command.attemptId)
+    )
+      fail('V2_ARM_UNAVAILABLE');
+    if (
+      arm.delivery !== (command.delivery ?? 'queue') ||
       arm.receiveRevision !== bound.receiveRevision ||
       arm.authorityRevision !== bound.authorityRevision
     )
@@ -1152,7 +1217,12 @@ export async function startOpenCodeV2(
     if (attempts.size >= maxAttempts) return noBody('V2_ATTEMPT_CAPACITY');
     if (nativePrompts >= maxNativePrompts) return noBody('V2_NATIVE_PROMPT_CAPACITY');
     if (!isRequestCurrent()) return noBody('V2_REQUEST_CANCELLED');
-    const input = openCodeV2Prompt(bound.owner.chatId, command.hostMessageId, command.text);
+    const input = openCodeV2Prompt(
+      bound.owner.chatId,
+      command.hostMessageId,
+      command.text,
+      arm.delivery,
+    );
     const attempt: Attempt = {
       command,
       bound,
@@ -1203,7 +1273,7 @@ export async function startOpenCodeV2(
           raw.id !== command.hostMessageId ||
           raw.sessionID !== bound.owner.chatId ||
           raw.type !== 'user' ||
-          raw.delivery !== 'queue' ||
+          raw.delivery !== input.delivery ||
           payload.text !== command.text
         )
           fail('V2_POSTHOOK_MISMATCH');
@@ -1269,6 +1339,11 @@ export async function startOpenCodeV2(
         'session.inbox.delivered',
         'session.status',
         'session.idle',
+        'session.execution.started',
+        'session.execution.succeeded',
+        'session.execution.failed',
+        'session.execution.interrupted',
+        'session.retry.scheduled',
         'session.deleted',
         'session.moved',
         'session.revert.committed',
