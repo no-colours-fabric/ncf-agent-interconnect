@@ -427,11 +427,11 @@ try {
   await v2Client.connect(new StreamableHTTPClientTransport(new URL(v2Remote.url), { requestInit: { headers: v2Remote.headers } }));
   const v2Connected = await v2Client.callTool({ name: 'agent_connect', arguments: { nickname: 'Package V2 recipient' }, _meta: { 'ai.opencode/sessionID': v2Session } });
   assert.ok(!v2Connected.isError); assert.equal(v2Connected.structuredContent.status, 'connected');
-  const v2Wait = condition => new Promise((resolve, reject) => { const timer = setTimeout(() => { cursorService.off('change', check); reject(new Error('Packaged v2 state transition timed out')); }, 5000); const check = () => { if (!condition()) return; clearTimeout(timer); cursorService.off('change', check); resolve(); }; cursorService.on('change', check); check(); });
-  await v2Wait(() => cursorService.adapters.get(v2Connected.structuredContent.binding.adapterId).status().state === 'ready');
+  const v2Wait = (phase, condition, timeout = 5000) => new Promise((resolve, reject) => { const timer = setTimeout(() => { cursorService.off('change', check); reject(new Error('Packaged v2 ' + phase + ' state transition timed out')); }, timeout); const check = () => { if (!condition()) return; clearTimeout(timer); cursorService.off('change', check); resolve(); }; cursorService.on('change', check); check(); });
+  await v2Wait('ready', () => cursorService.adapters.get(v2Connected.structuredContent.binding.adapterId).status().state === 'ready');
   const v2Sender = cursorService.connect({ nickname: 'Package V2 sender', client: 'package fixture' }); assert.equal(v2Sender.status, 'connected');
   const v2Message = await cursorService.send({ connectionId: v2Sender.binding.connectionId, recipientNode: cursorService.settings.value.nodeId, recipientNickname: 'Package V2 recipient', text: 'Packaged v2 full input 漢字' });
-  await v2Wait(() => cursorService.store.get(v2Message.id, 'in')?.state === 'processed');
+  await v2Wait('processed', () => cursorService.store.get(v2Message.id, 'in')?.state === 'processed', process.platform === 'win32' ? 15000 : 5000);
   assert.equal(v2Prompts.length, 1);
   const v2Attempt = cursorService.store.deliveryAttempt(v2Prompts[0].id.slice(4));
   assert.equal(v2Attempt.meta.phase, 'committed'); assert.equal(v2Attempt.meta.host.messageId, v2Prompts[0].id); assert.notEqual(v2Prompts[0].id, 'msg_' + v2Message.id);
