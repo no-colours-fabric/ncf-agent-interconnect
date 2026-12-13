@@ -18,6 +18,7 @@ A working notebook for ideas, requests, and deferred work on NCF Agent Interconn
 2. Restate the idea in clear, structured English, preserving its intent. Add only minor details that do not conflict with it.
 3. Show the proposed entry to the owner and request approval.
 4. Add or revise the entry only after the owner explicitly approves it.
+5. Commit approved `ROADMAP.md` changes directly to `main` and push them immediately.
 
 ## Entry template
 
@@ -262,5 +263,53 @@ Improve transfer and receipt verification to reduce redundant reads and checks. 
 **Verification.** Isolated store, routing and MCP regressions covered retained data, new-name delivery and name conflicts. Separate native acceptance was not recorded.
 
 Allow the user to rename an existing agent while keeping the agent’s identity, current chat binding, and full message history, including attachments. New messages addressed to the new name reach the same bound chat. If the new name is already in use, reject the rename and keep the current name.
+
+---
+
+## R-0019 — Request chat compaction through NCF Agent Interconnect
+
+- [ ] Open
+
+- An agent can request Compact for its own bound chat.
+- An agent can request Compact for another agent’s exact bound chat and wait for completion before assigning a task.
+- NCF Agent Interconnect invokes the client’s native compaction through a supported API, hook, or plugin. It reports whether the request is pending, completed, failed, or unsupported. The agent’s binding and NCF message history are preserved.
+
+---
+
+## R-0020 — Agent teams across computers
+
+- [ ] Open
+
+- The user can assign an agent to a team by naming it in the agent’s chat, for example, “Join the Release team” or “You are part of the Release team.” The agent uses an MCP command to join the named team or move to it.
+- When a chat instruction would move the agent from one team to another, the agent asks the user to confirm unless the user has already explicitly confirmed the move. The agent stays in its current team until confirmation.
+- A team can include agents on different paired computers. When a team member requests the MCP agent list, it sees only members of its team. MCP can list team names without returning their member lists.
+- The app offers a grouped view. The first level shows named teams and **Other agents**. The second level shows the agents in each group. The user can move an agent between teams by dragging it to another team in this view or by changing its team in the existing agent editor alongside the rename control.
+- After a successful move, every remaining member of the old team receives “Agent `<name>` left the team.” After a successful join or move, members of the destination team receive “Agent `<name>` joined the team.” Notifications apply to changes made in the app and through MCP.
+- Deleting a team opens a dialog with two choices:
+  - **Delete team and agents** — delete the team and all its members, including agents on other computers, under the existing agent deletion rules.
+  - **Disband team** — delete the team and move its members to **Other agents**, preserving their bindings and message history.
+- Existing naming and addressing rules apply. Agents send messages without specifying a team name.
+
+---
+
+## R-0021 — Agent descriptions and cards
+
+- [ ] Open
+
+- Each agent has one short **Description** field alongside its name. It can describe the agent’s role, qualities, responsibilities, specialization, or other defining details.
+- The user can edit the description in the app or ask the agent to save specific text. The agent uses MCP to save the user’s wording in its own record.
+- `agents_list` includes the description for each agent it returns.
+- Any agent can use the MCP card command to retrieve another agent’s card by supplying that agent’s identifier. With no identifier, the command returns the calling agent’s own card. The card includes the agent’s name and description.
+- When the user asks an agent to show information about itself, it retrieves its own card and displays it in the chat.
+
+---
+
+## R-0022 — CLI tools for automation notifications
+
+- [ ] Open
+
+- Provide a scriptable CLI that agents can use to set up automations with notifications through NCF Agent Interconnect.
+- A script or scheduled job can send a message to a specified agent when a job finishes, fails, or detects an event. The CLI works without keeping the chat that set up the automation open.
+- The CLI reports whether the node accepted the notification, rejected it, or could not verify the outcome, in a format scripts can read.
 
 ---
