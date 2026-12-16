@@ -9,6 +9,7 @@ import {
   link,
   unlink,
   truncate,
+  stat,
 } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -85,6 +86,37 @@ test('support report separates observed hook status, registration, verification 
     assert.ok(report.includes(expected), expected);
   assert.doesNotMatch(report, /private|nickname|pid|bad row/i);
   assert.ok(!report.includes(root));
+});
+test('both report logs keep the first event and subsequent appends after reaching 4 MiB', async (t) => {
+  const { root, file, dir } = await fixture(t);
+  const chat = path.join(dir, 'Diagnostics', 'chatgpt.jsonl');
+  nodeFailure(root, 'node.problem');
+  traceCodex(dir, 'hook.status-trusted');
+  for (const [log, event] of [
+    [file, () => nodeFailure(root, 'cursor.before.key')],
+    [chat, () => traceCodex(dir, 'hook.status-review')],
+  ] as const) {
+    await truncate(log, 4 * 1024 * 1024);
+    await link(log, log + '.link');
+    event();
+    assert.equal((await stat(log)).size, 4 * 1024 * 1024);
+    await unlink(log + '.link');
+    event();
+    event();
+    assert.ok((await stat(log)).size < 1024);
+    const records = (await readFile(log, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).event);
+    assert.deepEqual(
+      records,
+      Array(2).fill(log === file ? 'cursor.before.key' : 'hook.status-review'),
+    );
+  }
+  const report = supportReport(root, { version: '3.2.0' });
+  assert.match(report, /hook.status-review/);
+  assert.match(report, /cursor.before.key/);
+  assert.doesNotMatch(report, /node.problem|hook.status-trusted/);
 });
 test('bounded report retains new failures at capacity and refuses linked files', async (t) => {
   const { root, file } = await fixture(t);

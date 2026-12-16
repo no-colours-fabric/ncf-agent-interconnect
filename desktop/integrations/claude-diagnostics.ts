@@ -152,7 +152,16 @@ function writeIntegrationTrace(
       return;
     if (file.size >= BigInt(limit)) {
       if (logName === 'claude-code.jsonl') return;
-      ftruncateSync(fd, 0);
+      // Windows append handles cannot truncate. Keep atomic append for every writer
+      // and resize only through a separate handle to the same verified file.
+      const resize = openSync(filename, constants.O_RDWR | noFollow);
+      try {
+        const target = fstatSync(resize, { bigint: true });
+        if (!regularFile(target) || !sameFile(file, target)) return;
+        if (target.size >= BigInt(limit)) ftruncateSync(resize, 0);
+      } finally {
+        closeSync(resize);
+      }
     }
     const safe: Record<string, string | number> = {};
     if (code) safe.code = diagnosticCode(code);
