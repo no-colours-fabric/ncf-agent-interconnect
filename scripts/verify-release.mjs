@@ -282,11 +282,11 @@ try {
   };
   assert.equal(aionInstructions.configuration, cursorInstructions.configuration);
   assert.equal(aionInstructions.managedFiles, undefined);
-  assert.deepEqual(cursorInstructions.managedFiles.map(file => file.id).sort(), ['cursor-plugin-hooks', 'cursor-plugin-manifest']);
+  assert.deepEqual(cursorInstructions.managedFiles.map(file => file.id).sort(), ['cursor-user-hooks']);
   assert.equal(cursorConfig.command, process.execPath);
   assert.deepEqual(cursorConfig.args, [cursorBridge, '--node-file', cursorNodeFile]);
   assert.deepEqual(cursorConfig.env, expectedCursorEnvironment);
-  const hookConfiguration = JSON.parse(cursorInstructions.managedFiles.find(file => file.id === 'cursor-plugin-hooks').content);
+  const hookConfiguration = JSON.parse(cursorInstructions.managedFiles.find(file => file.id === 'cursor-user-hooks').content);
   assert.deepEqual(Object.keys(hookConfiguration.hooks).sort(), ['beforeMCPExecution', 'beforeSubmitPrompt', 'postToolUse', 'preToolUse', 'sessionEnd', 'stop']);
   assert.ok(hookConfiguration.hooks.stop[0].command.includes(cursorHook));
   const coldEnvironment = { ...process.env, ...cursorConfig.env };

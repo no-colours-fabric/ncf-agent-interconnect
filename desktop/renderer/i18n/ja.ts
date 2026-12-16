@@ -79,7 +79,7 @@ export const ja: Messages = {
   mcpSetup_opencodeTitle: 'OpenCodeを設定',
   mcpSetup_codexTitle: 'ChatGPTを設定',
   mcpSetup_cursorDescription:
-    'CursorをNCF Agent Interconnectに接続します。「適用」を実行すると、MCP接続が追加され、同梱のリアクティブプラグインが自動的にインストールされます。',
+    '「適用」をクリックすると、Cursor が NCF Agent Interconnect に接続され、ユーザー設定でメッセージの配信が設定されます。',
   mcpSetup_opencodeDescription:
     'OpenCode v1をNCF Agent Interconnectに接続します。接続設定を追加し、付属の連携機能を有効にします。OpenCode v2はサポートされていません。',
   mcpSetup_codexDescription:

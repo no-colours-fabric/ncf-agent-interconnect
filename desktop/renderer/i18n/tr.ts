@@ -79,7 +79,7 @@ export const tr: Messages = {
   mcpSetup_opencodeTitle: 'OpenCode uygulamasını yapılandır',
   mcpSetup_codexTitle: 'ChatGPT uygulamasını yapılandır',
   mcpSetup_cursorDescription:
-    'Cursor uygulamasını NCF Agent Interconnect sistemine bağlayın. Uygula işlemi MCP bağlantısını ekler ve birlikte gelen reaktif eklentiyi otomatik olarak kurar.',
+    'Cursor uygulamasını NCF Agent Interconnect ile bağlamak ve kullanıcı ayarlarında ileti teslimini yapılandırmak için “Uygula” düğmesine basın.',
   mcpSetup_opencodeDescription:
     'OpenCode v1 uygulamasını NCF Agent Interconnect sistemine bağlayın. Bağlantı ayarları eklenecek ve paketle gelen entegrasyon etkinleştirilecektir. OpenCode v2 desteklenmez.',
   mcpSetup_codexDescription:

@@ -59,7 +59,7 @@ test('Cursor plugin commands use the installed Electron runtime on macOS and Win
     platform: 'win32',
   });
   const windowsHooks = JSON.parse(
-    windows.managedFiles!.find((file) => file.id === 'cursor-plugin-hooks')!.content,
+    windows.managedFiles!.find((file) => file.id === 'cursor-user-hooks')!.content,
   );
   assert.match(windowsHooks.hooks.stop[0].command, /^& \{ \$env:ELECTRON_RUN_AS_NODE='1'; /);
   assert.match(windowsHooks.hooks.stop[0].command, /\$input \| & /);
@@ -81,7 +81,7 @@ test('Cursor plugin commands use the installed Electron runtime on macOS and Win
     platform: 'darwin',
   });
   const macHooks = JSON.parse(
-    mac.managedFiles!.find((file) => file.id === 'cursor-plugin-hooks')!.content,
+    mac.managedFiles!.find((file) => file.id === 'cursor-user-hooks')!.content,
   );
   const contextualTool = new RegExp(macHooks.hooks.preToolUse[0].matcher);
   assert.ok(contextualTool.test('MCP:ncf_agent_interconnect_agent_connect'));
@@ -124,7 +124,7 @@ test(
       platform: 'win32',
     });
     const hooks = JSON.parse(
-      setup.managedFiles!.find((file) => file.id === 'cursor-plugin-hooks')!.content,
+      setup.managedFiles!.find((file) => file.id === 'cursor-user-hooks')!.content,
     );
     const command = hooks.hooks.stop[0].command as string;
     const payload = '{"text":"Unicode Привет 漢字"}';
@@ -403,9 +403,9 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
   const configuration = JSON.parse(setup.configuration);
   assert.equal(configuration.mcpServers.ncf_agent_interconnect.command, process.execPath);
   assert.equal(configuration.mcpServers.ncf_agent_interconnect.env.ELECTRON_RUN_AS_NODE, '1');
-  assert.equal(setup.managedFiles?.length, 2);
+  assert.equal(setup.managedFiles?.length, 1);
   assert.equal(
-    JSON.parse(setup.managedFiles!.find((file) => file.id === 'cursor-plugin-hooks')!.content).hooks
+    JSON.parse(setup.managedFiles!.find((file) => file.id === 'cursor-user-hooks')!.content).hooks
       .stop[0].loop_limit,
     null,
   );

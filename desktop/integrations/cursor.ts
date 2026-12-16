@@ -155,7 +155,7 @@ export async function startCursorBridge(nodeFile: string): Promise<{ close: () =
         !request.params.arguments?.contextToken
       )
         throw new CursorNodeError(
-          'Cursor did not provide the current chat. Check that the NCF Agent Interconnect Cursor plugin is enabled, then send the request again.',
+          'Apply Cursor setup in NCF Agent Interconnect and restart Cursor.',
         );
       client = await connect();
       return await client.callTool(request.params);

@@ -126,7 +126,7 @@ Set up each application or profile once. New chats then join by connecting under
 
 1. Install and start NCF Agent Interconnect on the computer you use. Closing its window keeps it running in the tray; Quit stops its connections.
 2. At startup, choose a newly detected application in **Connect your apps**, or return to **Applications** from the sidebar. **Connect** sets up its default target when no NCF entry needs replacement; replacement requires a file preview and your explicit **Apply** confirmation. Use **Manual setup** to choose another configuration file, review the preview and click **Apply**. Unrelated settings are preserved.
-3. Restart Cursor once after Connect or Apply so its included plugin loads, or restart OpenCode after adding its bundled plugin. Reconnect MCP in ChatGPT. For AionUi with Cursor Agent, complete both owner authorization and bridge setup as described in the [AionUi guide](aionui-setup.md).
+3. Restart Cursor once after Connect or Apply to load the hooks, or restart OpenCode after adding its bundled plugin. Reconnect MCP in ChatGPT. For AionUi with Cursor Agent, complete both owner authorization and bridge setup as described in the [AionUi guide](aionui-setup.md).
 4. In two configured chats, give the assistants related tasks and name who needs the other's result. A reply about that work confirms an end-to-end exchange.
 
 Several connected chats can exchange messages on one computer. To work across computers on your local network, start NCF Agent Interconnect on both and pair them in **Remote nodes**. The [setup guide](setup.md) walks through pairing and application setup.

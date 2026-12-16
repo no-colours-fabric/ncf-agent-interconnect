@@ -22,7 +22,11 @@ import type {
   OpenCodeV2SetupAvailability,
 } from '../shared/mcp-setup.js';
 import { mcpSetupClients, openCodeAllowedTools } from '../shared/mcp-setup.js';
-import { codexMcpConfigurationMatches, editMcpConfiguration } from './mcp-setup-editors.js';
+import {
+  codexMcpConfigurationMatches,
+  editMcpConfiguration,
+  editCursorHooks,
+} from './mcp-setup-editors.js';
 import {
   editOpenCodeV2Configuration,
   hasOpenCodeV2ToolPermissions,
@@ -161,7 +165,53 @@ export class McpSetupService {
   }
 
   private cursorPermissionRequired(instructions: McpInstructions): boolean {
-    return (instructions.managedFiles ?? []).some((file) => file.id === 'cursor-plugin-manifest');
+    return (instructions.managedFiles ?? []).some(
+      (file) => file.id === 'cursor-user-hooks' || file.id === 'cursor-plugin-manifest',
+    );
+  }
+
+  private async cursorHooks(managed: { path: string; content: string; id: string }) {
+    const files: PreparedFile[] = [];
+    let requiresReplacement = false;
+    const user = await this.canonicalPath(managed.path);
+    const legacy = await this.canonicalPath(
+      path.join(
+        this.home,
+        '.cursor',
+        'plugins',
+        'local',
+        'ncf-agent-interconnect',
+        'hooks',
+        'hooks.json',
+      ),
+    );
+    for (const filename of [legacy, user]) {
+      if (filename === legacy && legacy === user)
+        throw new SetupError('Conflicting Cursor hooks paths');
+      const source = await this.readSource(filename);
+      const migrate = filename === legacy;
+      if (migrate && !source.exists) continue;
+      let edit;
+      try {
+        edit = editCursorHooks(source.content, managed.content, migrate);
+      } catch (error) {
+        throw new SetupError((error as Error).message);
+      }
+      const changed = edit.content !== source.content;
+      if (Buffer.byteLength(edit.content) > maxBytes)
+        throw new SetupError('The configuration exceeds the 1 MiB setup limit');
+      if (migrate && !changed) continue;
+      requiresReplacement ||= edit.requiresReplacement;
+      files.push({
+        id: migrate ? 'cursor-legacy-hooks' : managed.id,
+        path: filename,
+        source,
+        content: edit.content,
+        changes: edit.changes,
+        backupPath: changed && source.exists ? filename + '.ncf-backup-' + randomUUID() : undefined,
+      });
+    }
+    return { files, requiresReplacement };
   }
 
   private async cursorPermission(): Promise<{
@@ -339,6 +389,16 @@ export class McpSetupService {
       if (state === 'configured' && cursorPermission?.status.state === 'pending')
         state = 'not-configured';
       for (const managed of managedFiles) {
+        if (client === 'cursor' && managed.id === 'cursor-user-hooks') {
+          const hooks = await this.cursorHooks(managed);
+          if (hooks.requiresReplacement) state = 'needs-update';
+          else if (
+            state === 'configured' &&
+            hooks.files.some((f) => f.content !== f.source.content)
+          )
+            state = 'not-configured';
+          continue;
+        }
         const installed = await this.readSource(await this.canonicalPath(managed.path));
         if (!installed.exists && state === 'configured') state = 'not-configured';
         else if (installed.exists && installed.content !== managed.content) state = 'needs-update';
@@ -445,7 +505,20 @@ export class McpSetupService {
         ? await this.cursorPermission()
         : undefined;
     if (cursorPermission?.file) files.push(cursorPermission.file);
+    let requiresReplacement = edit.requiresReplacement;
     for (const managed of this.managedFiles(instructions)) {
+      if (client === 'cursor' && managed.id === 'cursor-user-hooks') {
+        const hooks = await this.cursorHooks(managed);
+        for (const file of hooks.files) {
+          if (files.some((f) => f.path === file.path))
+            throw new SetupError(
+              'The selected configuration conflicts with the managed integration',
+            );
+          files.push(file);
+        }
+        requiresReplacement ||= hooks.requiresReplacement;
+        continue;
+      }
       const managedPath = await this.canonicalPath(managed.path);
       if (files.some((file) => file.path === managedPath))
         throw new SetupError('The selected configuration conflicts with the managed integration');
@@ -468,7 +541,7 @@ export class McpSetupService {
       client,
       planId,
       expiresAt: new Date(expires).toISOString(),
-      requiresReplacement: edit.requiresReplacement,
+      requiresReplacement,
       files: files.map((file) => ({
         id: file.id,
         path: file.path,

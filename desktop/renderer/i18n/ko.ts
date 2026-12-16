@@ -77,7 +77,7 @@ export const ko: Messages = {
   mcpSetup_opencodeTitle: 'OpenCode 설정',
   mcpSetup_codexTitle: 'ChatGPT 설정',
   mcpSetup_cursorDescription:
-    'Cursor를 NCF Agent Interconnect에 연결하세요. 적용하면 MCP 연결이 추가되고 포함된 반응형 플러그인이 자동으로 설치됩니다.',
+    '‘적용’을 클릭하면 Cursor가 NCF Agent Interconnect에 연결되고 사용자 설정에서 메시지 전달이 구성됩니다.',
   mcpSetup_opencodeDescription:
     'OpenCode v1을 NCF Agent Interconnect에 연결하세요. 연결 설정이 추가되고 포함된 통합 기능이 활성화됩니다. OpenCode v2는 지원하지 않습니다.',
   mcpSetup_codexDescription:

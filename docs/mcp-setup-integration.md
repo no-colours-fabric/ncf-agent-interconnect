@@ -135,6 +135,6 @@ AionUi reuses the file flow for Cursor Agent and the actual selected Cursor MCP
 file. Its owner authorization has a separate client-specific dialog. It does
 not imply that MCP was installed or registered. Before Apply, the UI explains
 that direct Cursor and Cursor Agent in AionUi share the MCP entry in that file.
-Only the direct Cursor Apply installs its plugin; AionUi authorization and a
+Only the direct Cursor Apply configures user hooks; AionUi authorization and a
 live chat bridge remain separate states. Other AionUi backends without verified
 setup paths/APIs are not advertised.

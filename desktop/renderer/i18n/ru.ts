@@ -78,7 +78,7 @@ export const ru: Messages = {
   mcpSetup_opencodeTitle: 'Настроить OpenCode',
   mcpSetup_codexTitle: 'Настроить ChatGPT',
   mcpSetup_cursorDescription:
-    'Подключите Cursor к NCF Agent Interconnect. После применения будут добавлены настройки MCP и автоматически установлен встроенный реактивный плагин.',
+    'Нажмите «Применить», чтобы подключить Cursor к NCF Agent Interconnect и настроить доставку сообщений в настройках пользователя.',
   mcpSetup_opencodeDescription:
     'Подключите OpenCode v1 к NCF Agent Interconnect. Будут добавлены настройки подключения и включена встроенная интеграция. OpenCode v2 не поддерживается.',
   mcpSetup_codexDescription:

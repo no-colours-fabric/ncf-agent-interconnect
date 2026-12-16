@@ -77,7 +77,7 @@ export const en: Messages = {
   mcpSetup_opencodeTitle: 'Configure OpenCode',
   mcpSetup_codexTitle: 'Configure ChatGPT',
   mcpSetup_cursorDescription:
-    'Connect Cursor to NCF Agent Interconnect. Apply adds the MCP connection and installs the included reactive plugin automatically.',
+    'Apply connects Cursor to NCF Agent Interconnect and configures message delivery in your user settings.',
   mcpSetup_opencodeDescription:
     'Connect OpenCode v1 to NCF Agent Interconnect. We will add the connection settings and enable the included integration. OpenCode v2 is not supported.',
   mcpSetup_codexDescription:

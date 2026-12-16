@@ -60,7 +60,7 @@ export function mcpInstructions(
     return {
       client,
       location: 'Cursor Agent global MCP configuration',
-      text: 'Apply configures the shared adaptive Cursor connection. The same MCP entry supports Cursor Agent in AionUi and direct Cursor; direct Cursor setup separately installs its reactive plugin.',
+      text: 'Apply configures the shared adaptive Cursor connection. The same MCP entry supports Cursor Agent in AionUi and direct Cursor; direct Cursor setup separately configures user hooks.',
       configuration: aionConfiguration,
       testPrompt,
     };
@@ -134,7 +134,7 @@ export function mcpInstructions(
   return {
     client: 'cursor',
     location: 'Global Cursor MCP settings — ~/.cursor/mcp.json',
-    text: 'Apply configures MCP and installs the included Cursor plugin. Restart Cursor once. The plugin binds the exact chat automatically and keeps open chats reactive. After restarting Cursor, any message sent in a previously connected chat restores its delivery wait.',
+    text: 'Apply configures MCP and user hooks. Restart Cursor and send a message in the intended chat.',
     configuration:
       cursorIntegration?.configuration ??
       JSON.stringify(

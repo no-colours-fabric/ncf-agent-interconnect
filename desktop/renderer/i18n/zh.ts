@@ -75,7 +75,7 @@ export const zh: Messages = {
   mcpSetup_opencodeTitle: '配置 OpenCode',
   mcpSetup_codexTitle: '配置 ChatGPT',
   mcpSetup_cursorDescription:
-    '将 Cursor 连接到 NCF Agent Interconnect。应用设置后会添加 MCP 连接，并自动安装内置的响应式插件。',
+    '点击“应用”将 Cursor 连接到 NCF Agent Interconnect，并在用户设置中配置消息投递。',
   mcpSetup_opencodeDescription:
     '将 OpenCode v1 连接到 NCF Agent Interconnect。将添加连接设置并启用随附的集成功能。不支持 OpenCode v2。',
   mcpSetup_codexDescription:

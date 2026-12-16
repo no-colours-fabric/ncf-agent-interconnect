@@ -80,7 +80,7 @@ export const kk: Messages = {
   mcpSetup_opencodeTitle: 'OpenCode баптау',
   mcpSetup_codexTitle: 'ChatGPT баптау',
   mcpSetup_cursorDescription:
-    'Cursor қолданбасын NCF Agent Interconnect жүйесіне қосыңыз. «Қолдану» басылғанда MCP қосылымы қосылып, жинақтағы реактивті плагин автоматты түрде орнатылады.',
+    'Cursor қолданбасын NCF Agent Interconnect қызметіне қосып, пайдаланушы параметрлерінде хабарларды жеткізуді реттеу үшін «Қолдану» түймесін басыңыз.',
   mcpSetup_opencodeDescription:
     'OpenCode v1 қолданбасын NCF Agent Interconnect жүйесіне қосыңыз. Қосылу баптаулары қосылып, жинақтағы интеграция іске қосылады. OpenCode v2 нұсқасына қолдау көрсетілмейді.',
   mcpSetup_codexDescription:
