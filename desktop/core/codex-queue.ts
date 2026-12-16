@@ -157,7 +157,11 @@ export class CodexRpcRejection extends Error {
 
 type RpcRequest = (method: string, params: object, signal: AbortSignal) => ReturnType<QueueCall>;
 
-async function initializeRpc(connection: RpcConnection, signal: AbortSignal): Promise<RpcRequest> {
+async function initializeRpc(
+  connection: RpcConnection,
+  signal: AbortSignal,
+  initialized?: (info: Record<string, unknown>) => void,
+): Promise<RpcRequest> {
   let requestId = 0;
   const pending = new Map<number, (reply: Record<string, unknown>) => void>();
   connection.receive((frame) => {
@@ -195,7 +199,7 @@ async function initializeRpc(connection: RpcConnection, signal: AbortSignal): Pr
         reject(error);
       }
     });
-  await call(
+  const info = await call(
     'initialize',
     {
       clientInfo: { name: 'ncf_agent_interconnect', title: 'NCF Agent Interconnect', version: '1' },
@@ -204,6 +208,7 @@ async function initializeRpc(connection: RpcConnection, signal: AbortSignal): Pr
     signal,
   );
   connection.send(JSON.stringify({ method: 'initialized' }));
+  initialized?.(info);
   return call;
 }
 
@@ -211,8 +216,9 @@ async function exchange<T>(
   signal: AbortSignal,
   connection: RpcConnection,
   operation: (call: QueueCall) => Promise<T>,
+  initialized?: (info: Record<string, unknown>) => void,
 ): Promise<T> {
-  const call = await initializeRpc(connection, signal);
+  const call = await initializeRpc(connection, signal, initialized);
   return operation((method, params) => call(method, params, signal));
 }
 
@@ -513,8 +519,19 @@ const sharedAppServerSession: QueueSession = async (profile, stopped, operation)
   withSharedServer(await codexQueueHome(profile.socket), stopped, operation);
 
 export async function verifyMacServer(home: string, endpoint: string) {
-  // The initialize exchange exercises the actual protocol without reading a chat.
-  await withSharedServer(home, AbortSignal.timeout(operationTimeout), async () => {}, endpoint);
+  // An unknown version is not a protocol failure. Only a known build can trigger a refresh.
+  let version: string | undefined;
+  await withSharedServer(
+    home,
+    AbortSignal.timeout(operationTimeout),
+    async () => {},
+    endpoint,
+    (info) => {
+      if (info.codexHome === home && typeof info.userAgent === 'string')
+        version = /^[^/\s]+\/(\d+\.\d+\.\d+(?:[-+][.a-zA-Z0-9-]+)?)\s/.exec(info.userAgent)?.[1];
+    },
+  );
+  return version;
 }
 
 async function selectedMacControlSocket(home: string) {
@@ -547,6 +564,7 @@ async function withSharedServer<T>(
   stopped: AbortSignal,
   operation: (call: QueueCall) => Promise<T>,
   verifiedEndpoint?: string,
+  initialized?: (info: Record<string, unknown>) => void,
 ): Promise<T> {
   const endpoint =
     verifiedEndpoint ??
@@ -586,6 +604,7 @@ async function withSharedServer<T>(
         fail: disconnected,
       },
       operation,
+      initialized,
     );
   } finally {
     ws.terminate();
@@ -676,6 +695,7 @@ export class CodexQueueAdapter implements AgentAdapter {
   private failedCheck?: CodexConnectFailure;
   private transcript?: string;
   private sharedOwner = false;
+  private ownerObservation = 0;
   private launchGeneration = 0;
   private lastWokenMessage?: string;
   private watcher?: FSWatcher;
@@ -747,7 +767,8 @@ export class CodexQueueAdapter implements AgentAdapter {
     return job.finally(() => this.jobs.delete(job));
   }
 
-  private async verifyThread(call: QueueCall) {
+  private async verifyThread(call: QueueCall, shared: boolean) {
+    const observation = ++this.ownerObservation;
     const threadId = this.profile.threadId;
     if (!threadId) throw new Error('The saved Codex chat is missing');
     let result;
@@ -766,14 +787,24 @@ export class CodexQueueAdapter implements AgentAdapter {
       | undefined;
     if (thread?.id !== threadId) throw new CodexConnectFailure('chat', 'different');
     if (thread.ephemeral !== false) throw new CodexConnectFailure('chat', 'ephemeral');
-    return { id: threadId, path: thread.path, state: thread.status?.type };
+    const state = thread.status?.type;
+    const live = shared && (state === 'active' || state === 'idle');
+    if (
+      observation === this.ownerObservation &&
+      !this.controller.signal.aborted &&
+      live !== this.sharedOwner
+    ) {
+      this.sharedOwner = live;
+      if (this.state === 'ready') this.changed();
+    }
+    return { id: threadId, path: thread.path, state };
   }
 
   async hasExactChat(): Promise<boolean> {
-    return this.run(async (call) => {
+    return this.run(async (call, shared) => {
       let thread;
       try {
-        thread = await this.verifyThread(call);
+        thread = await this.verifyThread(call, shared);
       } catch (error) {
         if (error instanceof CodexConnectFailure && error.reason === 'missing') return false;
         throw error;
@@ -834,7 +865,7 @@ export class CodexQueueAdapter implements AgentAdapter {
   }
 
   async start(): Promise<void> {
-    if (process.platform !== 'win32') return this.check();
+    if (process.platform !== 'win32' && process.platform !== 'darwin') return this.check();
     if (this.controller.signal.aborted) return;
     if (this.checking) return this.checking;
     const checking = this.check();
@@ -851,7 +882,7 @@ export class CodexQueueAdapter implements AgentAdapter {
   }
 
   private async check(): Promise<void> {
-    if (process.platform === 'win32') {
+    if (process.platform === 'win32' || process.platform === 'darwin') {
       await this.watchControlEndpoint();
       if (this.controller.signal.aborted) return;
     }
@@ -859,7 +890,7 @@ export class CodexQueueAdapter implements AgentAdapter {
     try {
       await this.run(async (call, shared) => {
         stage = 'chat';
-        const thread = await this.verifyThread(call);
+        const thread = await this.verifyThread(call, shared);
         stage = 'queue';
         const response = await call('thread/queue/list', { threadId: thread.id, limit: 1 });
         if (!Array.isArray(response.data)) throw new Error('Codex did not confirm queue support');
@@ -867,7 +898,6 @@ export class CodexQueueAdapter implements AgentAdapter {
         await this.projectionPage(call, thread.id);
         stage = 'transcript';
         this.transcript = await this.resolveTranscript(this.profile, thread.id, thread.path);
-        this.sharedOwner = shared && (thread.state === 'active' || thread.state === 'idle');
       });
       if (this.controller.signal.aborted) return;
       this.failedCheck = undefined;
@@ -888,8 +918,9 @@ export class CodexQueueAdapter implements AgentAdapter {
   }
 
   private scheduleRecovery(delay?: number): void {
-    if (process.platform !== 'win32' || this.controller.signal.aborted) return;
+    if (this.controller.signal.aborted) return;
     if (delay === undefined) {
+      if (process.platform !== 'win32' && process.platform !== 'darwin') return;
       // A short, bounded reconnect burst covers startup readiness races. After
       // that, only a change to this profile's control endpoint can trigger it.
       const backoff = [250, 1000, 3000];
@@ -906,7 +937,7 @@ export class CodexQueueAdapter implements AgentAdapter {
   }
 
   private async watchControlEndpoint(): Promise<void> {
-    if (process.platform !== 'win32' || this.controller.signal.aborted) return;
+    if (this.controller.signal.aborted || !this.profile.socket) return;
     try {
       const home = await codexQueueHome(this.profile.socket);
       if (this.controller.signal.aborted) return;
@@ -985,6 +1016,17 @@ export class CodexQueueAdapter implements AgentAdapter {
 
   desktopLaunched(): void {
     this.launchGeneration++;
+    if (process.platform === 'darwin' && this.profile.socket && !this.controller.signal.aborted) {
+      // The GUI can change servers while the node and the binding remain alive.
+      if (this.state === 'error') void this.start();
+      else if (this.state === 'ready') {
+        const refresh = this.run(async (call, shared) => {
+          await this.verifyThread(call, shared);
+        }).catch(() => {});
+        this.jobs.add(refresh);
+        void refresh.finally(() => this.jobs.delete(refresh));
+      }
+    }
     this.lastWokenMessage = undefined;
     for (const projection of this.projections.values()) projection.wakePending = 'launch';
     this.scheduleProjection(0);
@@ -1023,7 +1065,7 @@ export class CodexQueueAdapter implements AgentAdapter {
       this.projectionTimer = undefined;
       this.projecting = true;
       const job = this.run(async (call, shared) => {
-        const thread = await this.verifyThread(call);
+        const thread = await this.verifyThread(call, shared);
         if (thread.path !== this.transcript) {
           this.transcript = await this.resolveTranscript(this.profile, thread.id, thread.path);
           this.watcher?.close();
@@ -1096,14 +1138,14 @@ export class CodexQueueAdapter implements AgentAdapter {
         if (!current()) continue;
         const generation = this.launchGeneration;
         if (shared) {
-          if ((await this.verifyThread(call)).state !== 'notLoaded' || !current()) return;
+          if ((await this.verifyThread(call, shared)).state !== 'notLoaded' || !current()) return;
           await call('thread/resume', { threadId, excludeTurns: true });
           // Some owners resume to idle while leaving the original submission queued.
           // Start only that same row; the owner atomically claims its queue ID.
           if (
             typeof row.id === 'string' &&
             row.id &&
-            (await this.verifyThread(call)).state === 'idle' &&
+            (await this.verifyThread(call, shared)).state === 'idle' &&
             current()
           ) {
             const head = await call('thread/queue/list', { threadId, limit: 1 });
@@ -1153,7 +1195,7 @@ export class CodexQueueAdapter implements AgentAdapter {
     let submitting = false;
     try {
       return await this.run(async (call, shared) => {
-        const thread = await this.verifyThread(call);
+        const thread = await this.verifyThread(call, shared);
         const threadId = thread.id;
         const turn =
           shared && !input.systemEvent && (thread.state === 'active' || thread.state === 'idle')

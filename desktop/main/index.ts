@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { mkdir, copyFile, appendFile } from 'node:fs/promises';
 import { z } from 'zod';
+import { traceCodex } from '../integrations/claude-diagnostics.js';
 import { NodeService } from '../core/service.js';
 import { inspectCodexSendHook } from '../core/codex-queue.js';
 import { chatgptHookSettingsUrl } from '../shared/mcp-setup.js';
@@ -234,12 +235,6 @@ else {
           window?.webContents.send('interconnect:change');
         });
       });
-      if (process.platform === 'darwin' && !alternateUserData) {
-        const stopWatching = watchMacChatLaunches(app.getAppPath(), () =>
-          service?.desktopChatGptLaunched(),
-        );
-        app.once('before-quit', stopWatching);
-      }
       await startup.start(
         () => (opening = service!.open()),
         () => {
@@ -377,6 +372,16 @@ function setupIpc(): void {
     () => service,
     () => quitting,
   );
+  let refreshProfile: (() => Promise<boolean>) | undefined;
+  const refreshDelivery = async () => {
+    if (quitting || !refreshProfile) return;
+    const diagnostics = path.join(userData, 'Integrations');
+    try {
+      if (await refreshProfile()) traceCodex(diagnostics, 'desktop.refresh-requested');
+    } catch {
+      traceCodex(diagnostics, 'desktop.refresh-failed');
+    }
+  };
   const mcpSetup = createMcpSetupHandler({
     runningCodexConfiguration,
     codexSendHookStatus: (configuration) =>
@@ -385,8 +390,15 @@ function setupIpc(): void {
       !app.isPackaged || alternateUserData
         ? undefined
         : process.platform === 'darwin'
-          ? (selected) =>
-              createMacSessionDelivery(userData, selected, createMacDeliveryHost(app.getAppPath()))
+          ? (selected) => {
+              const delivery = createMacSessionDelivery(
+                userData,
+                selected,
+                createMacDeliveryHost(app.getAppPath()),
+              );
+              refreshProfile = delivery.refresh;
+              return delivery;
+            }
           : process.platform === 'win32'
             ? (selected) => {
                 const handler = import('./desktop-session-delivery-windows.js').then((native) =>
@@ -431,6 +443,15 @@ function setupIpc(): void {
       dialog,
     },
   });
+  if (process.platform === 'darwin' && !alternateUserData) {
+    const stopWatching = watchMacChatLaunches(app.getAppPath(), () => {
+      void refreshDelivery().then(() => {
+        if (!quitting) service?.desktopChatGptLaunched();
+      });
+    });
+    app.once('before-quit', stopWatching);
+    void refreshDelivery();
+  }
   const discoveryFiles = createNativeDiscoveryFiles();
   const applicationDiscovery = createApplicationDiscoveryHandler({
     files: discoveryFiles,
@@ -450,6 +471,7 @@ function setupIpc(): void {
             })
           : undefined,
     onChatgptInstallationsChanged: () => {
+      void refreshDelivery();
       if (!quitting && window && !window.isDestroyed())
         window.webContents.send('interconnect:application-discovery-change');
     },

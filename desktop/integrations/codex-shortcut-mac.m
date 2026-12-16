@@ -35,7 +35,7 @@ static BOOL sameProcessIdentity(const struct proc_bsdinfo *before, const struct 
         before->pbi_start_tvusec == after->pbi_start_tvusec;
 }
 
-static BOOL deliveryLaunchMatches(pid_t pid, const char *profile, const char *marker) {
+static BOOL deliveryLaunchMatches(pid_t pid, const char *profile, const char *marker, NSString *package) {
     int mib[] = {CTL_KERN, KERN_PROCARGS2, pid};
     NSMutableData *buffer = [NSMutableData dataWithLength:1024 * 1024];
     size_t size = buffer.length;
@@ -51,6 +51,7 @@ static BOOL deliveryLaunchMatches(pid_t pid, const char *profile, const char *ma
     for (int i = 0; i < argc; ++i) {
         const char *zero = memchr(cursor, 0, end - cursor);
         if (!zero || (i == 1 && strcmp(cursor, "app-server") != 0)) return NO;
+        if (i == 0 && package && ![@(cursor) hasPrefix:package]) return NO;
         cursor = zero + 1;
     }
     BOOL homeFound = NO, markerFound = NO;
@@ -72,7 +73,7 @@ static BOOL deliveryLaunchMatches(pid_t pid, const char *profile, const char *ma
 }
 
 // Match the actual listening peer to the launchd job, signed package and selected profile.
-static int verifyProfileListener(const char *pidText, const char *app, const char *profile, const char *marker, const char *socketPath) {
+static int verifyProfileListener(const char *pidText, const char *app, const char *profile, const char *marker, const char *socketPath, const char *refresh) {
     char *end = NULL;
     long number = strtol(pidText, &end, 10);
     if (!end || *end || (number != 0 && number < 2) || number > INT_MAX) return 1;
@@ -87,10 +88,31 @@ static int verifyProfileListener(const char *pidText, const char *app, const cha
     close(fd);
     if (!matched) return 1;
     struct proc_bsdinfo before, after;
+    if (refresh) {
+        // The updater can unlink the old executable. Match the original launch arguments,
+        // launchd PID, private socket peer and per-job marker even after the path disappears.
+        if (strcmp(app, "/Applications/ChatGPT.app") && strcmp(app, "/Applications/Codex.app")) return 1;
+        NSString *package = [@(app) stringByAppendingString:@"/Contents/Resources/codex-cli/"];
+        if (!number || proc_pidinfo(peer, PROC_PIDTBSDINFO, 0, &before, sizeof before) != sizeof before ||
+            before.pbi_ppid != 1 || before.pbi_uid != getuid() || before.pbi_ruid != getuid() ||
+            !deliveryLaunchMatches(peer, profile, marker, package)) return 1;
+        NSString *start = [NSString stringWithFormat:@"%llu:%llu", before.pbi_start_tvsec, before.pbi_start_tvusec];
+        if (!strcmp(refresh,"inspect")) return puts(start.UTF8String) < 0;
+        if (![start isEqual:@(refresh)]) return 1;
+        // Only a server with a registered hangup handler can drain active turns safely.
+        struct kinfo_proc state = {0};
+        size_t size = sizeof state;
+        int mib[] = {CTL_KERN,KERN_PROC,KERN_PROC_PID,peer};
+        if (sysctl(mib,4,&state,&size,NULL,0) || size != sizeof state ||
+            !(state.kp_proc.p_sigcatch & sigmask(SIGHUP)) ||
+            proc_pidinfo(peer, PROC_PIDTBSDINFO, 0, &after, sizeof after) != sizeof after ||
+            !sameProcessIdentity(&before,&after)) return 1;
+        return kill(peer, SIGHUP) == 0 ? 0 : 1;
+    }
     char exe[PROC_PIDPATHINFO_MAXSIZE];
     if (proc_pidpath(peer, exe, sizeof exe) <= 0 || !verifiedDesktop(peer, exe, &before)) return 1;
     NSString *root = [@(app) stringByAppendingString:@"/Contents/Resources/codex-cli/"];
-    if (![@(exe) hasPrefix:root] || !deliveryLaunchMatches(peer, profile, marker)) return 1;
+    if (![@(exe) hasPrefix:root] || !deliveryLaunchMatches(peer, profile, marker, nil)) return 1;
     return verifiedDesktop(peer, exe, &after) && sameProcessIdentity(&before, &after) ? 0 : 1;
 }
 
@@ -114,7 +136,7 @@ static int verifyRegisteredListener(const char *home, const char *endpoint) {
         ![[NSUUID alloc] initWithUUIDString:marker] ||
         ![job[@"Label"] isEqual:[@"com.nocoloursfabric.chat-delivery." stringByAppendingString:marker]] ||
         ![args[5] isEqual:[dir stringByAppendingPathComponent:@"ncf-desktop.sock"]]) return 1;
-    return verifyProfileListener("0",desktop.fileSystemRepresentation,home,marker.UTF8String,endpoint);
+    return verifyProfileListener("0",desktop.fileSystemRepresentation,home,marker.UTF8String,endpoint,NULL);
 }
 
 static NSString *processStart(const struct proc_bsdinfo *info) {
@@ -134,7 +156,7 @@ static int deliveryProcess(int argc, const char *argv[]) {
             return stopping && kill(pid, 0) == -1 && errno == ESRCH ? 0 : 1;
         if (stopping && ![processStart(&before) isEqualToString:@(argv[6])]) return 0;
         if (!verifiedDesktop(pid, argv[3], &after) || !sameProcessIdentity(&before, &after) ||
-            !deliveryLaunchMatches(pid, argv[4], argv[5]))
+            !deliveryLaunchMatches(pid, argv[4], argv[5], nil))
             return stopping && kill(pid, 0) == -1 && errno == ESRCH ? 0 : 1;
         if (!stopping) {
             if (!verifiedDesktop(pid, argv[3], &after) || !sameProcessIdentity(&before, &after)) return 1;
@@ -415,8 +437,11 @@ int main(int argc, const char *argv[]) {
     if (argc == 4 && strcmp(argv[1], "--verify-registered-listener") == 0) {
         @autoreleasepool { return profileRoute(argv[2], argv[3]); }
     }
+    if (argc == 8 && strcmp(argv[1], "--refresh-profile-listener") == 0) {
+        @autoreleasepool { return verifyProfileListener(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]); }
+    }
     if (argc == 7 && strcmp(argv[1], "--verify-profile-listener") == 0) {
-        @autoreleasepool { return verifyProfileListener(argv[2], argv[3], argv[4], argv[5], argv[6]); }
+        @autoreleasepool { return verifyProfileListener(argv[2], argv[3], argv[4], argv[5], argv[6], NULL); }
     }
     if (argc == 2 && strcmp(argv[1], "--chatgpt-running") == 0) {
         @autoreleasepool {

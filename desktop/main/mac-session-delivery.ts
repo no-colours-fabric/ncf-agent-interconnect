@@ -7,6 +7,8 @@ import { z } from 'zod';
 import {
   jobRecord,
   startProfileJob,
+  refreshProfileJob,
+  verifyMacInstallation,
   stopProfileJob,
   type ProfileJob,
 } from './mac-profile-server.js';
@@ -47,6 +49,11 @@ export interface MacDeliveryHost {
     profile: string,
     previous?: ProfileJob,
   ): Promise<{ url: string; managed?: ManagedProcess; job?: ProfileJob }>;
+  refreshJob?(
+    job: ProfileJob,
+    url: string,
+    stillSelected: () => Promise<boolean>,
+  ): Promise<boolean>;
   stopJob?(job: ProfileJob): Promise<void>;
   stop(managed: ManagedProcess): Promise<void>;
 }
@@ -113,21 +120,15 @@ export function createMacDeliveryHost(appPath: string): MacDeliveryHost {
         )
           throw deliveryFailure('verifyProfile', 'DATABASE_LOCATION');
       });
-      await deliveryStep('verifyInstall', () =>
-        execute(
-          '/usr/bin/codesign',
-          [
-            '--verify',
-            '--strict',
-            '-R=anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',
-            install.desktop,
-          ],
-          { timeout: 20000 },
-        ),
-      );
+      await verifyMacInstallation(install.desktop);
       return deliveryStep('startServer', () =>
         startProfileJob(install.desktop, profile, helper, previous),
       );
+    },
+    async refreshJob(job, url, stillSelected) {
+      const install = await findMacCodex(true);
+      if (!install || (await macShortcutDirectory(job.profile)) !== job.profile) return false;
+      return refreshProfileJob(install.desktop, job, url, helper, stillSelected);
     },
     stopJob: (job) => deliveryStep('stopServer', () => stopProfileJob(job)),
     stop: (item) => deliveryStep('stopServer', () => stop(item)),
@@ -238,7 +239,27 @@ export function createMacSessionDelivery(
       await deliveryStep('saveSetting', () => atomicJson(file, { profile, url, managed, jobs }));
     return transition('enabled', profile, true);
   }
-  return (action: 'status' | 'enable' | 'disable', expected?: string) => {
+  function refresh() {
+    const check = tail.then(async () => {
+      const record = await receipt();
+      const job = record?.jobs?.find((item) => item.profile === record.profile);
+      if (!record || !job || !host.refreshJob || (await host.read()) !== record.url) return false;
+      return host.refreshJob(job, record.url, async () => {
+        const latest = await receipt();
+        return (
+          latest?.profile === job.profile &&
+          latest.url === record.url &&
+          latest.jobs?.some(
+            (item) => item.profile === job.profile && item.marker === job.marker,
+          ) === true &&
+          (await host.read()) === record.url
+        );
+      });
+    });
+    tail = check.catch(() => {});
+    return check;
+  }
+  const delivery = (action: 'status' | 'enable' | 'disable', expected?: string) => {
     const job = tail
       .then(() => handle(action, expected))
       .catch((error: unknown) => {
@@ -249,4 +270,5 @@ export function createMacSessionDelivery(
     tail = job.catch(() => {});
     return job;
   };
+  return Object.assign(delivery, { refresh });
 }

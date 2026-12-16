@@ -413,6 +413,9 @@ async function fixture(
       };
     },
     resumed,
+    activate: () => {
+      threadState = 'active';
+    },
     unload: () => {
       threadState = 'notLoaded';
     },
@@ -855,4 +858,19 @@ test('connect diagnostics identify the first unavailable native operation withou
       }
     });
   }
+});
+
+test('live delivery refreshes receiveActive when a saved chat loads after startup', async (t) => {
+  const f = await fixture(t, true);
+  f.unload();
+  await f.adapter.start();
+  assert.equal(f.adapter.status().capabilities.receiveActive, false);
+  f.activate();
+  assert.equal((await f.adapter.deliver(f.input)).state, 'queued');
+  assert.equal(f.steered.length, 1);
+  assert.equal(f.queued.length, 0);
+  assert.equal(f.adapter.status().capabilities.receiveActive, true);
+  f.unload();
+  assert.equal(await f.adapter.hasExactChat(), true);
+  assert.equal(f.adapter.status().capabilities.receiveActive, false);
 });
