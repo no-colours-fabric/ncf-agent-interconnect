@@ -1,6 +1,9 @@
-# NCF Agent Interconnect 3.1.2-alpha-2-20261216T121939
+# NCF Agent Interconnect 3.2.0-alpha-1-20261216T124335
 
-Local macOS test build for ChatGPT Desktop.
+Local macOS test build.
+
+- Reply-To stays the same for each agent name on a node. After a name transfer, replies go to the new chat. The same name on a different node has a separate address.
+- Replies using a new address no longer point to an individual message. Previously displayed message references still work.
 
 - On macOS, background chat delivery picks up an updated ChatGPT CLI automatically once running turns finish.
 - The active chat delivery status updates when a saved chat loads or changes its connection.
