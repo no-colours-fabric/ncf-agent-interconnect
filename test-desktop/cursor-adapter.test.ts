@@ -443,7 +443,7 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
   };
   const target = configuration.mcpServers.ncf_agent_interconnect;
   const realCommand = [target.command, ...target.args].join(' ');
-  const sendEvent = (chat: string, args: Record<string, unknown>, call = randomUUID()) => ({
+  const sendEvent = (chat: string, args: Record<string, unknown>, call: string = randomUUID()) => ({
     conversation_id: chat,
     tool_name: 'agent_send',
     tool_use_id: call,
@@ -451,20 +451,28 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
     mcp_server_name: 'user-ncf_agent_interconnect',
     command: realCommand,
   });
-  const finish = async (event: ReturnType<typeof sendEvent>) => {
+  // The Grok Build executor strips metadata from the returned MCP blocks.
+  const bridgeText = async (event: ReturnType<typeof sendEvent>) => {
     const reported = await client.callTool({
       name: 'agent_send',
       arguments: JSON.parse(event.tool_input),
     });
+    assert.equal(reported.isError, true);
+    return (reported.content as { text: string }[])[0].text;
+  };
+  const complete = async (event: ReturnType<typeof sendEvent>, text: string) => {
     const post = await runCursorHook(nodeFile, 'postToolUse', {
       conversation_id: event.conversation_id,
       tool_name: 'MCP:agent_send',
       tool_use_id: event.tool_use_id,
       tool_input: JSON.parse(event.tool_input),
-      tool_output: JSON.stringify({ content: reported.content, isError: reported.isError }),
+      tool_output: JSON.stringify({ content: [{ type: 'text', text }], isError: true }),
     });
-    const result = post.updated_mcp_tool_output as
+    return post.updated_mcp_tool_output as
       { content: { text: string }[]; isError: boolean } | undefined;
+  };
+  const finish = async (event: ReturnType<typeof sendEvent>) => {
+    const result = await complete(event, await bridgeText(event));
     return result && { isError: result.isError, data: JSON.parse(result.content[0].text) };
   };
   const prepare = (event: ReturnType<typeof sendEvent>) =>
@@ -529,6 +537,64 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
       })
     ).isError,
   );
+  const grok = (chat: string) => ({
+    ...sendEvent(
+      chat,
+      { ...direct, text: 'Grok alias' },
+      'call-' + randomUUID() + '\nfc_' + randomUUID() + '_0',
+    ),
+    mcp_server_name: 'ncf_agent_interconnect',
+    command: 'ncf_agent_interconnect',
+  });
+  const countAlias = (nickname: string) =>
+    service.store
+      .history(service.store.keyForNickname(nickname)!, 0, 200)
+      .messages.filter((m) => m.direction === 'out' && m.envelope.text === 'Grok alias').length;
+  const primary = grok(conversationId);
+  const other = grok(secondChat);
+  const plain = await bridgeText(primary);
+  for (const changed of [
+    { mcp_server_url: 'https://invalid.example' },
+    { url: 'https://invalid.example' },
+    { mcp_server_name: 'other' },
+    { command: 'other' },
+  ]) {
+    const call = { ...grok(conversationId), ...changed };
+    await prepare(call);
+    assert.equal(await finish(call), undefined);
+  }
+  await Promise.all([prepare(primary), prepare(other)]);
+  assert.equal(await complete(primary, plain), undefined);
+  const [wireA, wireB] = await Promise.all([bridgeText(primary), bridgeText(other)]);
+  assert.notEqual(wireA, wireB);
+  assert.equal((await complete(primary, plain + ' AAAAAAAAAAAAAAAA'))?.content[0].text, plain);
+  assert.equal(countAlias('Курсор'), 0);
+  assert.equal(countAlias('Cursor Two'), 0);
+  const acceptedB = await complete(other, wireB);
+  assert.equal(acceptedB?.isError, false);
+  assert.deepEqual(await complete(other, wireB), acceptedB);
+  assert.equal((await complete(primary, wireB))?.isError, true);
+  assert.equal(countAlias('Курсор'), 0);
+  const acceptedA = await complete(primary, wireA);
+  assert.equal(acceptedA?.isError, false);
+  for (const [result, nickname] of [
+    [acceptedA, 'Курсор'],
+    [acceptedB, 'Cursor Two'],
+  ] as const) {
+    const success = JSON.parse(result!.content[0].text);
+    assert.equal(success.accepted, true);
+    assert.equal(service.store.get(success.id, 'out')?.envelope.fromNickname, nickname);
+    assert.equal(countAlias(nickname), 1);
+    assert.doesNotMatch(JSON.stringify(result), /witness|unavailable|contextToken|sendReceipt/);
+  }
+  const alteredAlias = grok(secondChat);
+  await prepare(alteredAlias);
+  const changedArgs = {
+    ...alteredAlias,
+    tool_input: JSON.stringify({ ...direct, text: 'different' }),
+  };
+  assert.equal(await complete(alteredAlias, await bridgeText(changedArgs)), undefined);
+  assert.equal(countAlias('Cursor Two'), 1);
   const events = [sendEvent(conversationId, direct), sendEvent(secondChat, direct)];
   await Promise.all(events.map(prepare));
   const [two, one] = await Promise.all([finish(events[1]), finish(events[0])]);

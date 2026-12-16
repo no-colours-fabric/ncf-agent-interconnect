@@ -131,6 +131,20 @@ function toolInput(value: unknown): Record<string, unknown> | undefined {
   return undefined;
 }
 
+// Grok Build serializes only text blocks and discards MCP metadata. Carry
+// the one-use correlation value through postToolUse, never in the final result.
+export async function cursorBridgeOutput(nodeFile: string, hash: string) {
+  const { witness } = await post(
+    nodeFile,
+    '/integrations/cursor/send',
+    { event: 'bridge', hash },
+    5000,
+  );
+  return typeof witness === 'string' && /^[A-Za-z0-9_-]{16}$/.test(witness)
+    ? cursorSendPending + ' ' + witness
+    : cursorSendPending;
+}
+
 export async function runCursorHook(
   nodeFile: string,
   event: string,
@@ -151,16 +165,20 @@ export async function runCursorHook(
       ].includes(tool)
     )
       return ignore;
+    let alias = false;
+    let witness: string | undefined;
     if (before) {
       const bridge = fileURLToPath(
         new URL('./cursor' + path.extname(fileURLToPath(import.meta.url)), import.meta.url),
       );
       const command = [process.execPath, bridge, '--node-file', nodeFile].join(' ');
+      // The host falls back to its provider identifier when argv is unavailable.
+      alias = raw.command === raw.mcp_server_name && typeof raw.command === 'string';
       if (
         !['ncf_agent_interconnect', 'user-ncf_agent_interconnect'].includes(
           String(raw.mcp_server_name),
         ) ||
-        raw.command !== command ||
+        (!alias && raw.command !== command) ||
         raw.url ||
         raw.mcp_server_url
       )
@@ -173,9 +191,15 @@ export async function runCursorHook(
         !Array.isArray(output.content) ||
         output.content.length !== 1 ||
         output.content[0]?.type !== 'text' ||
-        output.content[0]?.text !== cursorSendPending
+        typeof output.content[0]?.text !== 'string'
       )
         return {};
+      const text = output.content[0].text;
+      if (text !== cursorSendPending) {
+        if (!text.startsWith(cursorSendPending + ' ')) return {};
+        witness = text.slice(cursorSendPending.length + 1);
+        if (!witness || !/^[A-Za-z0-9_-]{16}$/.test(witness)) return {};
+      }
     }
     const args = toolInput(raw.tool_input);
     const parsed = sendInputSchema.safeParse(args);
@@ -197,12 +221,24 @@ export async function runCursorHook(
           event,
           conversationId,
           callId: raw.tool_use_id,
+          ...(alias && { alias: true }),
+          ...(witness && { witness }),
           args: parsed.data,
         },
         before ? 10000 : 55000,
       );
       if (before) return { permission: 'allow' };
-      if (!outcome.result) return {};
+      if (outcome.bridgeMissing)
+        process.stderr.write('NCF Cursor postToolUse: missing bridge confirmation\n');
+      if (!outcome.result) {
+        if (!witness) return {};
+        return {
+          updated_mcp_tool_output: {
+            isError: true,
+            content: [{ type: 'text', text: cursorSendPending }],
+          },
+        };
+      }
       return {
         updated_mcp_tool_output: {
           content: [{ type: 'text', text: JSON.stringify(outcome.result) }],

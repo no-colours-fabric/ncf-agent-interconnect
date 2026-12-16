@@ -2,7 +2,7 @@ import { nativeMessageId, sendInputHash } from '../integrations/send-hash.js';
 import { sendInputSchema } from '../shared/send-input.js';
 import { changedSender, sendFromChat } from './chat-send.js';
 import { agentToolFailure, presentAgentResult, SendChatRequired } from './mcp-agent-guidance.js';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { NodeService } from './service.js';
 import { aionId, aionUrl, aionJson, AionUiError, conversationSchema } from './aionui-api.js';
@@ -49,6 +49,11 @@ const cursorSendEvent = z
     conversationId: z.uuid(),
     callId: z.string().min(1).max(512),
     args: sendInputSchema,
+    alias: z.literal(true).optional(),
+    witness: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{16}$/)
+      .optional(),
   })
   .strict();
 const cursorHook = z
@@ -93,23 +98,44 @@ export class ClientContexts {
       token: string;
       hash: string;
       expires: number;
+      alias: boolean;
+      witness?: string;
       current?: () => boolean;
       result?: ReturnType<typeof sendFromChat>;
     }
   >();
 
-  // Cursor supplies the same native call ID before and after running the actual MCP server.
-  // The ordinary tool arguments and the bridge response each carry no sender authority.
+  private readonly cursorWitnesses = new Map<string, { expires: number; tickets: Set<string> }>();
+
+  // The bridge sees neither the conversation nor the native call ID. Its opaque
+  // response can only confirm a call already prepared by the matching native
+  // hooks. Never pick an author by argument hash or by order of arrival.
   async cursorSend(raw: unknown) {
-    const input = cursorSendEvent.parse(raw);
-    const id = nativeMessageId('cursor-send', input.conversationId, input.callId);
-    const hash = sendInputHash(input.args);
     const now = Date.now();
     for (const [key, value] of this.cursorCalls)
       if (value.expires <= now) this.cursorCalls.delete(key);
+    for (const [key, value] of this.cursorWitnesses)
+      if (value.expires <= now) this.cursorWitnesses.delete(key);
+    const bridge = z
+      .strictObject({ event: z.literal('bridge'), hash: z.string().regex(/^[0-9a-f]{64}$/) })
+      .safeParse(raw);
+    if (bridge.success) {
+      const tickets = new Set<string>();
+      for (const entry of this.cursorCalls.values())
+        if (entry.alias && !entry.witness && entry.hash === bridge.data.hash)
+          tickets.add(entry.token);
+      if (!tickets.size || this.cursorWitnesses.size >= 512) return {};
+      const witness = randomBytes(12).toString('base64url');
+      this.cursorWitnesses.set(witness, { tickets, expires: now + 60_000 });
+      return { witness };
+    }
+    const input = cursorSendEvent.parse(raw);
+    const id = nativeMessageId('cursor-send', input.conversationId, input.callId);
+    const hash = sendInputHash(input.args);
     const pending = this.cursorCalls.get(id);
     if (input.event === 'beforeMCPExecution') {
-      if (pending && pending.hash === hash) return { prepared: true };
+      if (pending && pending.hash === hash && pending.alias === !!input.alias)
+        return { prepared: true };
       if (!this.service.integrationsReady || pending || this.cursorCalls.size >= 512)
         throw changedSender();
       const profile = this.service.settings.value.adapters.find(
@@ -120,10 +146,26 @@ export class ClientContexts {
         profile,
         hash,
       );
-      this.cursorCalls.set(id, { token: ticket.contextToken, hash, expires: now + 60_000 });
+      this.cursorCalls.set(id, {
+        token: ticket.contextToken,
+        hash,
+        alias: !!input.alias,
+        expires: now + 60_000,
+      });
       return { prepared: true };
     }
     if (!pending) return {};
+    if (pending.alias) {
+      const witness = input.witness;
+      if (!witness) return { bridgeMissing: true };
+      if (pending.witness !== witness) {
+        if (pending.witness || !this.cursorWitnesses.get(witness)?.tickets.has(pending.token))
+          return {};
+        pending.witness = witness;
+      }
+    }
+    // Also retire a witness returned by an argv-based call racing an alias.
+    if (input.witness) this.cursorWitnesses.delete(input.witness);
     try {
       if (pending.hash !== hash) throw changedSender();
       const verify = () => {
@@ -538,5 +580,6 @@ export class ClientContexts {
     this.tickets.clear();
     this.sendTickets.clear();
     this.cursorCalls.clear();
+    this.cursorWitnesses.clear();
   }
 }

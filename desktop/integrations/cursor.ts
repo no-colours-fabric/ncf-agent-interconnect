@@ -1,6 +1,8 @@
 import { mcpTransportIdentity } from './mcp-generation.js';
 import { agentInstructions, agentTools } from '../shared/agent-tools.js';
-import { cursorSendPending } from '../shared/send-input.js';
+import { cursorBridgeOutput } from './cursor-hook.js';
+import { sendInputHash } from './send-hash.js';
+import { cursorSendPending, sendInputSchema } from '../shared/send-input.js';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -146,8 +148,15 @@ export async function startCursorBridge(nodeFile: string): Promise<{ close: () =
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     // The native hook completes this call after Cursor confirms which server actually ran.
     // Until then, keep the result inconclusive even if a hook is missing or interrupted.
-    if (request.params.name === 'agent_send')
-      return { isError: true, content: [{ type: 'text', text: cursorSendPending }] };
+    if (request.params.name === 'agent_send') {
+      const args = sendInputSchema.safeParse(request.params.arguments);
+      const text = args.success
+        ? await cursorBridgeOutput(nodeFile, sendInputHash(args.data)).catch(
+            () => cursorSendPending,
+          )
+        : cursorSendPending;
+      return { isError: true, content: [{ type: 'text', text }] };
+    }
     let client: Client | undefined;
     try {
       if (

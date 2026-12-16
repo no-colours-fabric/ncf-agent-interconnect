@@ -356,7 +356,7 @@ try {
   assert.equal((await restoredCursor.callTool({ name: 'node_peers', arguments: {} })).structuredContent.localNode.available, true);
   const nativeCall = randomUUID();
   const cursorReply = { replyRef: followup.followup_message.match(/replyRef="(r[0-9a-z]+)"/)[1], text: 'Cursor reply — Ё / Ω' };
-  const before = await invokeCursorHook('beforeMCPExecution', {conversation_id:conversationId, tool_name:'agent_send', tool_input:JSON.stringify(cursorReply), tool_use_id:nativeCall, mcp_server_name:'user-ncf_agent_interconnect', command:[cursorConfig.command,...cursorConfig.args].join(' ')});
+  const before = await invokeCursorHook('beforeMCPExecution', {conversation_id:conversationId, tool_name:'agent_send', tool_input:JSON.stringify(cursorReply), tool_use_id:nativeCall, mcp_server_name:'ncf_agent_interconnect', command:'ncf_agent_interconnect'});
   assert.equal(before.permission, 'allow');
   const wire = await restoredCursor.callTool({name:'agent_send',arguments:cursorReply});
   const nativeResult = await invokeCursorHook('postToolUse', {conversation_id:conversationId, tool_name:'MCP:agent_send', tool_input:cursorReply, tool_use_id:nativeCall, tool_output:JSON.stringify({content:wire.content,isError:wire.isError})});
