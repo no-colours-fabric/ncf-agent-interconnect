@@ -5,6 +5,8 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import {
   codexQueueWitness,
+  cursorFollowup,
+  cursorRetry,
   type DeliveryAttempt,
   type DeliveryMetadata,
   type DeliveryPhase,
@@ -15,6 +17,8 @@ import {
 } from './delivery-attempt.js';
 import {
   nicknameKey,
+  cursorRetryPending,
+  cursorRetryExhausted,
   type Binding,
   type Attachment,
   type AgentClearInput,
@@ -155,6 +159,9 @@ export class AgentStore {
         );
         this.db.exec(
           "UPDATE dispatches SET state='uncertain' WHERE attempt_id IS NULL AND state NOT IN ('admitted','offered','waiting','failed','revoked','uncertain');",
+        );
+        this.db.exec(
+          "CREATE INDEX IF NOT EXISTS uncertain_by_connection ON dispatches(connection_id) WHERE state='uncertain'",
         );
         this.recoverDeliveries();
         this.db.exec('PRAGMA user_version=6;');
@@ -1127,11 +1134,94 @@ export class AgentStore {
     }
     return attempt;
   }
+  private cursorUnconfirmed(id: string, connectionId: string): DeliveryAttempt {
+    const attempt = this.assertDeliveryCurrent(id);
+    const { transport, phase, owner, payloadHash, host } = attempt.meta;
+    if (
+      transport !== 'native' ||
+      phase !== 'uncertain' ||
+      !payloadHash ||
+      attempt.ids.length !== 1 ||
+      owner.connectionId !== connectionId ||
+      this.assertOwner(connectionId).binding.client !== 'Cursor' ||
+      !host ||
+      host.session !== owner.chatId ||
+      (host.runtime !== cursorFollowup && host.runtime !== cursorRetry) ||
+      !/^[a-f0-9]{64}$/.test(host.messageId)
+    )
+      throw new Error('Invalid Cursor follow-up');
+    return attempt;
+  }
+  cursorRetryCandidate(messageId: string, connectionId: string): DeliveryAttempt | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT attempt_id FROM dispatches WHERE message_id=? AND connection_id=? AND state='uncertain'",
+      )
+      .get(messageId, connectionId);
+    if (!row?.attempt_id) return;
+    try {
+      const prior = this.cursorUnconfirmed(String(row.attempt_id), connectionId);
+      if (prior.meta.host?.runtime === cursorFollowup) return prior;
+    } catch {
+      // Legacy, malformed or superseded reservations stay fenced.
+    }
+  }
+  // Keep the original fence until the replacement actually leaves the node.
+  // A lost wait or failed file preparation must not use up the one retry.
+  issueCursorRetry(
+    previousId: string,
+    connectionId: string,
+    lifecycle: DeliveryMetadata['lifecycle'],
+    payloadHash: string,
+    host: DeliveryMetadata['host'],
+  ): DeliveryAttempt {
+    return this.transaction(() => {
+      const prior = this.cursorUnconfirmed(previousId, connectionId);
+      if (
+        prior.meta.host?.runtime !== cursorFollowup ||
+        host?.runtime !== cursorRetry ||
+        host.session !== prior.meta.owner.chatId ||
+        host.messageId === prior.meta.host.messageId ||
+        !/^[a-f0-9]{64}$/.test(host.messageId) ||
+        payloadHash === prior.meta.payloadHash
+      )
+        throw new Error('Invalid Cursor retry');
+      const next = this.changeDelivery(
+        previousId,
+        ['uncertain'],
+        'issued',
+        { lifecycle, payloadHash, host, created: Date.now() },
+        randomUUID(),
+      );
+      this.db
+        .prepare("UPDATE messages SET error=NULL WHERE id=? AND direction='in'")
+        .run(next.ids[0]!);
+      return next;
+    });
+  }
+  completeLateCursorDelivery(connectionId: string, promptHash: string): Set<string> {
+    const matches = this.db
+      .prepare(
+        `SELECT attempt_id FROM dispatches WHERE connection_id=? AND state='uncertain'
+       AND json_extract(CASE WHEN json_valid(attempt_meta) THEN attempt_meta END,'$.host.messageId')=? LIMIT 2`,
+      )
+      .all(connectionId, promptHash);
+    if (matches.length !== 1) return new Set();
+    let attempt: DeliveryAttempt;
+    try {
+      attempt = this.cursorUnconfirmed(String(matches[0]!.attempt_id), connectionId);
+    } catch {
+      // Ignore a stale or malformed witness without interrupting the chat hook.
+      return new Set();
+    }
+    return this.finishDelivery(attempt.id, attempt.meta.lifecycle, ['uncertain']);
+  }
   private changeDelivery(
     id: string,
     from: DeliveryPhase[],
     to: DeliveryPhase,
     patch: Partial<DeliveryMetadata> = {},
+    nextId = id,
   ): DeliveryAttempt {
     const attempt = this.deliveryAttempt(id);
     if (!from.includes(attempt.meta.phase)) throw new Error('The delivery phase changed');
@@ -1141,12 +1231,13 @@ export class AgentStore {
     for (const item of attempt.ids) {
       const update = this.db
         .prepare(
-          `UPDATE dispatches SET state=?,attempt_meta=?,error=NULL WHERE
+          `UPDATE dispatches SET state=?,attempt_meta=?,attempt_id=?,error=NULL WHERE
         message_id=? AND connection_id=? AND attempt_id=? AND attempt_meta=? AND state=?`,
         )
         .run(
           coarseDelivery(to),
           encoded,
+          nextId,
           item,
           attempt.meta.owner.connectionId,
           id,
@@ -1155,7 +1246,7 @@ export class AgentStore {
         );
       if (Number(update.changes) !== 1) throw new Error('The delivery compare-and-set failed');
     }
-    return { ...attempt, meta };
+    return { ...attempt, id: nextId, meta };
   }
   sealDelivery(id: string, payloadHash: string | null, host?: DeliveryMetadata['host']): void {
     this.transaction(() => {
@@ -1190,7 +1281,11 @@ export class AgentStore {
         this.db
           .prepare("UPDATE messages SET error=? WHERE id=? AND direction='in' AND state='ready'")
           .run(
-            'Delivery is uncertain; this saved message will not be repeated automatically',
+            attempt.meta.host?.runtime === cursorFollowup
+              ? cursorRetryPending
+              : attempt.meta.host?.runtime === cursorRetry
+                ? cursorRetryExhausted
+                : 'Delivery is uncertain; this saved message will not be repeated automatically',
             item,
           );
     });
@@ -1319,6 +1414,16 @@ export class AgentStore {
             group.some((item) => this.get(String(item.message_id), 'in')?.state === 'ready'))
         )
           throw new Error('Invalid recovered attempt');
+        if (
+          meta.phase === 'issued' &&
+          (meta.host?.runtime === cursorFollowup || meta.host?.runtime === cursorRetry)
+        )
+          this.db
+            .prepare("UPDATE messages SET error=? WHERE id=? AND direction='in' AND state='ready'")
+            .run(
+              meta.host.runtime === cursorFollowup ? cursorRetryPending : cursorRetryExhausted,
+              String(row.message_id),
+            );
         // A cancelled/committed group may have been partially replaced/cleared.
         // Terminal per-row evidence remains valid; it cannot authorize an old CAS.
         const phase = ['reserved', 'sealed'].includes(meta.phase)

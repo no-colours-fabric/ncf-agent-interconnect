@@ -1,6 +1,6 @@
 import { agentReplyInstruction } from './agent-reply-instruction.js';
 import { EventEmitter } from 'node:events';
-import { contentHash } from './delivery-attempt.js';
+import { contentHash, cursorFollowup, cursorRetry } from './delivery-attempt.js';
 import type {
   AdapterProfile,
   AdapterState,
@@ -266,12 +266,16 @@ export class CursorHookAdapter implements AgentAdapter {
     this.changed();
     // Cursor echoes only a hash of the visible prompt. Repeated text can now
     // share a sender address and both displayed timestamps within a second.
-    const text = agentMessageText(input, (body) => {
+    const retry =
+      input.deliveryAttempt?.meta.phase === 'uncertain' &&
+      input.deliveryAttempt.meta.host?.runtime === cursorFollowup;
+    const bodyText = agentMessageText(input, (body) => {
       const hash = contentHash(body);
       const repeated = this.previousDisplay === hash;
       this.previousDisplay = hash;
       return repeated;
     });
+    const text = retry ? '[Automatic retry. If already handled, ignore.]\n' + bodyText : bodyText;
     const promptHash = contentHash(text);
     const response = { followup_message: text };
     const representation = JSON.stringify(response);
@@ -287,7 +291,11 @@ export class CursorHookAdapter implements AgentAdapter {
       timer.unref();
       this.admission = { promptHash, isCurrent: input.isCurrent, resolve, timer };
       try {
-        input.beforeRelease?.(representation);
+        input.beforeRelease?.(representation, {
+          runtime: retry ? cursorRetry : cursorFollowup,
+          session: input.binding.chatId,
+          messageId: promptHash,
+        });
       } catch (error) {
         clearTimeout(timer);
         this.admission = undefined;

@@ -2955,6 +2955,10 @@ export class NodeService extends EventEmitter {
     trace(this.store.claudeDelivery(input.delivery)?.state ?? 'unknown');
     return { state: this.store.claudeDelivery(input.delivery)?.state ?? 'unknown' };
   }
+  acknowledgeLateCursor(connectionId: string, promptHash: string): void {
+    const delivered = this.store.completeLateCursorDelivery(connectionId, promptHash);
+    if (delivered.size) void this.notifyDelivery(connectionId, delivered).catch(() => {});
+  }
   private async notifyDelivery(connectionId: string, delivered: Set<string>): Promise<Set<string>> {
     if (delivered.size)
       for (const [key, snapshot] of this.claudeDispatchSnapshots)
@@ -3701,10 +3705,15 @@ export class NodeService extends EventEmitter {
           );
         continue;
       }
+      let cursorRetry: DeliveryAttempt | undefined;
       const eligible = (message: Message) => {
         // Content held by a Claude Code delivery is never admitted elsewhere.
         if (this.store.claudeFenced(message.envelope.id)) return false;
         const previous = this.store.dispatchState(message.envelope.id);
+        if (previous?.state === 'uncertain' && adapter instanceof CursorHookAdapter) {
+          cursorRetry = this.store.cursorRetryCandidate(message.envelope.id, binding.connectionId);
+          return !!cursorRetry;
+        }
         // Possible content admission belongs to the message, not the current
         // connection. A transfer cannot erase that uncertainty or overtake an
         // old release. If it is still running, revisit after its real outcome.
@@ -3767,7 +3776,8 @@ export class NodeService extends EventEmitter {
         };
         try {
           this.store.assertOwner(binding.connectionId);
-          if (adapter.wakeOnly)
+          if (cursorRetry) attempt = cursorRetry;
+          else if (adapter.wakeOnly)
             this.store.dispatch(row.envelope.id, binding.connectionId, 'offering');
           else
             attempt = this.store.reserveDelivery({
@@ -3848,8 +3858,18 @@ export class NodeService extends EventEmitter {
               ? (representation, host) => {
                   currentDelivery();
                   if (submitting) throw new Error('The native body was already released');
-                  this.store.sealDelivery(attempt!.id, contentHash(representation), host);
-                  this.store.issueDelivery(attempt!.id);
+                  if (cursorRetry) {
+                    attempt = this.store.issueCursorRetry(
+                      cursorRetry.id,
+                      binding.connectionId,
+                      { service: serviceEpoch, transport: transportEpoch! },
+                      contentHash(representation),
+                      host,
+                    );
+                  } else {
+                    this.store.sealDelivery(attempt!.id, contentHash(representation), host);
+                    this.store.issueDelivery(attempt!.id);
+                  }
                   submitting = true;
                 }
               : undefined,
@@ -3918,8 +3938,9 @@ export class NodeService extends EventEmitter {
             admitted = true;
           } else {
             if (attempt) {
-              if (!submitting) this.store.cancelDelivery(attempt.id);
-              else if (adapter instanceof OpenCodeV2Adapter && result.definiteNoBody)
+              if (!submitting) {
+                if (!cursorRetry) this.store.cancelDelivery(attempt.id);
+              } else if (adapter instanceof OpenCodeV2Adapter && result.definiteNoBody)
                 this.store.cancelDelivery(attempt.id, true);
               else if (!(adapter instanceof CodexQueueAdapter && result.state === 'queued'))
                 this.store.uncertainDelivery(attempt.id);

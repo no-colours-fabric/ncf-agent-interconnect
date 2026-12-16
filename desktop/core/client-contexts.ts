@@ -344,10 +344,15 @@ export class ClientContexts {
         candidate.kind === 'cursor-hook' && candidate.sessionId === input.conversationId,
     );
     if (!profile) return {};
-    if (!this.service.store.bindingForChat('Cursor', input.conversationId, profile.id)) return {};
+    const binding = this.service.store.bindingForChat('Cursor', input.conversationId, profile.id);
+    if (!binding) return {};
     const adapter = this.cursorAdapter(profile);
     if (input.event === 'beforeSubmitPrompt') {
-      if (!adapter.acknowledge(input.promptHash)) adapter.recover();
+      if (!adapter.acknowledge(input.promptHash)) {
+        adapter.recover();
+        if (input.promptHash)
+          this.service.acknowledgeLateCursor(binding.connectionId, input.promptHash);
+      }
       return {};
     }
     if (input.event === 'sessionEnd') {

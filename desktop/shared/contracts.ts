@@ -5,6 +5,11 @@ import { z } from 'zod';
 import type { LanDiscoverySnapshot } from './lan-discovery.js';
 import type { LanSearchSnapshot } from './lan-search.js';
 
+export const cursorRetryPending =
+  'Cursor did not confirm receipt. NCF will retry once when this chat is ready.';
+export const cursorRetryExhausted =
+  'Cursor did not confirm the retry. Automatic retries have stopped.';
+
 export const nicknameSchema = z
   .string()
   .min(1)
