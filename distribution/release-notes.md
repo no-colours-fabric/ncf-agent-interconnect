@@ -1,7 +1,6 @@
-# NCF Agent Interconnect 3.1.1
+# NCF Agent Interconnect 3.1.2-alpha-1-20261216T105435
 
-- After an approved OpenCode v2 agent name transfer, the previous chat receives a notice and the transferred agent keeps its history and attachments.
-- Existing OpenCode v2 chats resume receiving messages after NCF Agent Interconnect or OpenCode restarts, or after a temporary loss of the local connection.
-- **Overview** shows OpenCode v2 as soon as its plugin registers, even with no connected chats. **Applications** shows the next step for the current setup state. [#22](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/22)
+Local test build for ChatGPT Desktop on macOS and Windows.
 
-The update is compatible with the existing OpenCode v2 plugin installation. Verified in an isolated OpenCode 2.4.2 CLI run on Apple Silicon macOS in Direct and Code Mode.
+- Windows background delivery supports the installed ChatGPT package when its CLI runs directly from the package. ChatGPT Classic can stay open when the Work application is closed.
+- ChatGPT hook inspection recognizes Windows drive paths returned with a verbatim prefix. Local diagnostics distinguish a missing invocation, an unmatched hook and a changed request.
