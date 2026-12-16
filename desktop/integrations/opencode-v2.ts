@@ -944,11 +944,7 @@ export async function startOpenCodeV2(
     const id = event.data?.sessionID;
     if (typeof id !== 'string') return;
     if (event.location?.directory && event.location.directory !== workspace) return;
-    if (
-      event.type === 'session.deleted' ||
-      event.type === 'session.moved' ||
-      event.type === 'session.revert.committed'
-    ) {
+    if (event.type === 'session.deleted' || event.type === 'session.moved') {
       beforeBind.delete(id);
       for (const proof of proofs.values()) if (proof.sessionID === id) proof.valid = false;
       const bound = sessions.get(id);
@@ -981,6 +977,9 @@ export async function startOpenCodeV2(
       return;
     }
     const bound = sessions.get(id);
+    // A revert edits history in place. Renew the receive grant without retiring
+    // the owner or replaying an issued prompt. Submit still verifies the session.
+    const reverted = event.type === 'session.revert.committed';
     // Execution events drive current v2 hosts. Older hosts may report session.status instead.
     const status = event.type === 'session.status' ? object(event.data.status).type : undefined;
     const busy = event.type === 'session.execution.started' || status === 'busy';
@@ -997,13 +996,14 @@ export async function startOpenCodeV2(
       idle ||
       compactStart ||
       compactEnd ||
+      reverted ||
       event.type === 'session.status' ||
       event.type === 'session.retry.scheduled'
     ) {
       const activity = bound ?? beforeBind.get(id) ?? {};
       if (busy && activity.busy) return;
       if (compactStart || compactEnd) activity.compacting = compactStart;
-      else activity.busy = busy;
+      else if (!reverted) activity.busy = busy;
       if (!bound) {
         if (activity.busy || activity.compacting) {
           beforeBind.set(id, activity);
@@ -1019,7 +1019,7 @@ export async function startOpenCodeV2(
           owner: bound.owner,
           reasonCode: 'V2_RECEIVE_CHANGED',
         });
-      bound.requested = !bound.compacting && (idle || busy || compactEnd);
+      bound.requested = !bound.compacting && (idle || busy || compactEnd || reverted);
       pump();
     }
   };

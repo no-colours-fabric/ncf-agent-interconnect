@@ -1068,3 +1068,34 @@ test('unsettled registration has bounded startup and disposes its listener and d
   assert.equal(host.events.ended, true);
   assert.equal(host.rpcDisposals, 1);
 });
+
+test('revert invalidates unused receive grants without replaying a prompt awaiting its receipt', async (t) => {
+  const { host, peer } = await runtime(t);
+  const id = host.addSession(),
+    captured = owner(id);
+  const revert = () =>
+    host.events.publish({
+      type: 'session.revert.committed',
+      id: 'evt_' + randomUUID(),
+      created: Date.now(),
+      location: { directory: host.workspace },
+      data: { sessionID: id },
+    });
+  await bind(peer, captured);
+  const old = await peer.wait('ready');
+  revert();
+  const current = await peer.wait('ready', (e) => e.armId !== old.armId);
+  assert.equal((await peer.command(submit(peer, captured, old.armId))).value.kind, 'not-released');
+  assert.equal(host.prompts.length, 0);
+  host.promptResult = async (input) => host.user(input);
+  const command = submit(peer, captured, current.armId);
+  assert.equal((await peer.command(command)).value.kind, 'submitted');
+  revert();
+  await peer.wait('revoked', (e) => e.receiveRevision > current.receiveRevision);
+  assert.ok(!peer.evidence.some((e) => e.kind === 'projected'));
+  host.delivered(id, command.hostMessageId);
+  await peer.wait('projected', (e) => e.attemptId === command.attemptId);
+  await peer.wait('ready', (e) => e.receiveRevision > current.receiveRevision);
+  assert.equal(host.prompts.length, 1);
+  assert.equal(peer.evidence.filter((e) => e.kind === 'projected').length, 1);
+});
