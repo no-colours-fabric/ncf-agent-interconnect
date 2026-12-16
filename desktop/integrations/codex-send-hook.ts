@@ -1,3 +1,5 @@
+import { traceSupport } from './claude-diagnostics.js';
+import { chatEvent, errorCode } from './diagnostic-codes.js';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -24,6 +26,10 @@ export async function runCodexSendHook(directory: string, value: unknown) {
   const parsed = eventSchema.safeParse(value);
   if (!parsed.success) {
     traceCodex(directory, 'hook.invalid-event');
+    for (const issue of parsed.error.issues) {
+      const name = 'hook.invalid-' + String(issue.path[0]);
+      if (chatEvent(name)) traceCodex(directory, name);
+    }
     return {};
   }
   if (parsed.data.review_only || parsed.data.agent_id || parsed.data.agent_type) {
@@ -31,49 +37,57 @@ export async function runCodexSendHook(directory: string, value: unknown) {
     return {};
   }
   const event = parsed.data;
-  const config = z
-    .object({ url: z.url(), token: z.string().regex(/^[0-9a-f]{64}$/) })
-    .parse(JSON.parse(await readFile(path.join(directory, 'node.json'), 'utf8')));
-  const url = new URL(config.url);
-  if (
-    url.protocol !== 'http:' ||
-    url.hostname !== '127.0.0.1' ||
-    url.pathname !== '/mcp' ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash
-  )
-    throw new Error('Invalid NCF descriptor');
-  const key = z
-    .string()
-    .regex(/^[0-9a-f]{64}$/)
-    .parse(JSON.parse(await readFile(path.join(directory, 'codex-send.key'), 'utf8')));
-  const connecting = event.tool_name === 'mcp__ncf_agent_interconnect__agent_connect';
-  const route = connecting ? '/integrations/codex/connect' : '/integrations/codex/send';
-  const res = await fetch(new URL(route, url), {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(5000),
-    headers: {
-      'content-type': 'application/json',
-      authorization: 'Bearer ' + config.token,
-      'x-ncf-codex-hook': key,
-    },
-    body: JSON.stringify({
-      thread: event.session_id,
-      turn: event.turn_id,
-      call: event.tool_use_id,
-      hash: connecting ? connectInputHash(event.tool_input) : sendInputHash(event.tool_input),
-      ...(connecting && { nickname: event.tool_input.nickname }),
-    }),
-  });
-  if (!res.ok) {
-    traceCodex(directory, 'hook.http-' + res.status);
-    throw new Error('NCF could not register the current chat invocation');
+  let stage = 'descriptor';
+  try {
+    const config = z
+      .object({ url: z.url(), token: z.string().regex(/^[0-9a-f]{64}$/) })
+      .parse(JSON.parse(await readFile(path.join(directory, 'node.json'), 'utf8')));
+    const url = new URL(config.url);
+    if (
+      url.protocol !== 'http:' ||
+      url.hostname !== '127.0.0.1' ||
+      url.pathname !== '/mcp' ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      throw new Error('Invalid NCF descriptor');
+    stage = 'key';
+    const key = z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .parse(JSON.parse(await readFile(path.join(directory, 'codex-send.key'), 'utf8')));
+    const connecting = event.tool_name === 'mcp__ncf_agent_interconnect__agent_connect';
+    const route = connecting ? '/integrations/codex/connect' : '/integrations/codex/send';
+    stage = 'request';
+    const res = await fetch(new URL(route, url), {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer ' + config.token,
+        'x-ncf-codex-hook': key,
+      },
+      body: JSON.stringify({
+        thread: event.session_id,
+        turn: event.turn_id,
+        call: event.tool_use_id,
+        hash: connecting ? connectInputHash(event.tool_input) : sendInputHash(event.tool_input),
+        ...(connecting && { nickname: event.tool_input.nickname }),
+      }),
+    });
+    if (!res.ok) {
+      traceCodex(directory, 'hook.http-' + res.status);
+      throw new Error('NCF could not register the current chat invocation');
+    }
+    traceCodex(directory, connecting ? 'connect.hook-registered' : 'send.hook-registered');
+    return {};
+  } catch (error) {
+    traceSupport(directory, 'hook.' + stage, errorCode(error));
+    throw error;
   }
-  traceCodex(directory, connecting ? 'connect.hook-registered' : 'send.hook-registered');
-  return {};
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {

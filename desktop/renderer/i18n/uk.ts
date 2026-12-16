@@ -351,6 +351,10 @@ export const uk: Messages = {
     'Агенти можуть надсилати файли одне одному лише з указаних папок. Надсилання файлів з інших папок блокується.',
   btnAddFolder: 'Додати папку',
   btnRemoveExportFolder: 'Вилучити «{path}» зі списку дозволених папок експорту',
+  copyDiagnostics: 'Скопіювати звіт діагностики',
+  diagnosticPrivacy:
+    'Звіт містить версії, стан налаштувань і останні події. Повідомлення, імена, шляхи й ключі виключено.',
+  diagnosticCopyFailed: 'Не вдалося скопіювати звіт.',
   settingsDiagnostics: 'Діагностика',
   settingsNodeId: 'Вузол: {id}',
   settingsMcp: 'MCP: {url}',

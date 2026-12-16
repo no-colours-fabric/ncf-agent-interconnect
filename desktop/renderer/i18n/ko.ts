@@ -341,6 +341,10 @@ export const ko: Messages = {
     '에이전트는 목록에 있는 폴더의 파일만 서로 보낼 수 있습니다. 다른 폴더의 파일 전송은 차단됩니다.',
   btnAddFolder: '폴더 추가',
   btnRemoveExportFolder: "허용된 내보내기 폴더에서 '{path}' 제외",
+  copyDiagnostics: '진단 보고서 복사',
+  diagnosticPrivacy:
+    '버전, 설정 상태 및 최근 이벤트가 포함됩니다. 메시지, 이름, 경로 및 키는 제외됩니다.',
+  diagnosticCopyFailed: '보고서를 복사하지 못했습니다.',
   settingsDiagnostics: '진단',
   settingsNodeId: '노드: {id}',
   settingsMcp: 'MCP: {url}',

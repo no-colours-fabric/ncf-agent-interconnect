@@ -357,6 +357,10 @@ export const pl: Messages = {
     'Agenci mogą przesyłać sobie pliki wyłącznie z wymienionych folderów. Wysyłanie plików z innych folderów jest blokowane.',
   btnAddFolder: 'Dodaj folder',
   btnRemoveExportFolder: 'Usuń „{path}” z dozwolonych folderów eksportu',
+  copyDiagnostics: 'Kopiuj raport diagnostyczny',
+  diagnosticPrivacy:
+    'Raport zawiera wersje, stan ustawień i ostatnie zdarzenia. Pomija wiadomości, nazwy, ścieżki i klucze.',
+  diagnosticCopyFailed: 'Nie udało się skopiować raportu.',
   settingsDiagnostics: 'Diagnostyka',
   settingsNodeId: 'Węzeł: {id}',
   settingsMcp: 'MCP: {url}',

@@ -1,3 +1,5 @@
+import { nodeFailure } from '../integrations/claude-diagnostics.js';
+import { errorCode } from '../integrations/diagnostic-codes.js';
 import { constants } from 'node:fs';
 import { access, link, lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -412,6 +414,7 @@ export class McpSetupService {
         cursorPermission: cursorPermission?.status,
       };
     } catch (error) {
+      nodeFailure(this.options.stateDirectory, 'setup.mcpsetupstatus.' + client, errorCode(error));
       return {
         client,
         remembered,

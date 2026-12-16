@@ -1,3 +1,8 @@
+import { nodeFailure } from '../integrations/claude-diagnostics.js';
+import { errorCode } from '../integrations/diagnostic-codes.js';
+import { observe, supportReport } from './support-report.js';
+import type { McpSetupStatus } from '../shared/mcp-setup.js';
+import type { DesktopSessionDelivery } from '../shared/desktop-session-delivery.js';
 import { createMacDeliveryHost, createMacSessionDelivery } from './mac-session-delivery.js';
 import {
   app,
@@ -368,6 +373,7 @@ function setupIpc(): void {
   });
   pairingApprovalWindow.sync();
   const userData = app.getPath('userData');
+  nodeFailure(userData, 'app.start.' + app.getVersion().toLowerCase());
   const access = new UiServiceAccess(
     () => service,
     () => quitting,
@@ -385,7 +391,11 @@ function setupIpc(): void {
   const mcpSetup = createMcpSetupHandler({
     runningCodexConfiguration,
     codexSendHookStatus: async (configuration) => {
-      const status = await inspectCodexSendHook(configuration, access.current().codexSendCommand());
+      const status = await inspectCodexSendHook(
+        configuration,
+        access.current().codexSendCommand(),
+        (reason) => traceCodex(path.join(userData, 'Integrations'), 'hook.probe-' + reason),
+      );
       traceCodex(path.join(userData, 'Integrations'), 'hook.status-' + status);
       return status;
     },
@@ -456,10 +466,14 @@ function setupIpc(): void {
     void refreshDelivery();
   }
   const discoveryFiles = createNativeDiscoveryFiles();
+  let detectedChatgpt: string | undefined;
   const applicationDiscovery = createApplicationDiscoveryHandler({
     files: discoveryFiles,
-    chatgptCompatibility: (installs) =>
-      detectChatgptCompatibility(discoveryFiles, process.platform, installs),
+    chatgptCompatibility: async (installs) => {
+      const result = await detectChatgptCompatibility(discoveryFiles, process.platform, installs);
+      detectedChatgpt = result.version;
+      return result;
+    },
     watchChatgptInstallations:
       process.platform === 'darwin'
         ? (changed) =>
@@ -491,6 +505,28 @@ function setupIpc(): void {
       typeof method !== 'string'
     )
       throw new Error('Invalid operation source');
+    if (method === 'copyDiagnostics') {
+      z.object({}).strict().parse(raw);
+      const read = <T>(name: string, data: unknown) =>
+        observe(async () => {
+          const response = await mcpSetup(name, data, String(event.sender.id));
+          return response.handled ? (response.result as T) : undefined;
+        });
+      const [setup, delivery] = await Promise.all([
+        read<McpSetupStatus>('mcpSetupStatus', { client: 'codex' }),
+        read<DesktopSessionDelivery>('desktopSessionDelivery', { action: 'status' }),
+      ]);
+      const report = supportReport(userData, {
+        version: app.getVersion(),
+        chatgpt: detectedChatgpt,
+        setup,
+        delivery,
+        running: service?.running,
+        adapters: await observe(async () => service?.adapters.states()),
+      });
+      await clipboard.writeText(report);
+      return { copied: (await clipboard.readText()).replaceAll('\r\n', '\n') === report };
+    }
     if (method === 'windowState') {
       access.current();
       z.object({}).strict().parse(raw);
@@ -511,7 +547,17 @@ function setupIpc(): void {
     }
     const discoveryResult = await applicationDiscovery(method, raw, String(event.sender.id));
     if (discoveryResult.handled) return discoveryResult.result;
-    const setupResult = await access.waitFor(() => mcpSetup(method, raw, String(event.sender.id)));
+    const setupResult = await access
+      .waitFor(() => mcpSetup(method, raw, String(event.sender.id)))
+      .catch((error) => {
+        const client = (raw as { client?: unknown })?.client;
+        nodeFailure(
+          userData,
+          'setup.' + method.toLowerCase() + '.' + (typeof client === 'string' ? client : 'unknown'),
+          errorCode(error),
+        );
+        throw error;
+      });
     if (setupResult.handled) return setupResult.result;
     if (method === 'appVersion') return app.getVersion();
     if (method === 'copy') {
@@ -615,6 +661,12 @@ function setupIpc(): void {
       z.object({}).strict().parse(raw);
       lanSearchLifecycle.supersede();
     }
-    return access.current().userCall(method, raw, { requesterSession: String(event.sender.id) });
+    return access
+      .current()
+      .userCall(method, raw, { requesterSession: String(event.sender.id) })
+      .catch((error) => {
+        nodeFailure(userData, 'ui.' + method.toLowerCase(), errorCode(error));
+        throw error;
+      });
   });
 }

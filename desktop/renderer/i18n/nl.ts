@@ -355,6 +355,10 @@ export const nl: Messages = {
     'Agenten kunnen elkaar alleen bestanden sturen uit de mappen in deze lijst. Bestanden uit andere mappen worden geblokkeerd.',
   btnAddFolder: 'Map toevoegen',
   btnRemoveExportFolder: '‘{path}’ uit de toegestane exportmappen verwijderen',
+  copyDiagnostics: 'Diagnoserapport kopiëren',
+  diagnosticPrivacy:
+    'Bevat versies, de status van instellingen en recente gebeurtenissen. Berichten, namen, paden en sleutels zijn uitgesloten.',
+  diagnosticCopyFailed: 'Het rapport kon niet worden gekopieerd.',
   settingsDiagnostics: 'Diagnostiek',
   settingsNodeId: 'Knooppunt: {id}',
   settingsMcp: 'MCP: {url}',

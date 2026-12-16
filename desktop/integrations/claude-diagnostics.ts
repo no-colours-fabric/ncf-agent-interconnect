@@ -1,8 +1,11 @@
+import { chatEvent, supportEvent, diagnosticCode } from './diagnostic-codes.js';
 import { createHash } from 'node:crypto';
 import {
   constants,
   closeSync,
   fstatSync,
+  ftruncateSync,
+  readSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -84,14 +87,32 @@ export function traceClaude(nodeFile: string, event: string, fields: ClaudeTrace
 }
 
 export function traceCodex(directory: string, event: string) {
+  if (!chatEvent(event)) return;
   writeIntegrationTrace(path.join(directory, 'node.json'), 'chatgpt.jsonl', event, {});
+  // Preserve failures even if routine hook probes displace them from the activity tail.
+  if (
+    !event.startsWith('hook.status-') &&
+    !event.startsWith('hook.probe-') &&
+    !event.endsWith('.hook-registered') &&
+    !event.endsWith('.verified') &&
+    event !== 'desktop.refresh-requested'
+  )
+    traceSupport(directory, 'chatgpt.' + event);
 }
 
+export function traceSupport(directory: string, event: string, code?: string) {
+  if (supportEvent(event))
+    writeIntegrationTrace(path.join(directory, 'node.json'), 'support.jsonl', event, {}, code);
+}
+export function nodeFailure(root: string, event: string, code?: string) {
+  traceSupport(path.join(root, 'Integrations'), event, code);
+}
 function writeIntegrationTrace(
   nodeFile: string,
-  logName: 'claude-code.jsonl' | 'chatgpt.jsonl',
+  logName: 'claude-code.jsonl' | 'chatgpt.jsonl' | 'support.jsonl',
   event: string,
   fields: ClaudeTraceFields,
+  code?: string,
 ) {
   let fd: number | undefined;
   try {
@@ -112,8 +133,7 @@ function writeIntegrationTrace(
       create = before ? 0 : constants.O_CREAT | constants.O_EXCL;
     fd = openSync(filename, constants.O_WRONLY | constants.O_APPEND | noFollow | create, 0o600);
     const file = fstatSync(fd, { bigint: true });
-    if (!regularFile(file) || (before && !sameFile(before, file)) || file.size >= BigInt(limit))
-      return;
+    if (!regularFile(file) || (before && !sameFile(before, file))) return;
     const current = existing(filename),
       currentDir = lstatSync(directory, { bigint: true });
     if (
@@ -130,7 +150,12 @@ function writeIntegrationTrace(
       ((file.mode & 0o077n) !== 0n || (process.getuid && file.uid !== BigInt(process.getuid())))
     )
       return;
+    if (file.size >= BigInt(limit)) {
+      if (logName === 'claude-code.jsonl') return;
+      ftruncateSync(fd, 0);
+    }
     const safe: Record<string, string | number> = {};
+    if (code) safe.code = diagnosticCode(code);
     for (const [key, value] of Object.entries(fields)) {
       if (identifiers.has(key) && (typeof value === 'string' || typeof value === 'number'))
         safe[key] = createHash('sha256').update(String(value)).digest('hex').slice(0, 20);
@@ -152,5 +177,60 @@ function writeIntegrationTrace(
         /* Best-effort logging cannot affect delivery. */
       }
     }
+  }
+}
+
+export function diagnosticTail(directory: string, log: 'chatgpt' | 'support') {
+  const rows: string[] = [];
+  let fd: number | undefined;
+  try {
+    const dir = path.join(directory, 'Diagnostics');
+    const filename = path.join(dir, log + '.jsonl');
+    const folder = existing(dir);
+    if (!folder?.isDirectory()) return ['unavailable'];
+    const before = existing(filename);
+    if (!before) return ['empty'];
+    if (!regularFile(before)) return ['unavailable'];
+    fd = openSync(
+      filename,
+      constants.O_RDONLY |
+        (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK),
+    );
+    const stat = fstatSync(fd, { bigint: true });
+    if (
+      !regularFile(stat) ||
+      !sameFile(before, stat) ||
+      !sameFile(folder, lstatSync(dir, { bigint: true }))
+    )
+      return ['unavailable'];
+    const length = Math.min(Number(stat.size), 128 * 1024);
+    const chunk = Buffer.alloc(length);
+    const count = readSync(fd, chunk, 0, length, Number(stat.size) - length);
+    for (const line of chunk.toString('utf8', 0, count).split('\n')) {
+      if (!line || line.length > 512) continue;
+      try {
+        const { at, event, code } = JSON.parse(line);
+        if (
+          typeof at !== 'string' ||
+          !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(at) ||
+          typeof event !== 'string'
+        )
+          continue;
+        if (!(log === 'support' ? supportEvent(event) : chatEvent(event))) continue;
+        rows.push(at + ' ' + event + (code ? ' ' + diagnosticCode(code) : ''));
+      } catch {
+        /* Ignore partial or obsolete records. */
+      }
+    }
+    return rows.length ? rows.slice(-60) : ['empty'];
+  } catch {
+    return ['unavailable'];
+  } finally {
+    if (fd !== undefined)
+      try {
+        closeSync(fd);
+      } catch {
+        /* best effort */
+      }
   }
 }

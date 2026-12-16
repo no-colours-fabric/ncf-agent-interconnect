@@ -1,3 +1,4 @@
+import { nodeFailure } from '../integrations/claude-diagnostics.js';
 import path from 'node:path';
 import type { DesktopSessionDelivery, DeliveryAction } from '../shared/desktop-session-delivery.js';
 import type { BrowserWindow, Dialog } from 'electron';
@@ -91,13 +92,27 @@ export function createMcpSetupHandler(
     }
     return { configurations: [...candidates], choose: !running || candidates.size > 1 };
   }
-  const desktopDelivery = options.createDesktopDelivery?.(async () => {
+  const nativeDelivery = options.createDesktopDelivery?.(async () => {
     const remembered = await paths.get('codex');
     const targets = remembered ? undefined : await quickProfiles();
     const selected = remembered ?? (targets && !targets.choose ? targets.configurations[0] : null);
     const configured = selected && (await setup.configuredCodexFile(selected));
     return configured ? path.dirname(configured) : null;
   });
+  const desktopDelivery =
+    nativeDelivery &&
+    (async (action: DeliveryAction, expected?: string) => {
+      const status = await nativeDelivery(action, expected);
+      if ('diagnostic' in status && status.diagnostic)
+        nodeFailure(
+          options.stateDirectory,
+          'background.' + action + '.' + status.diagnostic.operation.toLowerCase(),
+          status.diagnostic.code,
+        );
+      else if (['unavailable', 'conflict', 'close-required'].includes(status.state))
+        nodeFailure(options.stateDirectory, 'background.' + action + '.' + status.state);
+      return status;
+    });
   const startupCheck = setup.statusAll().catch(() => undefined);
   return async (method, raw, owner) => {
     if (method === 'desktopSessionDelivery') {

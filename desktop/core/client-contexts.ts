@@ -1,3 +1,5 @@
+import { nodeFailure } from '../integrations/claude-diagnostics.js';
+import { errorCode, toolEvent } from '../integrations/diagnostic-codes.js';
 import { nativeMessageId, sendInputHash } from '../integrations/send-hash.js';
 import { sendInputSchema } from '../shared/send-input.js';
 import { changedSender, sendFromChat } from './chat-send.js';
@@ -190,7 +192,9 @@ export class ClientContexts {
       verify();
       return { result: presentAgentResult('agent_send', result) };
     } catch (error) {
-      return { result: agentToolFailure('agent_send', error, input.args, true), isError: true };
+      const result = agentToolFailure('agent_send', error, input.args, true);
+      nodeFailure(this.service.directory, toolEvent('agent_send', result.status), errorCode(error));
+      return { result, isError: true };
     }
   }
   private setup: Promise<unknown> = Promise.resolve();

@@ -355,6 +355,10 @@ export const it: Messages = {
     'Gli agenti possono inviarsi file solo dalle cartelle elencate. L’invio di file da altre cartelle viene bloccato.',
   btnAddFolder: 'Aggiungi cartella',
   btnRemoveExportFolder: 'Rimuovi «{path}» dalle cartelle di esportazione consentite',
+  copyDiagnostics: 'Copia rapporto diagnostico',
+  diagnosticPrivacy:
+    'Include versioni, stato delle impostazioni ed eventi recenti. Sono esclusi messaggi, nomi, percorsi e chiavi.',
+  diagnosticCopyFailed: 'Impossibile copiare il rapporto.',
   settingsDiagnostics: 'Diagnostica',
   settingsNodeId: 'Nodo: {id}',
   settingsMcp: 'MCP: {url}',

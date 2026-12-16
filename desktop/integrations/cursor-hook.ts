@@ -1,3 +1,4 @@
+import { traceSupport } from './claude-diagnostics.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { cursorSendPending, sendInputSchema } from '../shared/send-input.js';
@@ -165,6 +166,8 @@ export async function runCursorHook(
       ].includes(tool)
     )
       return ignore;
+    const log = (code: string) =>
+      traceSupport(path.dirname(nodeFile), 'cursor.' + (before ? 'before' : 'after') + '.' + code);
     let alias = false;
     let witness: string | undefined;
     if (before) {
@@ -181,8 +184,18 @@ export async function runCursorHook(
         (!alias && raw.command !== command) ||
         raw.url ||
         raw.mcp_server_url
-      )
+      ) {
+        log(
+          raw.url || raw.mcp_server_url
+            ? 'remote'
+            : !['ncf_agent_interconnect', 'user-ncf_agent_interconnect'].includes(
+                  String(raw.mcp_server_name),
+                )
+              ? 'server'
+              : 'command',
+        );
         return ignore;
+      }
     } else {
       const output = toolInput(raw.tool_output);
       if (
@@ -192,18 +205,27 @@ export async function runCursorHook(
         output.content.length !== 1 ||
         output.content[0]?.type !== 'text' ||
         typeof output.content[0]?.text !== 'string'
-      )
+      ) {
+        log('output');
         return {};
+      }
       const text = output.content[0].text;
       if (text !== cursorSendPending) {
-        if (!text.startsWith(cursorSendPending + ' ')) return {};
+        if (!text.startsWith(cursorSendPending + ' ')) {
+          log('marker');
+          return {};
+        }
         witness = text.slice(cursorSendPending.length + 1);
-        if (!witness || !/^[A-Za-z0-9_-]{16}$/.test(witness)) return {};
+        if (!witness || !/^[A-Za-z0-9_-]{16}$/.test(witness)) {
+          log('witness');
+          return {};
+        }
       }
     }
     const args = toolInput(raw.tool_input);
     const parsed = sendInputSchema.safeParse(args);
     if (!parsed.success || typeof raw.tool_use_id !== 'string' || !raw.tool_use_id.length) {
+      log('arguments');
       if (!before) return {};
       return {
         permission: 'deny',
@@ -231,6 +253,7 @@ export async function runCursorHook(
       if (outcome.bridgeMissing)
         process.stderr.write('NCF Cursor postToolUse: missing bridge confirmation\n');
       if (!outcome.result) {
+        log(outcome.bridgeMissing ? 'bridge-missing' : 'pending-missing');
         if (!witness) return {};
         return {
           updated_mcp_tool_output: {
@@ -257,6 +280,17 @@ export async function runCursorHook(
               : code === 'ECONNRESET'
                 ? 'connection reset'
                 : 'local request failed';
+      const reasons: Record<string, string> = {
+        'hook key unavailable or invalid': 'key',
+        'node descriptor unavailable or invalid': 'descriptor',
+        'invalid node response': 'response',
+        'local request deadline': 'timeout',
+        'connection refused': 'refused',
+        'connection reset': 'reset',
+      };
+      log(
+        /^HTTP [1-5]\d\d$/.test(reason) ? 'http-' + reason.slice(5) : (reasons[reason] ?? 'failed'),
+      );
       process.stderr.write(`NCF Cursor ${event}: ${reason}\n`);
       if (before)
         return {

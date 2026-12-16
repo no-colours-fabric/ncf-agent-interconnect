@@ -20,6 +20,24 @@ test('only ChatGPT’s current, enabled, matching profile hook can confirm sendi
   const inspect = (rows: unknown[]) => codexSendHookState({ data: rows }, sourcePath, command);
   const status = (change: Partial<typeof hook>) =>
     inspect([{ ...row, hooks: [{ ...hook, ...change }] }]);
+  const reasons: string[] = [];
+  for (const hooks of [
+    [],
+    [{ ...hook, matcher: 'other' }],
+    [{ ...hook, command: 'other' }],
+    [hook, hook],
+  ])
+    assert.equal(
+      codexSendHookState(
+        { data: [{ ...row, hooks }] },
+        sourcePath,
+        command,
+        process.platform,
+        (reason) => reasons.push(reason),
+      ),
+      'unknown',
+    );
+  assert.deepEqual(reasons, ['missing', 'matcher', 'command', 'duplicate']);
   assert.equal(status({}), 'review');
   assert.equal(status({ trustStatus: 'modified' }), 'review');
   assert.equal(status({ trustStatus: 'trusted' }), 'trusted');

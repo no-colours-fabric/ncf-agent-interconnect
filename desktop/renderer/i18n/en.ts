@@ -341,6 +341,10 @@ export const en: Messages = {
     'Agents can send files to each other only from the folders listed here. Files from other folders are blocked.',
   btnAddFolder: 'Add folder',
   btnRemoveExportFolder: 'Remove {path} from permitted export folders',
+  copyDiagnostics: 'Copy diagnostic report',
+  diagnosticPrivacy:
+    'Includes versions, settings status and recent events. Excludes messages, names, paths and keys.',
+  diagnosticCopyFailed: 'Couldn’t copy the report.',
   settingsDiagnostics: 'Diagnostics',
   settingsNodeId: 'Node: {id}',
   settingsMcp: 'MCP: {url}',

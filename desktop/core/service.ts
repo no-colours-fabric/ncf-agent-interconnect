@@ -1,3 +1,5 @@
+import { nodeFailure } from '../integrations/claude-diagnostics.js';
+import { errorCode } from '../integrations/diagnostic-codes.js';
 import { ManualChatChannels } from './manual-chat-channel.js';
 import { CodexSends } from './codex-send.js';
 import { EventEmitter } from 'node:events';
@@ -742,6 +744,7 @@ export class NodeService extends EventEmitter {
     return current() && search.startSearch();
   }
   private problem(message: string): void {
+    nodeFailure(this.directory, 'node.problem');
     this.errors = [...this.errors.slice(-19), message];
     this.emit('change');
   }
@@ -3926,9 +3929,12 @@ export class NodeService extends EventEmitter {
                 result.state,
                 result.error ?? null,
               );
+            if (result.error || ['failed', 'uncertain', 'revoked'].includes(result.state))
+              nodeFailure(this.directory, 'delivery.' + status.kind + '.' + result.state);
             offered = result.state === 'offered';
           }
         } catch (e) {
+          nodeFailure(this.directory, 'delivery.' + status.kind + '.failed', errorCode(e));
           if (attempt) {
             try {
               const phase = this.store.deliveryAttempt(attempt.id).meta.phase;

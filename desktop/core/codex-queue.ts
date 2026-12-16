@@ -644,12 +644,18 @@ export function codexSendHookState(
   configuration: string,
   command: string,
   platform: NodeJS.Platform = process.platform,
+  report?: (reason: string) => void,
 ): CodexSendHookState {
+  const unknown = (reason: string) => {
+    report?.(reason);
+    return 'unknown' as const;
+  };
   const parsed = hooksList.safeParse(result);
-  if (!parsed.success) return 'unknown';
+  if (!parsed.success) return unknown('schema');
   const directory = (platform === 'win32' ? path.win32 : path).dirname(configuration);
   const rows = parsed.data.data.filter((row) => sameHookPath(row.cwd, directory, platform));
-  if (rows.length !== 1 || rows[0].errors.length) return 'unknown';
+  if (rows.length !== 1) return unknown('profile');
+  if (rows[0].errors.length) return unknown('errors');
   const matching = rows[0].hooks.filter(
     (hook) =>
       sameHookPath(hook.sourcePath, configuration, platform) &&
@@ -658,29 +664,52 @@ export function codexSendHookState(
       hook.handlerType === 'command' &&
       hook.command === command,
   );
-  if (matching.length !== 1) return 'unknown';
+  if (matching.length !== 1) {
+    if (matching.length) return unknown('duplicate');
+    const candidates = rows[0].hooks.filter(
+      (h) =>
+        sameHookPath(h.sourcePath, configuration, platform) &&
+        h.eventName === 'preToolUse' &&
+        h.handlerType === 'command',
+    );
+    if (candidates.some((h) => h.command === command)) return unknown('matcher');
+    if (candidates.some((h) => h.matcher === codexChatHookMatcher)) return unknown('command');
+    return unknown('missing');
+  }
   const hook = matching[0];
   if (hook.trustStatus === 'modified' || hook.trustStatus === 'untrusted') return 'review';
   if (!hook.enabled) return 'disabled';
-  return hook.trustStatus === 'trusted' || hook.trustStatus === 'managed' ? 'trusted' : 'unknown';
+  return hook.trustStatus === 'trusted' || hook.trustStatus === 'managed'
+    ? 'trusted'
+    : unknown('trust');
 }
 
 /** Read vendor-owned hook status. Only ChatGPT can collect the owner's trust decision. */
 export async function inspectCodexSendHook(
   configuration: string,
   command: string,
+  report?: (reason: string) => void,
 ): Promise<CodexSendHookState> {
   try {
     if (
       path.basename(configuration) !== 'config.toml' ||
       !sameHookPath(await realpath(configuration), configuration, process.platform)
-    )
+    ) {
+      report?.('path');
       return 'unknown';
+    }
     const home = path.dirname(configuration);
     return await withSharedServer(home, AbortSignal.timeout(2500), async (call) =>
-      codexSendHookState(await call('hooks/list', { cwds: [home] }), configuration, command),
+      codexSendHookState(
+        await call('hooks/list', { cwds: [home] }),
+        configuration,
+        command,
+        process.platform,
+        report,
+      ),
     );
   } catch {
+    report?.('unavailable');
     return 'unknown';
   }
 }

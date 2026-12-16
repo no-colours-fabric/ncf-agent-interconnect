@@ -363,6 +363,10 @@ export const de: Messages = {
     'Agenten können einander nur Dateien aus den hier aufgeführten Ordnern senden. Der Versand aus anderen Ordnern wird blockiert.',
   btnAddFolder: 'Ordner hinzufügen',
   btnRemoveExportFolder: '„{path}“ aus den erlaubten Exportordnern entfernen',
+  copyDiagnostics: 'Diagnosebericht kopieren',
+  diagnosticPrivacy:
+    'Der Bericht enthält Versionen, den Einstellungsstatus und aktuelle Ereignisse. Nachrichten, Namen, Pfade und Schlüssel sind ausgeschlossen.',
+  diagnosticCopyFailed: 'Der Bericht konnte nicht kopiert werden.',
   settingsDiagnostics: 'Diagnose',
   settingsNodeId: 'Knoten: {id}',
   settingsMcp: 'MCP: {url}',

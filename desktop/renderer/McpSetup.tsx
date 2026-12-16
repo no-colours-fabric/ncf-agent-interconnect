@@ -1,3 +1,4 @@
+import { CopyDiagnostics } from './CopyDiagnostics.js';
 import { CodexSendHookStatus } from './CodexSendHookStatus.js';
 import { DesktopSessionDeliveryControl } from './DesktopSessionDeliveryControl.js';
 import { configurationProfile, type DeliveryIssue } from '../shared/desktop-session-delivery.js';
@@ -747,6 +748,7 @@ function ClientSetupDialog({
             formBusy={state.busy || deliveryBusy || !!setupBusy}
           />
         )}
+        <CopyDiagnostics invoke={invoke} locale={locale} />
         {state.previewRefreshed && state.preview && !result && (
           <Alert severity="warning">{copy.reviewHelp}</Alert>
         )}

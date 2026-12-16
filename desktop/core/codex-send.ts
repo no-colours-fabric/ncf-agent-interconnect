@@ -109,16 +109,25 @@ export class CodexSends {
 
   prepareConnect(raw: unknown) {
     const { thread, turn, call, nickname, hash } = connectWitness.parse(raw);
-    if (!this.service.integrationsReady) throw new CodexConnectUnverified();
+    if (!this.service.integrationsReady) {
+      this.recordFailure('connect.node-not-ready');
+      throw new CodexConnectUnverified();
+    }
     const key = keyOf(thread, turn, call);
     const now = Date.now();
     for (const [id, proof] of this.connects) if (proof.expires <= now) this.connects.delete(id);
     const prior = this.connects.get(key);
     if (prior) {
-      if (prior.hash !== hash) throw new CodexConnectUnverified();
+      if (prior.hash !== hash) {
+        this.recordFailure('connect.arguments-changed');
+        throw new CodexConnectUnverified();
+      }
       return;
     }
-    if (this.connects.size >= 2048) throw new CodexConnectUnverified();
+    if (this.connects.size >= 2048) {
+      this.recordFailure('connect.capacity');
+      throw new CodexConnectUnverified();
+    }
     const epoch = this.service.deliveryIncarnation;
     const stamp = this.service.store.sourceStamp(nickname);
     const destination = this.service.store.bindingForChat('Codex', thread);
@@ -137,8 +146,10 @@ export class CodexSends {
           current.connectionId !== stamp.connectionId ||
           chat?.connectionId !== destination?.connectionId ||
           chat?.generation !== destination?.generation
-        )
+        ) {
+          this.recordFailure('connect.owner-changed');
           throw new CodexConnectUnverified();
+        }
       },
     });
   }
@@ -156,6 +167,15 @@ export class CodexSends {
     }
     const proof = this.connects.get(key);
     if (!proof || proof.consumed || proof.hash !== connectInputHash(input)) {
+      if (!proof) {
+        const [chat, turn] = JSON.parse(key);
+        const prefix = JSON.stringify([chat, turn]).slice(0, -1) + ',';
+        for (const [other, entry] of this.connects)
+          if (other.startsWith(prefix) && !entry.consumed && entry.expires > Date.now()) {
+            this.recordFailure('connect.other-call-in-turn');
+            break;
+          }
+      }
       this.recordFailure(
         !proof
           ? 'connect.no-matching-hook'
@@ -167,11 +187,14 @@ export class CodexSends {
     }
     const current = () => {
       assertRequest();
-      if (this.connects.get(key) !== proof || Date.now() >= proof.expires)
+      if (this.connects.get(key) !== proof || Date.now() >= proof.expires) {
+        this.recordFailure('connect.expired');
         throw new CodexConnectUnverified();
+      }
       proof.assertOwner();
     };
     current();
+    traceCodex(path.join(this.service.directory, 'Integrations'), 'connect.verified');
     proof.consumed = true;
     return current;
   }
@@ -193,6 +216,7 @@ export class CodexSends {
       throw missingWitness();
     }
     const { binding, profile } = item;
+    if (!binding || !profile) this.recordFailure('send.unbound');
     if (!binding || !profile)
       throw new SendChatRequired(
         'send_chat_unbound',
@@ -210,8 +234,10 @@ export class CodexSends {
         profile.released ||
         owner?.connectionId !== binding.connectionId ||
         owner?.generation !== binding.generation
-      )
+      ) {
+        this.recordFailure(item.expires <= Date.now() ? 'send.expired' : 'send.owner-changed');
         throw changedSender();
+      }
     };
     current();
     if (!item.result)

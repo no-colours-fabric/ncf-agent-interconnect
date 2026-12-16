@@ -359,6 +359,10 @@ export const es: Messages = {
     'Los agentes solo pueden enviarse archivos desde las carpetas de esta lista. Se bloquea el envío de archivos desde otras carpetas.',
   btnAddFolder: 'Añadir carpeta',
   btnRemoveExportFolder: 'Quitar «{path}» de las carpetas de exportación permitidas',
+  copyDiagnostics: 'Copiar informe de diagnóstico',
+  diagnosticPrivacy:
+    'Incluye versiones, estado de la configuración y eventos recientes. Se excluyen mensajes, nombres, rutas y claves.',
+  diagnosticCopyFailed: 'No se pudo copiar el informe.',
   settingsDiagnostics: 'Diagnóstico',
   settingsNodeId: 'Nodo: {id}',
   settingsMcp: 'MCP: {url}',

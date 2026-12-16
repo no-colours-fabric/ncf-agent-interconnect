@@ -1,3 +1,4 @@
+import { CopyDiagnostics } from './CopyDiagnostics.js';
 import { PairingApprovalPopup } from './PairingApprovalPopup.js';
 import { AttachmentCleanup } from './AttachmentCleanup.js';
 import { AttachmentLimitSettings } from './AttachmentLimitSettings.js';
@@ -714,6 +715,7 @@ function App({
               <Typography variant="h6" sx={{ mb: 2 }}>
                 {t(locale, 'settingsDiagnostics')}
               </Typography>
+              <CopyDiagnostics invoke={call} locale={locale} />
               <Stack component="dl" spacing={2} sx={{ m: 0 }}>
                 {(
                   [

@@ -2736,3 +2736,40 @@ test('Desktop branding does not veto a verified connect or send and conflicting 
   );
   assert.equal(service.store.history('desktop').messages.length, 1);
 });
+
+test('support report distinguishes missing hook from an unverified ChatGPT transport for the same MCP error', async (t) => {
+  const { directory, service, client } = await recoveryMcp(t, {});
+  const thread = randomUUID();
+  const { event, request } = nativeConnect(thread, { nickname: 'PrivateFixture' });
+  const noHook = await client.callTool(request);
+  assert.equal((noHook.structuredContent as { status: string })?.status, 'connect_chat_unverified');
+  const { supportReport } = await import('../desktop/main/support-report.js');
+  const report = () => supportReport(directory, { version: '3.2.0' });
+  assert.match(report(), /connect.no-matching-hook/);
+  assert.doesNotMatch(report(), /connect.hook-registered/);
+  await runCodexSendHook(path.join(directory, 'Integrations'), event);
+  const shared = new Client({ name: 'Codex', version: 'fixture' });
+  await shared.connect(
+    new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
+      requestInit: { headers: { authorization: 'Bearer ' + service.settings.value.localToken } },
+    }),
+  );
+  t.after(() => shared.close());
+  const unverified = await shared.callTool(request);
+  assert.equal(
+    (unverified.structuredContent as { status: string })?.status,
+    'connect_chat_unverified',
+  );
+  const result = report();
+  assert.match(result, /connect.hook-registered/);
+  assert.match(result, /connect.transport-missing/);
+  assert.equal(result.match(/mcp\.agent_connect\.connect_chat_unverified/g)?.length, 2);
+  for (const value of [
+    thread,
+    'PrivateFixture',
+    event.tool_use_id,
+    service.settings.value.localToken,
+  ])
+    assert.ok(!result.includes(value));
+  assert.equal(service.store.bindingForChat('Codex', thread) ?? null, null);
+});

@@ -352,6 +352,10 @@ export const ptBR: Messages = {
     'Os agentes só podem enviar arquivos uns aos outros a partir das pastas listadas. O envio de arquivos de outras pastas é bloqueado.',
   btnAddFolder: 'Adicionar pasta',
   btnRemoveExportFolder: 'Remover “{path}” das pastas de exportação permitidas',
+  copyDiagnostics: 'Copiar relatório de diagnóstico',
+  diagnosticPrivacy:
+    'Inclui versões, estado das configurações e eventos recentes. Exclui mensagens, nomes, caminhos e chaves.',
+  diagnosticCopyFailed: 'Não foi possível copiar o relatório.',
   settingsDiagnostics: 'Diagnóstico',
   settingsNodeId: 'Nó: {id}',
   settingsMcp: 'MCP: {url}',

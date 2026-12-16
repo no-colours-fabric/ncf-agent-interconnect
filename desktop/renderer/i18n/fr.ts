@@ -358,6 +358,10 @@ export const fr: Messages = {
     'Les agents ne peuvent s’envoyer des fichiers que depuis les dossiers indiqués. L’envoi de fichiers depuis d’autres dossiers est bloqué.',
   btnAddFolder: 'Ajouter un dossier',
   btnRemoveExportFolder: 'Retirer « {path} » des dossiers d’export autorisés',
+  copyDiagnostics: 'Copier le rapport de diagnostic',
+  diagnosticPrivacy:
+    'Le rapport contient les versions, l’état des paramètres et les événements récents. Les messages, noms, chemins et clés sont exclus.',
+  diagnosticCopyFailed: 'Impossible de copier le rapport.',
   settingsDiagnostics: 'Diagnostics',
   settingsNodeId: 'Nœud : {id}',
   settingsMcp: 'MCP : {url}',

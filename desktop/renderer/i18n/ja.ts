@@ -347,6 +347,10 @@ export const ja: Messages = {
     'エージェント同士で送信できるのは、一覧にあるフォルダー内のファイルだけです。それ以外のフォルダーからの送信はブロックされます。',
   btnAddFolder: 'フォルダーを追加',
   btnRemoveExportFolder: '許可されたエクスポートフォルダーから「{path}」を除外',
+  copyDiagnostics: '診断レポートをコピー',
+  diagnosticPrivacy:
+    'バージョン、設定状況、最近のイベントが含まれます。メッセージ、名前、パス、キーは含まれません。',
+  diagnosticCopyFailed: 'レポートをコピーできませんでした。',
   settingsDiagnostics: '診断',
   settingsNodeId: 'ノード: {id}',
   settingsMcp: 'MCP: {url}',

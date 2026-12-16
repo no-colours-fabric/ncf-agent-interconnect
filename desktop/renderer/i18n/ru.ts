@@ -349,6 +349,10 @@ export const ru: Messages = {
     'Агенты могут пересылать друг другу файлы только из указанных папок. Пересылка файлов из других папок блокируется.',
   btnAddFolder: 'Добавить папку',
   btnRemoveExportFolder: 'Убрать «{path}» из разрешённых папок экспорта',
+  copyDiagnostics: 'Скопировать отчёт',
+  diagnosticPrivacy:
+    'В отчёте указаны версии, состояние настроек и последние события. Сообщения, имена, пути и ключи исключены.',
+  diagnosticCopyFailed: 'Не удалось скопировать отчёт.',
   settingsDiagnostics: 'Диагностика',
   settingsNodeId: 'Узел: {id}',
   settingsMcp: 'MCP: {url}',
