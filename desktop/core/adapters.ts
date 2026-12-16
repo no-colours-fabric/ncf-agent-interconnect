@@ -140,6 +140,7 @@ type CursorAdmission = {
 
 /** Event-driven exact-chat delivery through Cursor's native Agent hooks. */
 export class CursorHookAdapter implements AgentAdapter {
+  readonly wakeOnly = false;
   readonly contentGate = true;
   private state: AdapterState;
   private waiter?: CursorWaiter;

@@ -3685,6 +3685,9 @@ export class NodeService extends EventEmitter {
           this.observeCodexProjection(adapter, attempt);
       }
       if (!identity.unread && !(adapter instanceof ClaudeCodeAdapter)) continue;
+      // Only a completed stop hook can take a Cursor follow-up. Its arrival
+      // triggers a drain. Until then, leave the inbox available for MCP reads.
+      if (adapter instanceof CursorHookAdapter && !adapter.hasActiveWait()) continue;
       if (adapter instanceof ClaudeCodeAdapter && !adapter.nativeIncomingAvailable) {
         // No content stream can take this mailbox. A bounded private lookup
         // records waiting without materializing files or censusing the backlog.

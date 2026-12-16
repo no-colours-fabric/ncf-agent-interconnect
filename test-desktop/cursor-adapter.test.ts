@@ -797,7 +797,8 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
     recipientNickname: 'Курсор-ревьюер',
     text: 'После перезапуска',
   });
-  await until(() => service.store.dispatchState(second.id)?.state === 'failed');
+  assert.equal(service.store.get(second.id, 'in')?.state, 'ready');
+  assert.equal(service.store.dispatchState(second.id), null);
   await runCursorHook(nodeFile, 'beforeSubmitPrompt', {
     conversation_id: randomUUID(),
     prompt: 'Это другой чат.',
@@ -809,6 +810,7 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
   });
   assert.equal(service.adapters.get(body.binding.adapterId).status().state, 'recovering');
   assert.deepEqual(service.store.assertOwner(body.binding.connectionId).binding, originalBinding);
+  assert.equal(service.store.dispatchState(second.id), null);
   const secondWait = runCursorHook(nodeFile, 'stop', {
     conversation_id: conversationId,
     status: 'completed',
