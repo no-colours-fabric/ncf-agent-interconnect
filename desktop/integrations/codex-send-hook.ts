@@ -26,7 +26,10 @@ export async function runCodexSendHook(directory: string, value: unknown) {
     traceCodex(directory, 'hook.invalid-event');
     return {};
   }
-  if (parsed.data.review_only || parsed.data.agent_id || parsed.data.agent_type) return {};
+  if (parsed.data.review_only || parsed.data.agent_id || parsed.data.agent_type) {
+    traceCodex(directory, parsed.data.review_only ? 'hook.review-only' : 'hook.subagent');
+    return {};
+  }
   const event = parsed.data;
   const config = z
     .object({ url: z.url(), token: z.string().regex(/^[0-9a-f]{64}$/) })
@@ -81,7 +84,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (size > 1024 * 1024) throw new Error();
       chunks.push(Buffer.from(chunk));
     }
-    await runCodexSendHook(process.argv[2], JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    await runCodexSendHook(
+      process.argv[2],
+      JSON.parse(
+        Buffer.concat(chunks)
+          .toString('utf8')
+          .replace(/^\uFEFF/, ''),
+      ),
+    );
   } catch {
     if (process.argv[2]) traceCodex(process.argv[2], 'hook.registration-failed');
   }

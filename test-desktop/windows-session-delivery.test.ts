@@ -9,6 +9,11 @@ import type { DesktopSessionDelivery } from '../desktop/shared/desktop-session-d
 
 const require = createRequire(import.meta.url);
 const service = require('../desktop/integrations/codex-windows-service.cjs') as {
+  stockData(
+    appData: string,
+    env: NodeJS.ProcessEnv,
+    canonical: (file: string, dir: boolean) => Promise<string>,
+  ): Promise<string>;
   parseSettings(text: string): unknown;
   address(settings: { pipeId: string }): string;
   runCommand(options: { appExecutable: string }): string;
@@ -78,7 +83,7 @@ function fixture(selectedProfile?: string | null) {
     },
     async stockData() {
       calls.push('layout');
-      return { state: 'ready' as const, directory: 'C:\\Roaming\\Codex' };
+      return 'C:\\Roaming\\Codex';
     },
     async stockProfile() {
       return profile;
@@ -260,10 +265,12 @@ test(
 );
 test('Windows refuses unsupported profile layouts without service mutation', native, async () => {
   const f = fixture();
-  f.dependencies.stockData = async () => ({ state: 'profileUnavailable' }) as never;
+  f.dependencies.stockData = async () => {
+    throw Object.assign(Error('denied'), { code: 'EACCES' });
+  };
   assert.deepEqual(await f.handler('enable', f.profile), {
     state: 'unavailable',
-    diagnostic: { operation: 'verifyProfile', code: 'DESKTOP_DATA' },
+    diagnostic: { operation: 'verifyProfile', code: 'EACCES' },
   });
   assert.ok(!f.calls.includes('save') && !f.calls.includes('start'));
 });
@@ -291,4 +298,44 @@ test('service settings reject executable input, UNC profiles and malformed ident
     '"C:\\测试\\NCF Agent Interconnect.exe" --chatgpt-service',
   );
   assert.throws(() => service.runCommand({ appExecutable: 'bad" command' }));
+});
+
+test('Windows broker validates both MSIX locations without choosing a chat by folder presence', async () => {
+  const env = { APPDATA: 'C:\\Users\\Test\\Roaming', LOCALAPPDATA: 'C:\\Users\\Test\\Local' };
+  const logical = path.win32.join(env.APPDATA, 'Codex');
+  const redirected = path.win32.join(
+    env.LOCALAPPDATA,
+    'Packages',
+    'OpenAI.Codex_2p2nqsd0c76g0',
+    'LocalCache',
+    'Roaming',
+    'Codex',
+  );
+  for (const present of [[], [logical], [redirected], [logical, redirected]] as string[][]) {
+    const checked: string[] = [];
+    assert.equal(
+      await service.stockData(env.APPDATA, env, async (filename, directory) => {
+        assert.equal(directory, true);
+        checked.push(filename);
+        if (filename !== env.APPDATA && !present.includes(filename))
+          throw Object.assign(Error(), { code: 'ENOENT' });
+        return filename;
+      }),
+      logical,
+    );
+    assert.deepEqual(checked, [env.APPDATA, logical, redirected]);
+  }
+  await assert.rejects(
+    service.stockData(env.APPDATA + '-other', env, async (f) => f),
+    { code: 'EPROFILE' },
+  );
+  for (const location of [env.APPDATA, logical, redirected])
+    for (const code of ['EACCES', 'EPERM', 'ELOOP'])
+      await assert.rejects(
+        service.stockData(env.APPDATA, env, async (file) => {
+          if (file === location) throw Object.assign(Error(), { code });
+          return file;
+        }),
+        { code },
+      );
 });

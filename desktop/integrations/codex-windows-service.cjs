@@ -254,6 +254,39 @@ function start(options, m) {
   }
   return pending;
 }
+// The broker compares the GUI's logical roaming path. MSIX may back it with
+// package-private storage. Never select a GUI data directory by its contents.
+async function stockData(appData, env = process.env, canonical = bridge.canonical) {
+  const roaming = env.APPDATA,
+    local = env.LOCALAPPDATA;
+  if (
+    !roaming ||
+    !local ||
+    !/^[a-z]:[\\]/i.test(roaming) ||
+    !/^[a-z]:[\\]/i.test(local) ||
+    !appData ||
+    roaming.toLowerCase() !== appData.toLowerCase()
+  )
+    throw Object.assign(Error('Windows profile environment mismatch'), { code: 'EPROFILE' });
+  await canonical(roaming, true);
+  const logical = path.win32.join(roaming, 'Codex');
+  const redirected = path.win32.join(
+    local,
+    'Packages',
+    'OpenAI.Codex_2p2nqsd0c76g0',
+    'LocalCache',
+    'Roaming',
+    'Codex',
+  );
+  for (const candidate of [logical, redirected]) {
+    try {
+      await canonical(candidate, true);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
+  return logical;
+}
 async function run(options) {
   const m = await readSettings(options);
   if (!m?.enabled) return;
@@ -267,6 +300,7 @@ async function run(options) {
     process.send?.({ state: 'close-required' });
     return;
   }
+  const desktop = await stockData(options.appData ?? process.env.APPDATA);
   await prepareControl(m);
   let endpointChanged = false;
   const watcher = watch(path.join(m.profile, 'app-server-control'), (_event, filename) => {
@@ -283,7 +317,7 @@ async function run(options) {
       path.join(pkg.root, 'app', 'ChatGPT.exe'),
       path.basename(pkg.root),
       m.profile,
-      path.join(process.env.APPDATA, 'Codex'),
+      desktop,
       options.appExecutable,
     ],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
@@ -548,6 +582,7 @@ async function run(options) {
   }
 }
 module.exports = {
+  stockData,
   parseSettings,
   locations,
   address,

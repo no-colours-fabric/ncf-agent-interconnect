@@ -384,8 +384,11 @@ function setupIpc(): void {
   };
   const mcpSetup = createMcpSetupHandler({
     runningCodexConfiguration,
-    codexSendHookStatus: (configuration) =>
-      inspectCodexSendHook(configuration, access.current().codexSendCommand()),
+    codexSendHookStatus: async (configuration) => {
+      const status = await inspectCodexSendHook(configuration, access.current().codexSendCommand());
+      traceCodex(path.join(userData, 'Integrations'), 'hook.status-' + status);
+      return status;
+    },
     createDesktopDelivery:
       !app.isPackaged || alternateUserData
         ? undefined

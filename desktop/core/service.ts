@@ -154,8 +154,10 @@ interface AutomaticConnectInput {
   resetHistory?: boolean;
 }
 
-export function codexThreadId(host: McpHost): string | undefined {
-  if (!/codex/i.test(host.client)) return;
+export function codexThreadId(host: McpHost, verifiedTransport = false): string | undefined {
+  // The native transport and one-use hook authenticate connect/send. Desktop
+  // may advertise a different product name after an update.
+  if (!verifiedTransport && !/codex/i.test(host.client)) return;
   let metadata = host.meta?.['x-codex-turn-metadata'];
   if (typeof metadata === 'string') {
     try {

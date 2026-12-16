@@ -1804,8 +1804,8 @@ async function recoveryMcp(
   return { directory, service, client, connect };
 }
 
-async function codexHostClient(t: test.TestContext, service: NodeService) {
-  const client = new Client({ name: 'Codex', version: 'fixture' });
+async function codexHostClient(t: test.TestContext, service: NodeService, name = 'Codex') {
+  const client = new Client({ name, version: 'fixture' });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
       requestInit: {
@@ -2698,4 +2698,41 @@ test('Codex confirms a new or disconnected name in the owning running profile wh
     assert.doesNotMatch(body, /contextToken|connection confirmation/i);
   }
   assert.equal(await prefs.get('codex'), paths[0]);
+});
+
+test('Desktop branding does not veto a verified connect or send and conflicting invocation data never binds', async (t) => {
+  const f = await fixture(t);
+  const { service, directory } = await recoveryMcp(t, { codexSockets: () => [f.profile.socket!] });
+  const client = await codexHostClient(t, service, 'ChatGPT Desktop');
+  const thread = f.profile.threadId!;
+  const { event, request } = nativeConnect(thread, { nickname: 'Desktop' });
+  const metadata = { threadId: thread, turnId: event.turn_id };
+  const call = (data: unknown) =>
+    client.callTool({ ...request, _meta: { ...request._meta, 'x-codex-turn-metadata': data } });
+  const witness = (fields: Record<string, unknown>) =>
+    runCodexSendHook(path.join(directory, 'Integrations'), { ...event, ...fields });
+  await witness({ review_only: true });
+  assert.equal((await call(metadata)).isError, true);
+  await witness({ agent_type: 'worker' });
+  assert.equal((await call(metadata)).isError, true);
+  await witness({});
+  assert.equal((await call({ ...metadata, turn_id: randomUUID() })).isError, true);
+  assert.equal((await call({ ...metadata, thread_id: randomUUID() })).isError, true);
+  assert.equal((await call({ ...metadata, turnId: randomUUID() })).isError, true);
+  assert.equal(
+    ((await call(JSON.stringify(metadata))).structuredContent as { status: string }).status,
+    'connected',
+  );
+  assert.equal((await call(metadata)).isError, true);
+  const send = nativeSend(thread, {
+    recipientNode: service.settings.value.nodeId,
+    recipientNickname: 'Recipient',
+    text: 'Test',
+  });
+  await runCodexSendHook(path.join(directory, 'Integrations'), send.event);
+  assert.equal(
+    ((await client.callTool(send.request)).structuredContent as { accepted: boolean }).accepted,
+    true,
+  );
+  assert.equal(service.store.history('desktop').messages.length, 1);
 });

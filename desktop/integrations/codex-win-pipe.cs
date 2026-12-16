@@ -138,8 +138,22 @@ internal static class CodexWinPipe {
         }
         Pin(cache,true);for(int i=0;i<names.Length;i++){stage="cache-"+names[i];string file=Path.Combine(cache,names[i]);Pin(file,false);if(Hash(file)!=hashes[i])throw new Exception("CLI_IDENTITY");}codeModeHostPath=Path.Combine(cache,"codex-code-mode-host.exe");return Path.Combine(cache,"codex.exe");
     }
+    // The MSIX process uses a logical roaming path, even when Windows redirects
+    // its storage. Pin existing backing directories without creating either one.
+    static void PinDesktopData() {
+        string roaming=Full(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+        if(!String.Equals(desktop,Path.Combine(roaming,"Codex"),StringComparison.OrdinalIgnoreCase))throw new Exception("DATA");
+        Pin(roaming,true);
+        string local=Full(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        string redirected=Path.Combine(local,"Packages","OpenAI.Codex_2p2nqsd0c76g0","LocalCache","Roaming","Codex");
+        foreach(string candidate in new[]{desktop,redirected}){
+            if(GetFileAttributesW(candidate)!=0xffffffff){Pin(candidate,true);continue;}
+            int error=Marshal.GetLastWin32Error();
+            if(error!=2&&error!=3)throw new Exception("DATA_PATH_"+error);
+        }
+    }
     static void StartServer() {
-        string cli=VendorCli();Pin(profile,true);Pin(desktop,true);string directory=Path.Combine(profile,"app-server-control");Pin(directory,true);
+        string cli=VendorCli();Pin(profile,true);PinDesktopData();string directory=Path.Combine(profile,"app-server-control");Pin(directory,true);
         // A separate hidden console makes Ctrl+C target exactly this broker and its verified CLI.
         FreeConsole();if(!AllocConsole())throw new Exception("CONSOLE");ShowWindow(GetConsoleWindow(),0);
         // A detached controller starts a new process group with Ctrl+C ignored.

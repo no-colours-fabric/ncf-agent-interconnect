@@ -330,7 +330,7 @@ export function createAgentMcp(
       !extra.openCodeV2Identity &&
       (extra.handoff?.codexTransport || /codex/i.test(host.client))
     ) {
-      const thread = codexThreadId(host);
+      const thread = codexThreadId(host, extra.handoff?.codexTransport === true);
       const handoff = extra.handoff;
       if (!thread || !handoff?.codexTransport || args.contextToken) {
         service.codexSends.recordFailure(
@@ -461,7 +461,7 @@ export function createAgentMcp(
         hash,
       );
       if (!native) {
-        const thread = codexThreadId(host);
+        const thread = codexThreadId(host, extra.handoff?.codexTransport === true);
         if (thread && extra.handoff?.codexTransport)
           return service.codexSends.send(thread, extra._meta, args, () => {
             if (!isActive()) throw changed();

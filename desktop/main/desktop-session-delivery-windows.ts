@@ -7,7 +7,6 @@ import path from 'node:path';
 import { deliveryStep, diagnosticFor } from './mac-delivery-failure.js';
 import { randomUUID } from 'node:crypto';
 import type { DesktopSessionDelivery, DeliveryAction } from '../shared/desktop-session-delivery.js';
-import { resolveWindowsCodexDesktopData } from './codex-shortcut-windows.js';
 
 export interface WindowsDesktopDeliveryOptions {
   userData: string;
@@ -54,11 +53,12 @@ interface Dependencies {
   runtime: Runtime;
   platform: Platform;
   metadata: (filename: string) => Promise<{ isFile(): boolean; isSymbolicLink(): boolean }>;
-  stockData: typeof resolveWindowsCodexDesktopData;
+  stockData: (appData: string) => Promise<string>;
   stockProfile: () => Promise<string>;
 }
 const require = createRequire(import.meta.url);
-const runtime = require('../integrations/codex-windows-service.cjs') as Runtime;
+const runtime = require('../integrations/codex-windows-service.cjs') as Runtime &
+  Pick<Dependencies, 'stockData'>;
 const platform = require('../integrations/codex-windows-bridge.cjs') as Platform;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const unavailable = (): DesktopSessionDelivery => ({ state: 'unavailable' });
@@ -71,7 +71,7 @@ export function createWindowsDesktopSessionDeliveryHandler(
     runtime,
     platform,
     metadata: lstat,
-    stockData: resolveWindowsCodexDesktopData,
+    stockData: runtime.stockData,
     stockProfile: () => platform.canonical(path.join(homedir(), '.codex'), true),
   },
 ): (action: DeliveryAction, expected?: string) => Promise<DesktopSessionDelivery> {
@@ -125,11 +125,8 @@ export function createWindowsDesktopSessionDeliveryHandler(
           .running !== 0
       )
         return { state: 'close-required' };
-      if ((await dependencies.stockData(options.appData, false)).state !== 'ready')
-        return {
-          state: 'unavailable',
-          diagnostic: { operation: 'verifyProfile', code: 'DESKTOP_DATA' },
-        };
+      if (action === 'enable')
+        await deliveryStep('verifyProfile', () => dependencies.stockData(options.appData));
       if (settings?.enabled && !same(settings.profile, profile)) return { state: 'conflict' };
       if (action === 'disable') {
         if (!settings) return ready;

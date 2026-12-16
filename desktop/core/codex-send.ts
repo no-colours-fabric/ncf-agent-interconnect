@@ -48,9 +48,20 @@ function invocationKey(thread: string, meta: Record<string, unknown> | undefined
       return;
     }
   }
-  const turn = z.object({ thread_id: z.literal(thread), turn_id: z.uuid() }).safeParse(info);
+  const parsed = z
+    .object({
+      thread_id: z.literal(thread).optional(),
+      threadId: z.literal(thread).optional(),
+      turn_id: z.uuid().optional(),
+      turnId: z.uuid().optional(),
+    })
+    .safeParse(info);
+  if (!parsed.success) return;
+  const { thread_id, threadId, turn_id, turnId } = parsed.data;
+  if (!(thread_id ?? threadId) || (turn_id && turnId && turn_id !== turnId)) return;
+  const turn = turn_id ?? turnId;
   const call = z.string().min(1).max(256).safeParse(meta?.callId);
-  if (turn.success && call.success) return keyOf(thread, turn.data.turn_id, call.data);
+  if (turn && call.success) return keyOf(thread, turn, call.data);
 }
 
 export class CodexSends {
