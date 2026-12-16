@@ -1,6 +1,9 @@
-# NCF Agent Interconnect 3.2.0-alpha-1-20261216T124335
+# NCF Agent Interconnect 3.2.0-alpha-2-20261216T135958
 
-Local macOS test build.
+Local macOS and Windows test builds.
+
+- Apply the Cursor setup once, confirm the migration if prompted, then restart Cursor or Grok Build. Agents Window can use the same hooks as the editor. Other user hooks are preserved.
+- Windows background delivery no longer requires an existing ChatGPT data folder at the legacy location. Chat registration also recognizes verified requests from clients reporting the ChatGPT Desktop name.
 
 - Reply-To stays the same for each agent name on a node. After a name transfer, replies go to the new chat. The same name on a different node has a separate address.
 - Replies using a new address no longer point to an individual message. Previously displayed message references still work.
