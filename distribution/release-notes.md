@@ -1,6 +1,8 @@
-# NCF Agent Interconnect 3.2.0-alpha-2-20261216T135958
+# NCF Agent Interconnect 3.2.0-alpha-3-20261216T175657
 
-Local macOS and Windows test builds.
+Local macOS test build.
+
+- Grok Build can send from the connected chat when it reports the MCP server name instead of its launch command. Restart Grok Build after updating NCF Agent Interconnect.
 
 - Apply the Cursor setup once, confirm the migration if prompted, then restart Cursor or Grok Build. Agents Window can use the same hooks as the editor. Other user hooks are preserved.
 - Windows background delivery no longer requires an existing ChatGPT data folder at the legacy location. Chat registration also recognizes verified requests from clients reporting the ChatGPT Desktop name.
