@@ -177,6 +177,8 @@ export type OpenCodeV2Evidence =
       projectID: string;
       workspace: string;
       sessionFingerprint?: string;
+      sessionCreated?: number;
+      workspaceID?: string;
     })
   | (EvidenceBase & {
       kind: 'arming';
@@ -342,6 +344,28 @@ function loopback(value: unknown): string {
 function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
+export function openCodeV2Fingerprint(
+  targetId: string,
+  generation: string,
+  directory: string,
+  workspaceID: string | undefined,
+  projectID: string,
+  sessionID: string,
+  created: number,
+): string {
+  return digest(
+    JSON.stringify([
+      targetId,
+      generation,
+      directory,
+      workspaceID ?? null,
+      projectID,
+      sessionID,
+      created,
+    ]),
+  );
+}
+
 function digest(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
@@ -459,6 +483,8 @@ export function parseOpenCodeV2Evidence(value: unknown): OpenCodeV2Evidence {
       'projectID',
       'workspace',
       ...(raw.sessionFingerprint !== undefined ? ['sessionFingerprint'] : []),
+      ...(raw.sessionCreated !== undefined ? ['sessionCreated'] : []),
+      ...(raw.workspaceID !== undefined ? ['workspaceID'] : []),
     ]);
     return {
       ...base,
@@ -467,6 +493,8 @@ export function parseOpenCodeV2Evidence(value: unknown): OpenCodeV2Evidence {
       sessionID: session(raw.sessionID),
       projectID: text(raw.projectID),
       workspace: text(raw.workspace, 4000),
+      ...(raw.sessionCreated !== undefined && { sessionCreated: integer(raw.sessionCreated) }),
+      ...(raw.workspaceID !== undefined && { workspaceID: text(raw.workspaceID) }),
       ...(raw.sessionFingerprint !== undefined && {
         sessionFingerprint: hash(raw.sessionFingerprint),
       }),
@@ -945,10 +973,17 @@ export async function startOpenCodeV2(
     if (typeof id !== 'string') return;
     if (event.location?.directory && event.location.directory !== workspace) return;
     if (event.type === 'session.deleted' || event.type === 'session.moved') {
+      // The host can also publish the move to the destination location.
+      if (
+        event.type === 'session.moved' &&
+        object(event.data.location ?? {}).directory === workspace
+      )
+        return;
       beforeBind.delete(id);
       for (const proof of proofs.values()) if (proof.sessionID === id) proof.valid = false;
       const bound = sessions.get(id);
-      if (bound) revoke(bound, 'V2_SESSION_ENDED');
+      if (bound)
+        revoke(bound, event.type === 'session.moved' ? 'V2_SESSION_MOVED' : 'V2_SESSION_ENDED');
       return;
     }
     if (event.type === 'session.inbox.delivered') {
@@ -1097,16 +1132,16 @@ export async function startOpenCodeV2(
         sessionID: command.sessionID,
         projectID: info.projectID,
         workspace,
-        sessionFingerprint: digest(
-          JSON.stringify([
-            provision.targetId,
-            provision.generation,
-            workspace,
-            info.location.workspaceID ?? null,
-            info.projectID,
-            info.id,
-            info.time.created,
-          ]),
+        sessionCreated: info.time.created,
+        ...(info.location.workspaceID !== undefined && { workspaceID: info.location.workspaceID }),
+        sessionFingerprint: openCodeV2Fingerprint(
+          provision.targetId,
+          provision.generation,
+          workspace,
+          info.location.workspaceID,
+          info.projectID,
+          info.id,
+          info.time.created,
         ),
       };
       return result;

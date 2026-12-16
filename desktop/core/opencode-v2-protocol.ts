@@ -7,6 +7,7 @@ export {
   parseOpenCodeV2Provision,
   parseOpenCodeV2Command,
   parseOpenCodeV2Evidence,
+  openCodeV2Fingerprint,
   openCodeV2HostMessageId,
   openCodeV2Prompt,
   openCodeV2PayloadHash,

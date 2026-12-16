@@ -10,6 +10,7 @@ import { agentMessageText } from './adapters.js';
 import { OpenCodeV2Auth } from './opencode-v2-auth.js';
 import {
   parseOpenCodeV2Evidence,
+  openCodeV2Fingerprint,
   openCodeV2HostMessageId,
   openCodeV2Prompt,
   openCodeV2HostVersion,
@@ -53,6 +54,7 @@ const unsupportedSchema = registrationSchema
 interface Bridge {
   key: string;
   admissionId: string;
+  previousAssetGeneration?: string;
   registration: OpenCodeV2Registration;
   credential: string;
   scope: OpenCodeV2Scope;
@@ -74,6 +76,7 @@ export interface OpenCodeV2Invocation {
 export interface OpenCodeV2Identity extends OpenCodeV2Invocation {
   readonly bridge: Bridge;
   readonly sessionFingerprint?: string;
+  readonly matchesPreviousLocation?: (directory: string, fingerprint: string) => boolean;
 }
 async function boundedJSON(response: Response): Promise<unknown> {
   if (!response.ok || !response.body) throw new Error('V2_BRIDGE_UNAVAILABLE');
@@ -110,6 +113,7 @@ export class OpenCodeV2Bridges {
       scope: OpenCodeV2Scope,
       workspace: string,
       admissionId: string,
+      adapterId?: string,
     ) => void,
   ) {}
   start(): void {
@@ -121,7 +125,7 @@ export class OpenCodeV2Bridges {
         if (bridge.scope.targetId === id) this.retire(bridge);
     });
   }
-  sessionEnded(profile: AdapterProfile, bootId = profile.instanceId): void {
+  sessionEnded(profile: AdapterProfile, bootId = profile.instanceId, moved = false): void {
     for (const bridge of this.bridges.values()) {
       if (
         bridge.scope.targetId === profile.setupTargetId &&
@@ -134,7 +138,24 @@ export class OpenCodeV2Bridges {
       }
     }
     profile.released = true;
+    if (!moved) delete profile.openCodeV2ChatFingerprint;
     this.profileRetired?.(profile.id);
+    // A location may already have a live plugin when another location moves a chat into it.
+    if (moved)
+      for (const other of this.bridges.values()) {
+        if (
+          other.receiverReady &&
+          this.current(other) &&
+          other.scope.targetId === profile.setupTargetId &&
+          other.registration.workspace !== profile.workspace
+        )
+          this.restoreReceivers?.(
+            other.scope,
+            other.registration.workspace,
+            other.admissionId,
+            profile.id,
+          );
+      }
   }
   private current(bridge: Bridge): boolean {
     const node = this.node();
@@ -207,7 +228,7 @@ export class OpenCodeV2Bridges {
     const input = registrationSchema.parse(raw),
       node = this.node();
     if (!node.ready || input.nodeId !== node.id) throw new Error('V2_NODE_UNAVAILABLE');
-    await this.auth.authenticate(input.targetId, input.generation, credential);
+    const target = await this.auth.authenticate(input.targetId, input.generation, credential);
     if (!this.node().ready || this.node().epoch !== node.epoch)
       throw new Error('V2_NODE_UNAVAILABLE');
     const url = new URL(input.bridgeUrl);
@@ -244,6 +265,7 @@ export class OpenCodeV2Bridges {
       key,
       admissionId: randomUUID(),
       registration: input,
+      previousAssetGeneration: target.previousAssetGeneration,
       credential,
       scope: {
         protocol: 2,
@@ -493,7 +515,28 @@ export class OpenCodeV2Bridges {
         throw new Error('V2_SESSION_AMBIGUOUS');
       }
     }
-    return { ...identity, sessionFingerprint: result.sessionFingerprint };
+    const { sessionCreated, workspaceID, projectID, sessionFingerprint } = result;
+    if (sessionCreated === undefined) return { ...identity, sessionFingerprint };
+    const fingerprintAt = (directory: string, salt: string) =>
+      openCodeV2Fingerprint(
+        targetId,
+        salt,
+        directory,
+        workspaceID,
+        projectID,
+        sessionID,
+        sessionCreated,
+      );
+    if (fingerprintAt(result.workspace, generation) !== sessionFingerprint)
+      throw new Error('V2_SESSION_MISMATCH');
+    return {
+      ...identity,
+      sessionFingerprint,
+      matchesPreviousLocation: (directory, saved) =>
+        fingerprintAt(directory, generation) === saved ||
+        (!!bridge.previousAssetGeneration &&
+          fingerprintAt(directory, bridge.previousAssetGeneration) === saved),
+    };
   }
   async receiverIdentity(
     scope: OpenCodeV2Scope,
@@ -578,7 +621,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
   private pending?: Pending;
   private stopped = false;
   constructor(
-    readonly profile: AdapterProfile,
+    public profile: AdapterProfile,
     private readonly bridges: OpenCodeV2Bridges,
     private readonly changed: () => void,
     private readonly idle: () => void,
@@ -649,6 +692,21 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       this.identity?.scope.bootId,
     );
   }
+  canChangeLocation(): boolean {
+    return (
+      !this.stopped &&
+      (this.profile.released === true || !this.identity || this.state.state === 'error')
+    );
+  }
+  replaceLocation(profile: AdapterProfile): void {
+    this.unlisten?.();
+    this.unlisten = undefined;
+    this.identity = undefined;
+    this.owner = undefined;
+    this.profile = profile;
+    delete this.state.released;
+    this.unavailable();
+  }
   async bind(identity: OpenCodeV2Identity, owner: OpenCodeV2Owner): Promise<void> {
     identity.assertCurrent();
     if (
@@ -707,8 +765,12 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       return;
     }
     if (event.kind === 'revoked') {
-      if (event.reasonCode === 'V2_SESSION_ENDED') {
-        this.bridges.sessionEnded(this.profile, this.identity.scope.bootId);
+      if (event.reasonCode === 'V2_SESSION_ENDED' || event.reasonCode === 'V2_SESSION_MOVED') {
+        this.bridges.sessionEnded(
+          this.profile,
+          this.identity.scope.bootId,
+          event.reasonCode === 'V2_SESSION_MOVED',
+        );
         this.state.released = true;
       }
       this.arm = undefined;

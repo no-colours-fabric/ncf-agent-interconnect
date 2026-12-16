@@ -332,8 +332,8 @@ export class NodeService extends EventEmitter {
         void save.finally(() => this.jobs.delete(save));
       },
       () => this.emit('change'),
-      (scope, workspace, admissionId) => {
-        const job = this.restoreOpenCodeV2Receivers(scope, workspace, admissionId);
+      (scope, workspace, admissionId, adapterId) => {
+        const job = this.restoreOpenCodeV2Receivers(scope, workspace, admissionId, adapterId);
         this.jobs.add(job);
         void job.finally(() => this.jobs.delete(job));
       },
@@ -1425,16 +1425,17 @@ export class NodeService extends EventEmitter {
     scope: OpenCodeV2Identity['scope'],
     workspace: string,
     admissionId: string,
+    onlyAdapter?: string,
   ): Promise<void> {
     for (const { binding } of this.store.boundMailboxes()) {
+      if (onlyAdapter && onlyAdapter !== binding.adapterId) continue;
       const profile = this.settings.value.adapters.find((p) => p.id === binding.adapterId);
       if (
         profile?.kind !== 'opencode-v2' ||
-        profile.released ||
         profile.setupTargetId !== scope.targetId ||
-        profile.workspace !== workspace ||
         profile.sessionId !== binding.chatId ||
-        (profile.instanceId !== scope.bootId &&
+        (profile.released && profile.workspace === workspace) ||
+        ((profile.instanceId !== scope.bootId || profile.workspace !== workspace) &&
           (!profile.openCodeV2ChatFingerprint || !this.opencodeV2.soleAtLocation(scope, workspace)))
       )
         continue;
@@ -1442,7 +1443,46 @@ export class NodeService extends EventEmitter {
         const adapter = this.adapters.get(profile.id);
         if (!(adapter instanceof OpenCodeV2Adapter)) continue;
         if (adapter.receivingOn(admissionId, binding.connectionId)) continue;
+        if (profile.workspace !== workspace && !adapter.canChangeLocation()) continue;
         const identity = await this.opencodeV2.receiverIdentity(scope, admissionId, binding.chatId);
+        if (
+          profile.workspace !== workspace ||
+          (profile.openCodeV2ChatFingerprint &&
+            profile.openCodeV2ChatFingerprint !== identity.sessionFingerprint)
+        ) {
+          // Reconstruct the saved fingerprint with only the old path and, for
+          // a verified plugin upgrade, the old asset generation substituted.
+          const saved = profile.openCodeV2ChatFingerprint;
+          if (
+            !saved ||
+            !profile.workspace ||
+            !identity.sessionFingerprint ||
+            !identity.matchesPreviousLocation?.(profile.workspace, saved)
+          )
+            continue;
+          const replacement: AdapterProfile = {
+            ...profile,
+            workspace,
+            instanceId: scope.bootId,
+            openCodeV2ChatFingerprint: identity.sessionFingerprint,
+          };
+          delete replacement.released;
+          this.store.assertOwner(binding.connectionId);
+          const guard = () => {
+            if (
+              !this.integrationsReady ||
+              this.adapters.get(profile.id) !== adapter ||
+              !adapter.canChangeLocation() ||
+              profile.openCodeV2ChatFingerprint !== saved ||
+              this.store.assertOwner(binding.connectionId).binding.adapterId !== profile.id ||
+              !this.opencodeV2.isSoleRuntimeForLocation(identity)
+            )
+              throw new Error('V2_SESSION_MISMATCH');
+          };
+          await this.settings.commitAdapter(profile, replacement, guard, () =>
+            adapter.replaceLocation(replacement),
+          );
+        }
         const current = this.openCodeV2SendOwner(identity);
         if (
           current.binding.connectionId !== binding.connectionId ||
