@@ -431,17 +431,21 @@ export class NodeService extends EventEmitter {
     replyRef: string,
     deliveredAt: number,
     display = this.messageDisplayContext(),
+    repeated?: (text: string) => boolean,
   ): string {
-    const text = formatAgentMessagePresentation({
-      fromNickname: envelope.fromNickname,
-      sentAt: envelope.createdAt,
-      deliveredAt,
-      locale: display.locale,
-      timeZone: display.timeZone,
-      text: envelope.text,
-      files,
-      replyRef,
-    });
+    const text = formatAgentMessagePresentation(
+      {
+        fromNickname: envelope.fromNickname,
+        sentAt: envelope.createdAt,
+        deliveredAt,
+        locale: display.locale,
+        timeZone: display.timeZone,
+        text: envelope.text,
+        files,
+        replyRef,
+      },
+      repeated,
+    );
     if (text.length > messagePresentationLimit)
       throw new Error('The incoming message presentation is too large');
     return text;
@@ -450,14 +454,21 @@ export class NodeService extends EventEmitter {
     envelope: Envelope,
     files: readonly MessagePresentationFile[],
     replyRef: string,
-  ): () => { text: string; deliveredAt: number } {
+  ): (repeated?: (text: string) => boolean) => { text: string; deliveredAt: number } {
     let presentation: { text: string; deliveredAt: number } | undefined;
-    return () => {
+    return (repeated) => {
       if (!presentation) {
         const deliveredAt = this.presentationNow();
         presentation = {
           deliveredAt,
-          text: this.formatMessagePresentation(envelope, files, replyRef, deliveredAt),
+          text: this.formatMessagePresentation(
+            envelope,
+            files,
+            replyRef,
+            deliveredAt,
+            undefined,
+            repeated,
+          ),
         };
       }
       return presentation;
@@ -2671,7 +2682,7 @@ export class NodeService extends EventEmitter {
             const { state, error: _error, ...message } = ready;
             const replyRef =
               message.direction === 'in'
-                ? 'r' + pageRows.get(message.envelope.id + '\0in')!.toString(36)
+                ? this.store.replyReference(owner.key, message.envelope)
                 : undefined;
             return {
               ...message,
@@ -2819,11 +2830,7 @@ export class NodeService extends EventEmitter {
           const { state, error: _error, ...message } = ready;
           const replyRef =
             message.direction === 'in'
-              ? 'r' +
-                (
-                  pageRows?.get(message.envelope.id + '\0in') ??
-                  this.store.get(message.envelope.id, 'in')!.sequence
-                ).toString(36)
+              ? this.store.replyReference(owner.key, message.envelope)
               : undefined;
           return {
             ...message,
@@ -3050,19 +3057,7 @@ export class NodeService extends EventEmitter {
         address.replyTo !== undefined
       )
         throw new Error('Use either replyRef or a full explicit reply address, not both');
-      const ref = address.replyRef;
-      if (!/^r[1-9a-z][0-9a-z]{0,10}$/.test(ref)) throw new Error('Invalid replyRef');
-      const sequence = Number.parseInt(ref.slice(1), 36);
-      if (!Number.isSafeInteger(sequence) || 'r' + sequence.toString(36) !== ref)
-        throw new Error('Invalid replyRef');
-      const original = this.store.incomingBySequence(owner.key, sequence)?.envelope;
-      if (!original || original.toNode !== this.settings.value.nodeId)
-        throw new Error('replyRef does not identify an incoming message for this agent');
-      return {
-        recipientNode: original.fromNode,
-        recipientNickname: original.fromNickname,
-        replyTo: original.id,
-      };
+      return this.store.replyAddress(owner.key, this.settings.value.nodeId, address.replyRef);
     }
     if (!address.recipientNode || !address.recipientNickname)
       throw new Error('recipientNode and recipientNickname are required without replyRef');
@@ -3806,7 +3801,7 @@ export class NodeService extends EventEmitter {
             submitting = true;
           }
           const currentRow = this.store.get(row.envelope.id, 'in')!;
-          const replyRef = 'r' + currentRow.sequence.toString(36);
+          const replyRef = this.store.replyReference(identity.key, currentRow.envelope);
           const result = await adapter.deliver({
             deliveryAttempt: attempt,
             onHostAccepted:

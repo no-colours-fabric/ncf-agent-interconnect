@@ -143,7 +143,7 @@ test('format 1 migration is atomic, idempotent and keeps legacy requests preserv
   assert.ok(f.store.get(message.id, 'in'));
 });
 
-test('reset clears owned rows and safe local output only, preserves foreign admission and never reuses short references', async (t) => {
+test('reset clears owned rows and safe local output only, preserves foreign admission and never reuses message sequences', async (t) => {
   const f = await storage(t),
     old = connected(f.store.connect(binding()));
   const incoming = envelope(),
@@ -439,7 +439,7 @@ test('MCP advertises two choices; reset revokes old tools, clears refs, preserve
   });
   const received = page(await mcpRead(service, fresh.binding.connectionId, 0, 50, true)).messages;
   assert.equal(received[0].envelope.id, next.id);
-  assert.notEqual(received[0].replyRef, ref);
+  assert.equal(received[0].replyRef, ref);
 });
 
 test('reset during source snapshot rejects old sends and cleans orphan snapshots after releasing the lease', async (t) => {

@@ -255,7 +255,7 @@ test('one OpenCode integration connects any chat without user session settings a
     ['ses_second'],
   );
   const stored = f.service.store.get(message.id, 'in')!;
-  const ref = 'r' + stored.sequence.toString(36);
+  const ref = f.prompts[0].text.match(/replyRef="(r0[0-9a-z]{4,10})"/)![1];
   assert.equal(
     f.prompts[0].text,
     `**Incoming NCF Agent Interconnect**\nFrom: "Автор"\nSent: ${formatAgentMessageTimestamp(stored.envelope.createdAt, display)}\nDelivered: ${formatAgentMessageTimestamp(deliveredAt, display)}\n\nДоставить локально\n\nReply-To "Автор": ${ref}\nUse agent_send(replyRef="${ref}", text) to reply.`,
@@ -320,7 +320,7 @@ test('queued messages and attachment links arrive as complete chat messages with
   const target = f.prompts[0].text.match(/\]\(<([^>]+)>\)/)![1];
   assert.equal(await readFile(target, 'utf8'), 'Содержимое плана');
   const secondStored = f.service.store.get(second.id, 'in')!;
-  const secondRef = 'r' + secondStored.sequence.toString(36);
+  const secondRef = f.prompts[0].text.match(/replyRef="(r0[0-9a-z]{4,10})"/)![1];
   assert.equal(
     f.prompts[1].text,
     `**Incoming NCF Agent Interconnect**\nFrom: "Автор"\nSent: ${formatAgentMessageTimestamp(secondStored.envelope.createdAt, display)}\nDelivered: ${formatAgentMessageTimestamp(deliveredAt, display)}\n\nСравни два варианта.\n\nReply-To "Автор": ${secondRef}\nUse agent_send(replyRef="${secondRef}", text) to reply.`,

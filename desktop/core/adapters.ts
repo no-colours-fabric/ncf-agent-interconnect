@@ -56,20 +56,20 @@ export type EventInput = {
       sequence?: number;
       backlogUntil?: number;
       /** Node-owned, memoized presentation created at the exact serialization boundary. */
-      presentMessage?: () => PresentedAgentMessage;
+      presentMessage?: (repeated?: (text: string) => boolean) => PresentedAgentMessage;
       systemEvent?: never;
     }
   | { systemEvent: SystemEvent; message?: never }
 );
 const markdownName = (text: string): string => text.replace(/[\\`*_{}\[\]<>#!|]/g, '\\$&');
-export function agentMessageText(input: EventInput): string {
+export function agentMessageText(input: EventInput, repeated?: (text: string) => boolean): string {
   if (input.systemEvent)
     return input.systemEvent.agentRemoved
       ? `Agent ${markdownName(input.nickname)} and its local MCP history were removed by the user. This connection is disabled.`
       : input.systemEvent.historyCleared
         ? `Agent ${markdownName(input.nickname)} was reset by the user. Its previous MCP history was deleted. This connection is disabled.`
         : `Agent ${markdownName(input.nickname)} was moved to another chat by the user. This connection is disabled.`;
-  const presented = input.presentMessage?.();
+  const presented = input.presentMessage?.(repeated);
   if (presented) return presented.text;
   const { fromNickname, text, files } = input.message;
   const attachments = files.length
@@ -145,6 +145,7 @@ export class CursorHookAdapter implements AgentAdapter {
   private waiter?: CursorWaiter;
   private admission?: CursorAdmission;
   private lastConfirmedPrompt?: string;
+  private previousDisplay?: string;
   private stopped = false;
   constructor(
     readonly profile: AdapterProfile,
@@ -262,7 +263,14 @@ export class CursorHookAdapter implements AgentAdapter {
     const waiter = this.waiter;
     this.waiter = undefined;
     this.changed();
-    const text = agentMessageText(input);
+    // Cursor echoes only a hash of the visible prompt. Repeated text can now
+    // share a sender address and both displayed timestamps within a second.
+    const text = agentMessageText(input, (body) => {
+      const hash = contentHash(body);
+      const repeated = this.previousDisplay === hash;
+      this.previousDisplay = hash;
+      return repeated;
+    });
     const promptHash = contentHash(text);
     const response = { followup_message: text };
     const representation = JSON.stringify(response);

@@ -176,7 +176,7 @@ test('native preparation releases only an exact trigger; admission returns the s
     sessionId: f.session,
     delivery: prepared.delivery,
   });
-  const ref = 'r' + f.store.get(message.id, 'in')!.sequence.toString(36);
+  const ref = admitted.body.match(/replyRef="(r0[0-9a-z]{4,10})"/)![1];
   assert.equal(
     admitted.body,
     '**Incoming NCF Agent Interconnect**\nFrom: "Отправитель 漢字"\n' +

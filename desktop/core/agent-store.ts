@@ -101,6 +101,10 @@ export class AgentStore {
       CREATE TABLE IF NOT EXISTS manual_send_grants (key TEXT PRIMARY KEY, revision TEXT NOT NULL, public_key TEXT NOT NULL, external_chat TEXT NOT NULL, binding TEXT NOT NULL UNIQUE, generation INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS transfers (id TEXT PRIMARY KEY, key TEXT NOT NULL, generation INTEGER NOT NULL, requester TEXT NOT NULL, details TEXT NOT NULL, expires INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'transfer');
       CREATE TABLE IF NOT EXISTS messages (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, local_key TEXT NOT NULL, direction TEXT NOT NULL, envelope TEXT NOT NULL, state TEXT NOT NULL, error TEXT, UNIQUE(id,direction));
+      -- Stable addresses do not retain names after the last mailbox is cleared.
+      CREATE TABLE IF NOT EXISTS reply_addresses (digest TEXT PRIMARY KEY, ref TEXT NOT NULL UNIQUE);
+      CREATE TABLE IF NOT EXISTS reply_routes (local_key TEXT NOT NULL, local_node TEXT NOT NULL, ref TEXT NOT NULL, node TEXT NOT NULL, nickname TEXT NOT NULL, PRIMARY KEY(local_key,local_node,ref));
+      CREATE TABLE IF NOT EXISTS legacy_reply_limit AS SELECT coalesce(max(sequence),0) AS last FROM messages;
       CREATE INDEX IF NOT EXISTS inbox ON messages(local_key,state,sequence);
       CREATE INDEX IF NOT EXISTS message_summary ON messages(local_key,direction,state,json_extract(envelope,'$.createdAt'));
       CREATE TABLE IF NOT EXISTS cleared_messages (id TEXT NOT NULL, direction TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(id,direction));
@@ -532,6 +536,7 @@ export class AgentStore {
     return result;
   }
   private clearHistory(key: string): void {
+    this.db.prepare('DELETE FROM reply_routes WHERE local_key=?').run(key);
     // Any persistent dispatch row is evidence of a possible past admission, even after its state was overwritten.
     const rows = this.db
       .prepare(
@@ -808,6 +813,71 @@ export class AgentStore {
             .get(id)
     ) as Row | undefined;
     return r ? this.message(r) : undefined;
+  }
+  // Called only for a verified incoming row at presentation. Keep address allocation
+  // separate from each mailbox's permission to use it, including across transfers.
+  replyReference(key: string, envelope: Envelope): string {
+    const node = envelope.fromNode.toLowerCase();
+    const digest = createHash('sha256')
+      .update(JSON.stringify([node, nicknameKey(envelope.fromNickname)]))
+      .digest('hex');
+    let ref = this.db.prepare('SELECT ref FROM reply_addresses WHERE digest=?').get(digest)?.ref as
+      string | undefined;
+    if (!ref) {
+      // A leading zero is outside the old canonical message-sequence namespace.
+      // Extend a colliding prefix without ever changing an issued address.
+      const digits = BigInt('0x' + digest)
+        .toString(36)
+        .padStart(50, '0');
+      for (let n = 4; n <= 10; n++) {
+        const candidate = 'r0' + digits.slice(-n);
+        const result = this.db
+          .prepare('INSERT OR IGNORE INTO reply_addresses(digest,ref) VALUES(?,?)')
+          .run(digest, candidate);
+        if (result.changes) {
+          ref = candidate;
+          break;
+        }
+      }
+      if (!ref) throw new Error('Could not allocate a unique reply address');
+    }
+    this.db
+      .prepare(
+        'INSERT OR IGNORE INTO reply_routes(local_key,local_node,ref,node,nickname) VALUES(?,?,?,?,?)',
+      )
+      .run(key, envelope.toNode, ref, node, envelope.fromNickname);
+    return ref;
+  }
+  replyAddress(key: string, localNode: string, ref: string) {
+    if (/^r0[0-9a-z]{4,10}$/.test(ref)) {
+      const row = this.db
+        .prepare(
+          'SELECT node,nickname FROM reply_routes WHERE local_key=? AND local_node=? AND ref=?',
+        )
+        .get(key, localNode, ref);
+      if (row)
+        return {
+          recipientNode: String(row.node),
+          recipientNickname: String(row.nickname),
+          replyTo: null,
+        };
+    } else {
+      // Only codes from before the upgrade may still reference an individual message.
+      if (!/^r[1-9a-z][0-9a-z]{0,10}$/.test(ref)) throw new Error('Invalid replyRef');
+      const sequence = Number.parseInt(ref.slice(1), 36);
+      if (!Number.isSafeInteger(sequence) || 'r' + sequence.toString(36) !== ref)
+        throw new Error('Invalid replyRef');
+      if (sequence <= Number(this.db.prepare('SELECT last FROM legacy_reply_limit').get()?.last)) {
+        const original = this.incomingBySequence(key, sequence)?.envelope;
+        if (original?.toNode === localNode)
+          return {
+            recipientNode: original.fromNode,
+            recipientNickname: original.fromNickname,
+            replyTo: original.id,
+          };
+      }
+    }
+    throw new Error('replyRef does not identify a sender for this agent');
   }
   incomingBySequence(key: string, sequence: number): Message | undefined {
     const row = this.db

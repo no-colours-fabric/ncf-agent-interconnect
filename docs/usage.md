@@ -150,7 +150,7 @@ Your ordinary work stays in the AI chats. The desktop app provides the controls 
 
 In the chat already connected as Dana, write: “Rename this agent to Review Lead.” If your AI application asks for approval, approve this specific action.
 
-Review Lead is the same agent in the same chat. Its history, pending messages and attachments remain available. Address new messages to Review Lead. Existing reply references still work. If another agent on this computer already uses the requested name, Dana keeps its name.
+Review Lead is the same agent in the same chat. Its history, pending messages and attachments remain available. Address new messages to Review Lead. Reply-To follows the name. A reply to Dana goes to whoever holds Dana on that computer. If another agent on this computer already uses the requested name, Dana keeps its name.
 
 You can also open **Agents**, choose **Rename agent** for the local agent and enter its new name. Use this option if your application cannot verify the connected chat.
 

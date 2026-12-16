@@ -273,14 +273,10 @@ export function agentToolFailure(
       );
     if (
       message === 'Invalid replyRef' ||
-      message === 'replyRef does not identify an incoming message for this agent' ||
+      message === 'replyRef does not identify a sender for this agent' ||
       message === 'The reply address must match the sender of an incoming message for this agent'
     )
-      return guidance(
-        'reply_route_unverified',
-        'Use the Reply-To from the original incoming message.',
-        'agent_send',
-      );
+      return guidance('reply_route_unverified', 'Use the sender’s Reply-To.', 'agent_send');
     if (message === 'The remote node has not been configured by the user')
       return guidance(
         'recipient_node_not_configured',

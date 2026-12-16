@@ -34,8 +34,9 @@ Reset is available only when taking an occupied name from another exact chat.
 Changing a client label does not make the current chat a different target.
 Ordinary reconnection and connection to a released name continue to preserve
 history. Reset returns `historyCleared: true` and `resetLimits` describing its
-boundaries. Old binding capabilities and cleared `replyRef` values stop working;
-message and timeline sequences are never reset or reused.
+boundaries. Reset revokes the binding and the mailbox's reply routes.
+A new incoming message from the same sender restores its stable address.
+Message and timeline sequences are never reset or reused.
 
 The reset transaction clears the selected mailbox's incoming/outgoing records,
 timeline entries and dispatch records, revokes approval requests and replaces
@@ -88,7 +89,7 @@ and remote routes share the same persistence and deduplication rules.
 
 Full-content native chat delivery uses an Incoming NCF Agent Interconnect heading, `From`,
 `Sent`, `Delivered`, the unmodified body, attachment links and a short
-`Reply-To "<sender name>": r7` reference. `Sent` comes from the saved envelope's
+`Reply-To "<sender name>": r0x4s7` reference. `Sent` comes from the saved envelope's
 creation time; `Delivered` is recorded when the receiving app constructs the
 incoming body or read result. Both are displayed with seconds in the receiving
 app's system locale and time zone, without a time-zone offset in the label.
@@ -102,15 +103,18 @@ Desktop IPC retains full-content native Incoming.
 Call
 `agent_send` with `replyRef` and `text` to reply. Do not supply
 `recipientNode`, `recipientNickname` or `replyTo` together with `replyRef`, even
-as null. The server resolves the exact sender node, original agent name and
-message UUID from incoming history owned by the current binding.
+as null. The address identifies the sender's node and case-insensitive name.
+Replies go to the current binding of that name on that node. After an approved
+transfer, even an earlier address reaches the new chat. Renaming an agent
+changes its address. If another agent takes the old name, the old address now
+reaches that agent. A stable reply carries `replyTo: null`.
 
-References are `r` followed by the canonical lowercase base-36 raw stored message
-sequence, not the timeline cursor. They persist across receipt and restart;
-no new transport IDs or database schema are introduced. Foreign mailboxes,
-outgoing rows, malformed references and revoked bindings are rejected before
-file snapshotting or sending. An approved replacement binding for the same
-mailbox can use its saved references. Resolving a reference records no receipt.
+New references start with `r0` and use a short digest of the node and normalized
+name. The node reserves each address and extends a colliding code. Only a
+mailbox that received that address may use it. The route survives restart
+and does not depend on retaining or reading an individual message.
+Existing per-message codes from before the upgrade retain their original
+history checks and reply linkage. Resolving a reference records no receipt.
 
 Legacy Reply-To JSON with `recipientNode`, `recipientNickname` and `replyTo`
 remains supported. Full API/history envelope UUIDs are retained. Incoming rows

@@ -659,7 +659,7 @@ test('Codex receives the original body and attachment link and completes deliver
       `**Incoming NCF Agent Interconnect**\nFrom: "Исследователь"\nSent: ${formatAgentMessageTimestamp(stored.envelope.createdAt, display)}\nDelivered: ${formatAgentMessageTimestamp(deliveredAt, display)}\n\nПроверь расчёт.\nОтветь с результатом.\n\nAttachments:\n`,
     ),
   );
-  const replyRef = 'r' + stored.sequence.toString(36);
+  const replyRef = text.match(/replyRef="(r0[0-9a-z]{4,10})"/)![1];
   assert.ok(text.includes(`Reply-To "Исследователь": ${replyRef}\n`));
   assert.ok(!text.includes('From-Node:'));
   assert.ok(!text.includes('Message-ID:'));
@@ -1980,7 +1980,10 @@ test('fresh Codex MCP session recovers a lost ID before sending one exact reply'
     text: 'Original Incoming — 東京',
   });
   const incoming = service.store.get(delivered.id, 'in')!;
-  const ref = 'r' + incoming.sequence.toString(36);
+  const ref = service.store.replyReference(
+    service.store.assertOwner(saved.connectionId).key,
+    incoming.envelope,
+  );
 
   const { tools } = await client.listTools();
   const connectTool = tools.find((tool) => tool.name === 'agent_connect')!;
@@ -2051,7 +2054,7 @@ test('fresh Codex MCP session recovers a lost ID before sending one exact reply'
     rows
       .filter((row) => row.direction === 'out' && row.envelope.id === reply.id)
       .map(({ envelope }) => ({ text: envelope.text, replyTo: envelope.replyTo })),
-    [{ text: reply.text, replyTo: delivered.id }],
+    [{ text: reply.text, replyTo: null }],
   );
   assert.equal(lostResponse.mock.callCount(), 1);
 });

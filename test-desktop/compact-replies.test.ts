@@ -48,7 +48,12 @@ function incoming(service: NodeService, nickname: string, changes: Partial<Envel
   service.store.insert(envelope, 'in');
   return service.store.get(envelope.id, 'in')!;
 }
-const reference = (row: Message) => 'r' + row.sequence.toString(36);
+function reference(service: NodeService, row: Message) {
+  return service.store.replyReference(
+    service.store.messageOwnerKey(row.envelope.id, 'in')!,
+    row.envelope,
+  );
+}
 
 test('compact template preserves literal content and attachments without routing UUIDs', async (t) => {
   const { f, owner } = await fixture(t);
@@ -57,7 +62,7 @@ test('compact template preserves literal content and attachments without routing
     nickname: owner.nickname,
     binding: owner.binding,
     messageId: row.envelope.id,
-    replyRef: reference(row),
+    replyRef: reference(f.service, row),
     message: {
       fromNode: row.envelope.fromNode,
       fromNickname: row.envelope.fromNickname,
@@ -76,7 +81,7 @@ test('compact template preserves literal content and attachments without routing
   assert.ok(text.includes('данные$&-\\{size\\}-漢字.txt'));
   assert.ok(text.includes('/tmp/данные$&-{size}-漢字.txt'));
   assert.ok(text.includes('From: "БоБ 東京"'));
-  assert.ok(text.includes(`Reply-To: ${reference(row)}`));
+  assert.ok(text.includes(`Reply-To: ${reference(f.service, row)}`));
   assert.ok(!text.includes('From-Node:'));
   assert.ok(!text.includes('Message-ID:'));
   assert.ok(!text.includes(row.envelope.id));
@@ -85,7 +90,7 @@ test('compact template preserves literal content and attachments without routing
     nickname: owner.nickname,
     binding: owner.binding,
     messageId: row.envelope.id,
-    replyRef: reference(row),
+    replyRef: reference(f.service, row),
     message: {
       fromNode: row.envelope.fromNode,
       fromNickname: row.envelope.id,
@@ -111,7 +116,7 @@ test('compact template preserves literal content and attachments without routing
   assert.ok(!notice.includes('Reply-To'));
 });
 
-test('raw sequence differs from timeline; references survive receipt and restart with uppercase legacy IDs', async (t) => {
+test('stable addresses survive receipt and restart independently of timeline and original UUID', async (t) => {
   const { f, owner } = await fixture(t);
   const row = incoming(f.service, owner.nickname, { id: randomUUID().toUpperCase() });
   const self = await f.service.send({
@@ -121,25 +126,25 @@ test('raw sequence differs from timeline; references survive receipt and restart
     text: 'Other',
   });
   const selfAddress = f.service.resolveReplyAddress(owner.binding.connectionId, {
-    replyRef: reference(f.service.store.get(self.id, 'in')!),
+    replyRef: reference(f.service, f.service.store.get(self.id, 'in')!),
   });
   assert.deepEqual(selfAddress, {
     recipientNode: f.service.settings.value.nodeId,
     recipientNickname: owner.nickname,
-    replyTo: self.id,
+    replyTo: null,
   });
   f.service.store.ready(row.envelope.id);
   const timeline = f.service.store
     .history(nicknameKey(owner.nickname))
     .messages.find((m) => m.envelope.id === row.envelope.id)!;
   assert.notEqual(timeline.sequence, row.sequence);
-  const ref = reference(row);
+  const ref = reference(f.service, row);
   const address = f.service.resolveReplyAddress(owner.binding.connectionId, { replyRef: ref });
   assert.equal(f.service.store.get(row.envelope.id, 'in')!.state, 'ready');
   assert.deepEqual(address, {
     recipientNode: row.envelope.fromNode,
     recipientNickname: 'БоБ 東京',
-    replyTo: row.envelope.id,
+    replyTo: null,
   });
   const read = (await mcpRead(f.service, owner.binding.connectionId)) as {
     messages: (Message & { replyRef?: string })[];
@@ -157,7 +162,7 @@ test('raw sequence differs from timeline; references survive receipt and restart
     ...address,
     text: 'Reply',
   });
-  assert.equal(f.service.store.get(sent.id, 'out')!.envelope.replyTo, row.envelope.id);
+  assert.equal(f.service.store.get(sent.id, 'out')!.envelope.replyTo, null);
 });
 
 test('MCP history rejects a cleared and reinserted raw row even when its message ID is unchanged', async (t) => {
@@ -195,7 +200,7 @@ test('MCP history rejects a cleared and reinserted raw row even when its message
 test('MCP rejects mixed, incomplete, foreign, outgoing and noncanonical refs before file snapshots', async (t) => {
   const { f, owner } = await fixture(t);
   const row = incoming(f.service, owner.nickname);
-  const other = incoming(f.service, 'Foreign');
+  const other = incoming(f.service, 'Foreign', { fromNickname: 'Other sender' });
   const outgoing = {
     ...row.envelope,
     id: randomUUID(),
@@ -221,8 +226,8 @@ test('MCP rejects mixed, incomplete, foreign, outgoing and noncanonical refs bef
     'r1\n',
     'rzzzzzzzzzzz',
     'r' + '1'.repeat(10000),
-    reference(other),
-    reference(f.service.store.get(outgoing.id, 'out')!),
+    reference(f.service, other),
+    'r' + f.service.store.get(outgoing.id, 'out')!.sequence.toString(36),
   ];
   for (const replyRef of invalid) {
     const result = await c.callTool({
@@ -244,7 +249,7 @@ test('MCP rejects mixed, incomplete, foreign, outgoing and noncanonical refs bef
     const result = await c.callTool({
       name: 'agent_send',
       arguments: {
-        replyRef: reference(row),
+        replyRef: reference(f.service, row),
         ...mixed,
         text: 'Invalid',
         files: ['/missing'],
@@ -270,7 +275,7 @@ test('MCP rejects mixed, incomplete, foreign, outgoing and noncanonical refs bef
   assert.equal(snapshots, 0);
   assert.deepEqual(f.service.store.history(nicknameKey(owner.nickname)), before);
   for (const address of [
-    { replyRef: reference(row) },
+    { replyRef: reference(f.service, row) },
     {
       recipientNode: row.envelope.fromNode,
       recipientNickname: row.envelope.fromNickname,
@@ -308,9 +313,9 @@ test('transfer revokes old binding and permits the approved owner of the same ma
     /agent_moved/,
   );
   const address = f.service.resolveReplyAddress(moved.binding.connectionId, {
-    replyRef: reference(row),
+    replyRef: reference(f.service, row),
   });
-  assert.equal(address.replyTo, row.envelope.id);
+  assert.equal(address.replyTo, null);
   f.service.files.snapshot = async () => {
     f.service.store.disconnect(moved.binding.connectionId);
     return { id: 'a'.repeat(64), name: 'a.txt', size: 1 };
@@ -325,4 +330,76 @@ test('transfer revokes old binding and permits the approved owner of the same ma
     /Connection not found/,
   );
   assert.equal(f.service.store.history(nicknameKey(owner.nickname)).messages.length, 0);
+});
+
+test('the same sender has one address across mailboxes, Unicode variants and restart, independent of the original message', async (t) => {
+  const { f, owner } = await fixture(t);
+  const second = f.service.connect({ nickname: 'Second', client: 'MCP' });
+  if (second.status !== 'connected') assert.fail();
+  const one = incoming(f.service, owner.nickname, { fromNickname: 'Éva' });
+  const two = incoming(f.service, second.nickname, { fromNickname: 'E\u0301VA' });
+  for (const { envelope } of [one, two]) f.service.store.ready(envelope.id);
+  const read = async (id: string) =>
+    ((await mcpRead(f.service, id)) as { messages: { replyRef: string }[] }).messages[0].replyRef;
+  const ref = await read(owner.binding.connectionId);
+  assert.match(ref, /^r0[0-9a-z]{4,10}$/);
+  assert.throws(
+    () => f.service.resolveReplyAddress(second.binding.connectionId, { replyRef: ref }),
+    /does not identify/,
+  );
+  assert.equal(await read(second.binding.connectionId), ref);
+  assert.throws(
+    () =>
+      f.service.resolveReplyAddress(owner.binding.connectionId, {
+        replyRef: 'r' + one.sequence.toString(36),
+      }),
+    /does not identify/,
+  );
+  f.service.store.db.prepare('DELETE FROM timeline WHERE message_id=?').run(one.envelope.id);
+  f.service.store.db.prepare('DELETE FROM messages WHERE id=?').run(one.envelope.id);
+  await f.restart();
+  f.service.store.incomingBySequence = () => assert.fail('no message lookup');
+  const address = f.service.resolveReplyAddress(owner.binding.connectionId, { replyRef: ref });
+  assert.deepEqual(address, {
+    recipientNode: one.envelope.fromNode,
+    recipientNickname: 'Éva',
+    replyTo: null,
+  });
+  const sent = await f.service.send({
+    ...address,
+    connectionId: owner.binding.connectionId,
+    text: 'reply',
+  });
+  assert.equal(f.service.store.get(sent.id, 'in')!.envelope.replyTo, null);
+});
+
+test('an occupied short prefix cannot redirect replies and an old message reference survives the upgrade', async (t) => {
+  const { f, owner } = await fixture(t);
+  const row = incoming(f.service, owner.nickname);
+  const old = 'r' + row.sequence.toString(36);
+  const prefix = reference(f.service, row);
+  f.service.store.db.exec(
+    'DROP TABLE legacy_reply_limit; DELETE FROM reply_routes; DELETE FROM reply_addresses',
+  );
+  f.service.store.db
+    .prepare('INSERT INTO reply_addresses(digest,ref) VALUES(?,?)')
+    .run('collision', prefix);
+  await f.restart();
+  const newer = reference(f.service, row);
+  assert.notEqual(newer, prefix);
+  assert.equal(newer.length, prefix.length + 1);
+  assert.equal(
+    f.service.resolveReplyAddress(owner.binding.connectionId, { replyRef: old }).replyTo,
+    row.envelope.id,
+  );
+  assert.throws(
+    () => f.service.resolveReplyAddress(owner.binding.connectionId, { replyRef: prefix }),
+    /does not identify/,
+  );
+  await f.restart();
+  assert.equal(reference(f.service, row), newer);
+  assert.equal(
+    f.service.resolveReplyAddress(owner.binding.connectionId, { replyRef: newer }).recipientNode,
+    row.envelope.fromNode,
+  );
 });

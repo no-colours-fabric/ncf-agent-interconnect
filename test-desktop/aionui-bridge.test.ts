@@ -114,14 +114,15 @@ test('bundled stdio bridge injects current context, hides it from the model and 
   assert.match(JSON.stringify(history), /native bridge fixture/);
   await service.stop();
   await service.start();
-  const ref = 'r' + service.store.get(sent.id, 'in')!.sequence.toString(36);
+  const ref = f.posts[0].content.match(/replyRef="(r0[0-9a-z]{4,10})"/)![1];
   const reply = await client.callTool({
     name: 'agent_send',
     arguments: { replyRef: ref, text: 'After node restart' },
   });
   assert.equal(reply.isError, undefined, JSON.stringify(reply));
   const row = service.store.get((reply.structuredContent as { id: string }).id, 'out');
-  assert.equal(row?.envelope.replyTo, sent.id);
+  assert.equal(row?.envelope.replyTo, null);
+  assert.equal(row?.envelope.toNickname, 'Source');
   assert.equal(row?.envelope.fromNickname, 'Переводчик 漢字');
   assert.doesNotMatch(JSON.stringify(reply), /sendReceipt|contextToken|ncfSendProof/);
 });

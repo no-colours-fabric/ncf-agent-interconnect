@@ -306,9 +306,7 @@ test('native pages preserve a late low-physical row beyond two hundred earlier o
     assert.equal(admit.status, 200, JSON.stringify(admit.body));
     if (expectedCount === 2) {
       assert.ok(String(admit.body.body).includes(low.text));
-      assert.ok(
-        String(admit.body.body).includes('Reply-To "Отправитель 漢字": r' + physical.toString(36)),
-      );
+      assert.ok(/Reply-To "Отправитель 漢字": r0[0-9a-z]{4,10}/.test(String(admit.body.body)));
     }
     const before = f.wakes().length;
     const report = await f.post('/integrations/claude/native/report', {

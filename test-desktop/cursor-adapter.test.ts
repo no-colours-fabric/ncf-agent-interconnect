@@ -1,3 +1,4 @@
+import { formatAgentMessagePresentation } from '../desktop/core/message-presentation.js';
 import { contentHash } from '../desktop/core/delivery-attempt.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -219,15 +220,36 @@ test('Cursor hook adapter admits only the matching exact-chat follow-up confirma
   await adapter.stop();
 });
 
-test('Cursor distinguishes identical user text by its existing Reply-To and ignores an old callback', async () => {
+test('Cursor distinguishes identical same-second prompts with a stable Reply-To and ignores a stale callback', async () => {
   const adapter = new CursorHookAdapter(
     { id: randomUUID(), label: 'Cursor', kind: 'cursor-hook', sessionId: conversationId },
     () => {},
     () => {},
   );
   await adapter.start();
-  const first = event();
-  const second = { ...event(), replyRef: 'r4' };
+  const repeatedEvent = (deliveredAt: number) => {
+    const input = event();
+    input.replyRef = 'r0test';
+    input.presentMessage = (repeated) => ({
+      deliveredAt,
+      text: formatAgentMessagePresentation(
+        {
+          locale: 'en-GB',
+          timeZone: 'UTC',
+          fromNickname: 'Sender',
+          sentAt: '2026-01-01T12:00:00.000Z',
+          deliveredAt,
+          text: 'Identical',
+          files: [],
+          replyRef: input.replyRef,
+        },
+        repeated,
+      ),
+    });
+    return input;
+  };
+  const first = repeatedEvent(1731846907100);
+  const second = repeatedEvent(1731846907200);
   const wait = () => adapter.wait('completed', new AbortController().signal);
   const ready = wait();
   const delivery = adapter.deliver(first);
@@ -238,6 +260,8 @@ test('Cursor distinguishes identical user text by its existing Reply-To and igno
   const nextDelivery = adapter.deliver(second);
   const nextText = (await next).followup_message!;
   assert.notEqual(nextText, previous);
+  for (const text of [previous, nextText]) assert.match(text, /Reply-To "Sender": r0test/);
+  assert.equal(nextText.replace(/Delivered:.+/, ''), previous.replace(/Delivered:.+/, ''));
   assert.equal(adapter.acknowledge(contentHash(previous)), true);
   assert.equal(adapter.acknowledge(contentHash(nextText)), true);
   assert.equal((await nextDelivery).state, 'admitted');

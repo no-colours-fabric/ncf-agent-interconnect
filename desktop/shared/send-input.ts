@@ -12,9 +12,7 @@ export const sendInputSchema = z
       .optional(),
     replyRef: z
       .string()
-      .describe(
-        'Short Reply-To reference from an incoming message. Use instead of all address fields.',
-      )
+      .describe('Sender’s Reply-To address. Use instead of all other address fields.')
       .optional(),
     text: z.string().min(1).max(65536),
     id: z.uuid().optional(),
