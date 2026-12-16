@@ -389,6 +389,8 @@ function setupIpc(): void {
     }
   };
   const mcpSetup = createMcpSetupHandler({
+    onStatusFailure: (client, error) =>
+      nodeFailure(userData, 'setup.mcpsetupstatus.' + client, errorCode(error)),
     runningCodexConfiguration,
     codexSendHookStatus: async (configuration) => {
       const status = await inspectCodexSendHook(

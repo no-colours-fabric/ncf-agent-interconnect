@@ -1,5 +1,3 @@
-import { nodeFailure } from '../integrations/claude-diagnostics.js';
-import { errorCode } from '../integrations/diagnostic-codes.js';
 import { constants } from 'node:fs';
 import { access, link, lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -99,6 +97,7 @@ interface Plan {
 }
 
 export interface McpSetupOptions {
+  onStatusFailure?: (client: McpSetupClient, error: unknown) => void;
   instructions: (client: McpSetupClient) => Promise<McpInstructions> | McpInstructions;
   home?: string;
   env?: NodeJS.ProcessEnv;
@@ -414,7 +413,7 @@ export class McpSetupService {
         cursorPermission: cursorPermission?.status,
       };
     } catch (error) {
-      nodeFailure(this.options.stateDirectory, 'setup.mcpsetupstatus.' + client, errorCode(error));
+      this.options.onStatusFailure?.(client, error);
       return {
         client,
         remembered,

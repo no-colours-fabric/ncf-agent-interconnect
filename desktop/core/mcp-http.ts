@@ -600,8 +600,11 @@ export class McpEndpoint {
     );
   }
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // An unauthenticated request must not write to the node's private storage.
+    let authenticated = false;
     const reject = (status: number, error: string) => {
-      nodeFailure(this.service.directory, 'http.reject.' + status);
+      if (authenticated && this.service.running)
+        nodeFailure(this.service.directory, 'http.reject.' + status);
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify({ error }));
     };
@@ -704,6 +707,7 @@ export class McpEndpoint {
         return;
       }
     }
+    authenticated = true;
     if (req.url === '/integrations/claude/helper' && req.method === 'POST') {
       await this.claudeHelper(req, res, reject);
       return;
