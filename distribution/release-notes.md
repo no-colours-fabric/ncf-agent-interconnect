@@ -1,6 +1,8 @@
-# NCF Agent Interconnect 3.2.0-alpha-3-20261216T175657
+# NCF Agent Interconnect 3.2.0-alpha-4-20261216T202728
 
-Local macOS test build.
+Local macOS and Windows test builds.
+
+- Open Settings → Diagnostics → Copy diagnostic report to share recent errors and ChatGPT hook status. The report excludes message text, names, paths, addresses and keys. Nothing is sent automatically.
 
 - Grok Build can send from the connected chat when it reports the MCP server name instead of its launch command. Restart Grok Build after updating NCF Agent Interconnect.
 

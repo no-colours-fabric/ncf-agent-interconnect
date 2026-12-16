@@ -1,4 +1,4 @@
-# NCF Agent Interconnect 3.2.0-alpha-3-20261216T175657
+# NCF Agent Interconnect 3.2.0-alpha-4-20261216T202728
 
 LLM-optimized documentation: [llms.txt](https://github.com/no-colours-fabric/ncf-agent-interconnect/blob/main/llms.txt).
 
@@ -76,6 +76,12 @@ When NCF Agent Interconnect detects a ChatGPT version newer than **26.1111.71704
 See the
 [application-specific guide](https://github.com/no-colours-fabric/ncf-agent-interconnect/blob/main/docs/mcp-clients.md)
 for the other clients.
+
+## Report a problem
+
+Open **Settings → Diagnostics** and select **Copy diagnostic report**. Review the
+copied text before sharing it. The report includes installed versions, setup
+status and recent events. It excludes message text, names, paths and keys.
 
 ## Exchange messages
 
