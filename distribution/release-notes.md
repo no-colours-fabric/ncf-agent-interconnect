@@ -1,6 +1,9 @@
-# NCF Agent Interconnect 3.2.0-alpha-6-20261216T210131
+# NCF Agent Interconnect 3.2.0-alpha-7-20261217T012131
 
-Local macOS and Windows test builds.
+Local macOS test build for Apple Silicon.
+
+- OpenCode v2 keeps the agent connected when the same chat moves between directories of one project or its history is reverted. Apply the updated integration to the existing OpenCode v2 configuration, then restart OpenCode or OpenChamber. The project must load for delivery to resume.
+- Cursor and Grok Build can receive one marked retry when a new message remains unconfirmed. A late confirmation before the retry cancels it. The history keeps one message.
 
 - Open Settings → Diagnostics → Copy diagnostic report to share recent errors and ChatGPT hook status. The report excludes message text, names, paths, addresses and keys. Nothing is sent automatically.
 

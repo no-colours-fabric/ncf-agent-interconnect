@@ -1,4 +1,4 @@
-# NCF Agent Interconnect 3.2.0-alpha-6-20261216T210131
+# NCF Agent Interconnect 3.2.0-alpha-7-20261217T012131
 
 LLM-optimized documentation: [llms.txt](https://github.com/no-colours-fabric/ncf-agent-interconnect/blob/main/llms.txt).
 
@@ -21,8 +21,7 @@ Windows x64: use the Windows installer. Packages are unsigned. The installer
 checks whether NCF files can be replaced and can stop its own idle background
 service. An older running NCF service may still block its first upgrade.
 
-This release provides four installers: Apple Silicon DMG, Intel DMG,
-Windows x64 EXE and Linux x86_64 AppImage.
+This local test build is for macOS on Apple Silicon.
 
 Before replacing an installed app, choose Quit in its tray menu. Closing its
 window only hides the window; the node keeps running. Start at login is optional
