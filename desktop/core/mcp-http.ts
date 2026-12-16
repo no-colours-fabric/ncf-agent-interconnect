@@ -332,8 +332,16 @@ export function createAgentMcp(
     ) {
       const thread = codexThreadId(host);
       const handoff = extra.handoff;
-      if (!thread || !handoff?.codexTransport || args.contextToken)
+      if (!thread || !handoff?.codexTransport || args.contextToken) {
+        service.codexSends.recordFailure(
+          !thread
+            ? 'connect.no-thread'
+            : !handoff?.codexTransport
+              ? 'connect.unverified-transport'
+              : 'connect.legacy-confirmation',
+        );
         throw new CodexConnectUnverified();
+      }
       const current = service.codexSends.authorizeConnect(thread, host.meta, input, () => {
         if (!isActive()) throw new CodexConnectUnverified();
         handoff.assertCurrent();

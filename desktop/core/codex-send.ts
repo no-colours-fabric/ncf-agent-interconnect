@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { traceCodex } from '../integrations/claude-diagnostics.js';
 import { z } from 'zod';
 import type { NodeService } from './service.js';
 import { nicknameSchema, type AdapterProfile, type Binding } from '../shared/contracts.js';
@@ -55,6 +57,9 @@ export class CodexSends {
   private readonly calls = new Map<string, AuthorizedCall>();
   private readonly connects = new Map<string, AuthorizedConnect>();
   constructor(private readonly service: NodeService) {}
+  recordFailure(reason: string) {
+    traceCodex(path.join(this.service.directory, 'Integrations'), reason);
+  }
   clear() {
     this.calls.clear();
     this.connects.clear();
@@ -134,10 +139,21 @@ export class CodexSends {
     assertRequest: () => void,
   ) {
     const key = invocationKey(thread, meta);
-    if (!key) throw new CodexConnectUnverified();
-    const proof = this.connects.get(key);
-    if (!proof || proof.consumed || proof.hash !== connectInputHash(input))
+    if (!key) {
+      this.recordFailure('connect.invalid-invocation-metadata');
       throw new CodexConnectUnverified();
+    }
+    const proof = this.connects.get(key);
+    if (!proof || proof.consumed || proof.hash !== connectInputHash(input)) {
+      this.recordFailure(
+        !proof
+          ? 'connect.no-matching-hook'
+          : proof.consumed
+            ? 'connect.already-consumed'
+            : 'connect.arguments-changed',
+      );
+      throw new CodexConnectUnverified();
+    }
     const current = () => {
       assertRequest();
       if (this.connects.get(key) !== proof || Date.now() >= proof.expires)
@@ -156,9 +172,15 @@ export class CodexSends {
     assertRequest: () => void,
   ) {
     const key = invocationKey(thread, meta);
-    if (!key) throw missingWitness();
+    if (!key) {
+      this.recordFailure('send.invalid-invocation-metadata');
+      throw missingWitness();
+    }
     const item = this.calls.get(key);
-    if (!item || item.hash !== sendInputHash(args)) throw missingWitness();
+    if (!item || item.hash !== sendInputHash(args)) {
+      this.recordFailure(item ? 'send.arguments-changed' : 'send.no-matching-hook');
+      throw missingWitness();
+    }
     const { binding, profile } = item;
     if (!binding || !profile)
       throw new SendChatRequired(

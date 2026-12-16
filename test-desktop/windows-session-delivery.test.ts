@@ -261,7 +261,10 @@ test(
 test('Windows refuses unsupported profile layouts without service mutation', native, async () => {
   const f = fixture();
   f.dependencies.stockData = async () => ({ state: 'profileUnavailable' }) as never;
-  assert.deepEqual(await f.handler('enable', f.profile), { state: 'unavailable' });
+  assert.deepEqual(await f.handler('enable', f.profile), {
+    state: 'unavailable',
+    diagnostic: { operation: 'verifyProfile', code: 'DESKTOP_DATA' },
+  });
   assert.ok(!f.calls.includes('save') && !f.calls.includes('start'));
 });
 test('service settings reject executable input, UNC profiles and malformed identities', () => {

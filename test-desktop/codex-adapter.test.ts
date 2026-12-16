@@ -2063,6 +2063,8 @@ test('Codex connection requires the exact current native invocation and consumes
   const { event, request } = nativeConnect(f.profile.threadId!, { nickname: 'Recipient' });
   const deny = async (r: typeof request) => assert.equal((await client.callTool(r)).isError, true);
   await deny(request);
+  await runCodexSendHook(dir, { ...event, review_only: true });
+  await deny(request);
   await runCodexSendHook(dir, { ...event, agent_id: 'child' });
   await deny(request);
   await runCodexSendHook(dir, { ...event, tool_name: 'mcp__ncf_agent_interconnect__agent_send' });

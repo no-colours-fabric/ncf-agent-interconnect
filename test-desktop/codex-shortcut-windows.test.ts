@@ -284,7 +284,7 @@ test(
 );
 
 test(
-  'Vendor resolver requires the exact existing four-file cache and never creates it',
+  'Vendor resolver accepts app-contained Core or a complete verified legacy cache',
   { skip: !isWindows },
   async (t) => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ncf-vendor-cache-')));
@@ -313,10 +313,13 @@ test(
         .update('\0');
     }
     const key = hash.digest('hex').slice(0, 16);
-    await assert.rejects(bridge.resolveVendor({ root }));
+    const contained = await bridge.resolveVendor({ root });
+    assert.equal(contained.originalCli, path.join(resources, 'codex.exe'));
+    assert.equal(contained.bundleKey, key);
     const cache = path.join(process.env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin', key);
     await assert.rejects(readFile(path.join(cache, 'codex.exe')));
     await mkdir(cache, { recursive: true });
+    await assert.rejects(bridge.resolveVendor({ root }));
     for (const name of names) await copyFile(path.join(resources, name), path.join(cache, name));
     const result = await bridge.resolveVendor({ root });
     assert.equal(result.bundleKey, key);

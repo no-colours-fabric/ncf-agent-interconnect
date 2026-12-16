@@ -317,8 +317,7 @@ export async function resolveWindowsCodexQueueExecutable(
 ): Promise<string> {
   const installs = await files.windowsCodex();
   if (installs.length !== 1) throw new Error('The ChatGPT package is unavailable or ambiguous');
-  // MSIX resources can be readable but not executable by an unpackaged host.
-  // Reuse the vendor-created cache only after the existing exact asset guards.
+  // Resolve the verified legacy cache or the app-contained Core of this package.
   const vendor = await resolveVendor({ root: installs[0].root });
   return vendor.originalCli;
 }
@@ -614,18 +613,27 @@ const hooksList = z.object({
   ),
 });
 
+// Rust may return a verbatim drive path for a canonical Windows file.
+function sameHookPath(actual: string, expected: string, platform: NodeJS.Platform) {
+  if (platform !== 'win32') return actual === expected;
+  const drivePath = (value: string) => value.replace(/^\\\\\?\\(?=[a-z]:\\)/i, '').toLowerCase();
+  return drivePath(actual) === drivePath(expected);
+}
+
 export function codexSendHookState(
   result: unknown,
   configuration: string,
   command: string,
+  platform: NodeJS.Platform = process.platform,
 ): CodexSendHookState {
   const parsed = hooksList.safeParse(result);
   if (!parsed.success) return 'unknown';
-  const rows = parsed.data.data.filter((row) => row.cwd === path.dirname(configuration));
+  const directory = (platform === 'win32' ? path.win32 : path).dirname(configuration);
+  const rows = parsed.data.data.filter((row) => sameHookPath(row.cwd, directory, platform));
   if (rows.length !== 1 || rows[0].errors.length) return 'unknown';
   const matching = rows[0].hooks.filter(
     (hook) =>
-      hook.sourcePath === configuration &&
+      sameHookPath(hook.sourcePath, configuration, platform) &&
       hook.eventName === 'preToolUse' &&
       hook.matcher === codexChatHookMatcher &&
       hook.handlerType === 'command' &&
@@ -646,7 +654,7 @@ export async function inspectCodexSendHook(
   try {
     if (
       path.basename(configuration) !== 'config.toml' ||
-      (await realpath(configuration)) !== configuration
+      !sameHookPath(await realpath(configuration), configuration, process.platform)
     )
       return 'unknown';
     const home = path.dirname(configuration);

@@ -193,13 +193,19 @@ $alias=Join-Path $env:LOCALAPPDATA ('Microsoft\WindowsApps\'+$p.PackageFamilyNam
 $i=Get-Item -LiteralPath $alias -Force
 if ($i.Length -ne 0 -or ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {throw 'appexeclink'}
 $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
-$running=@(Get-Process -Name ChatGPT -ErrorAction SilentlyContinue|Where-Object {$_.SessionId -eq $session})
+$workImage=Join-Path $p.InstallLocation 'app\ChatGPT.exe'
+function Get-WorkProcess {
+  Get-Process -Name ChatGPT -ErrorAction SilentlyContinue | Where-Object {
+    $_.SessionId -eq $session -and (!$_.Path -or $_.Path -eq $workImage)
+  }
+}
+$running=@(Get-WorkProcess)
 $d=$env:NCF_LAUNCH_DATA|ConvertFrom-Json
 if ($d.waitForExit -and $running.Count -gt 0) {
   $deadline=[DateTime]::UtcNow.AddSeconds(20)
   while ($running.Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) {
     Start-Sleep -Milliseconds 500
-    $running=@(Get-Process -Name ChatGPT -ErrorAction SilentlyContinue|Where-Object {$_.SessionId -eq $session})
+    $running=@(Get-WorkProcess)
   }
 }
 [pscustomobject]@{version=[string]$p.Version;root=$p.InstallLocation;alias=$alias;running=$running.Count}|ConvertTo-Json -Compress`,
@@ -233,21 +239,33 @@ async function resolveVendor(packageInfo, signal) {
   }
   const bundleKey = digest.digest('hex').slice(0, 16);
   if (!process.env.LOCALAPPDATA) throw Error('NCF_CODEX_CACHE');
-  const cache = await canonical(
-    path.join(process.env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin', bundleKey),
-    true,
+  const cache = path.join(process.env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin', bundleKey);
+  let directory = cache;
+  try {
+    await fs.lstat(cache);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    // App-contained Core runs from the MSIX resources and need not create the legacy copy.
+    directory = source;
+  }
+  await canonical(directory, true);
+  const originals = vendorNames.map((name) => path.join(source, name));
+  await verifyNoReparseChain(
+    directory === source
+      ? originals
+      : [...originals, ...vendorNames.map((name) => path.join(cache, name))],
+    [],
+    signal,
   );
-  await verifyNoReparseChain([
-    ...vendorNames.map((name) => path.join(source, name)),
-    ...vendorNames.map((name) => path.join(cache, name)),
-  ]);
-  for (const part of components) {
-    const file = await canonical(path.join(cache, part.name), false);
-    if ((await fs.stat(file)).size !== part.size || (await fileHash(file, signal)) !== part.hash)
-      throw Error('NCF_CODEX_CACHE_IDENTITY');
+  if (directory !== source) {
+    for (const part of components) {
+      const file = await canonical(path.join(cache, part.name), false);
+      if ((await fs.stat(file)).size !== part.size || (await fileHash(file, signal)) !== part.hash)
+        throw Error('NCF_CODEX_CACHE_IDENTITY');
+    }
   }
   return {
-    originalCli: path.join(cache, 'codex.exe'),
+    originalCli: path.join(directory, 'codex.exe'),
     originalCliHash: components[0].hash,
     bundleKey,
   };

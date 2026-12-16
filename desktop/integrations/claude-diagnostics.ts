@@ -80,6 +80,19 @@ function regularFile(file: BigIntStats): boolean {
 
 /** Best-effort bounded private JSONL shared by node, hook and helper processes. */
 export function traceClaude(nodeFile: string, event: string, fields: ClaudeTraceFields = {}): void {
+  writeIntegrationTrace(nodeFile, 'claude-code.jsonl', event, fields);
+}
+
+export function traceCodex(directory: string, event: string) {
+  writeIntegrationTrace(path.join(directory, 'node.json'), 'chatgpt.jsonl', event, {});
+}
+
+function writeIntegrationTrace(
+  nodeFile: string,
+  logName: 'claude-code.jsonl' | 'chatgpt.jsonl',
+  event: string,
+  fields: ClaudeTraceFields,
+) {
   let fd: number | undefined;
   try {
     if (!/^[a-z][a-z0-9_.-]{0,79}$/.test(event)) return;
@@ -92,7 +105,7 @@ export function traceClaude(nodeFile: string, event: string, fields: ClaudeTrace
       ((dir.mode & 0o077n) !== 0n || (process.getuid && dir.uid !== BigInt(process.getuid())))
     )
       return;
-    const filename = path.join(directory, 'claude-code.jsonl'),
+    const filename = path.join(directory, logName),
       before = existing(filename);
     if (before && !regularFile(before)) return;
     const noFollow = process.platform === 'win32' ? 0 : (constants.O_NOFOLLOW ?? 0),

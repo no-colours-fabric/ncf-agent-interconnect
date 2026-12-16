@@ -172,7 +172,13 @@ async function validateRuntime(options, m) {
   )
     throw Error('NCF_CHATGPT_SERVICE_ASSET_IDENTITY');
   const pkg = await bridge.inspectPackage();
-  await bridge.resolveVendor(pkg);
+  try {
+    await bridge.resolveVendor(pkg);
+  } catch (error) {
+    const failure = Error('The installed ChatGPT CLI could not be verified');
+    failure.code = ['EACCES', 'EPERM', 'ENOENT'].includes(error?.code) ? error.code : 'EVENDOR';
+    throw failure;
+  }
   const signature = JSON.parse(
     await bridge.runPowerShell(
       "$d=$env:NCF_LAUNCH_DATA|ConvertFrom-Json;$s=Get-AuthenticodeSignature -LiteralPath $d.image;[pscustomobject]@{valid=($s.Status -eq 'Valid');vendor=($s.SignerCertificate.Subject -match 'OpenAI OpCo')}|ConvertTo-Json -Compress",

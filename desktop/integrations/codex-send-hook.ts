@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { traceCodex } from './claude-diagnostics.js';
 import { z } from 'zod';
 import { connectInputHash, sendInputHash } from './send-hash.js';
 
@@ -13,6 +14,7 @@ const eventSchema = z.object({
   session_id: z.uuid(),
   turn_id: z.uuid(),
   tool_use_id: z.string().min(1).max(256),
+  review_only: z.boolean().optional(),
   agent_id: z.unknown().optional(),
   agent_type: z.unknown().optional(),
   tool_input: z.record(z.string(), z.unknown()),
@@ -20,7 +22,11 @@ const eventSchema = z.object({
 
 export async function runCodexSendHook(directory: string, value: unknown) {
   const parsed = eventSchema.safeParse(value);
-  if (!parsed.success || parsed.data.agent_id || parsed.data.agent_type) return {};
+  if (!parsed.success) {
+    traceCodex(directory, 'hook.invalid-event');
+    return {};
+  }
+  if (parsed.data.review_only || parsed.data.agent_id || parsed.data.agent_type) return {};
   const event = parsed.data;
   const config = z
     .object({ url: z.url(), token: z.string().regex(/^[0-9a-f]{64}$/) })
@@ -59,7 +65,11 @@ export async function runCodexSendHook(directory: string, value: unknown) {
       ...(connecting && { nickname: event.tool_input.nickname }),
     }),
   });
-  if (!res.ok) throw new Error('NCF could not register the current chat invocation');
+  if (!res.ok) {
+    traceCodex(directory, 'hook.http-' + res.status);
+    throw new Error('NCF could not register the current chat invocation');
+  }
+  traceCodex(directory, connecting ? 'connect.hook-registered' : 'send.hook-registered');
   return {};
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -73,7 +83,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     await runCodexSendHook(process.argv[2], JSON.parse(Buffer.concat(chunks).toString('utf8')));
   } catch {
-    // The normal MCP call will fail closed if no native witness was registered.
+    if (process.argv[2]) traceCodex(process.argv[2], 'hook.registration-failed');
   }
   process.stdout.write('{}');
 }

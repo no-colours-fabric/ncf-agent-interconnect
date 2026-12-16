@@ -128,7 +128,15 @@ internal static class CodexWinPipe {
     static string VendorCli() {
         string resources=Path.Combine(Path.GetDirectoryName(image),"resources");var names=new[]{"codex.exe","codex-code-mode-host.exe","codex-windows-sandbox-setup.exe","codex-command-runner.exe"};var hashes=new List<string>();var input=new StringBuilder();foreach(string name in names){stage="package-"+name;string file=Path.Combine(resources,name);Pin(file,false);string hash=Hash(file);hashes.Add(hash);input.Append(name).Append('\0').Append(hash).Append('\0');}
         string key;using(var hash=SHA256.Create())key=BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(input.ToString()))).Replace("-","").ToLowerInvariant().Substring(0,16);
-        stage="cache";string cache=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OpenAI","Codex","bin",key);Pin(cache,true);for(int i=0;i<names.Length;i++){stage="cache-"+names[i];string file=Path.Combine(cache,names[i]);Pin(file,false);if(Hash(file)!=hashes[i])throw new Exception("CLI_IDENTITY");}codeModeHostPath=Path.Combine(cache,"codex-code-mode-host.exe");return Path.Combine(cache,"codex.exe");
+        stage="cache";string cache=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OpenAI","Codex","bin",key);uint attributes=GetFileAttributesW(cache);
+        if(attributes==0xffffffff) {
+            int error=Marshal.GetLastWin32Error();
+            if(error!=2&&error!=3)throw new Exception("CACHE_ATTRIBUTES");
+            // App-contained Core uses the package files pinned above.
+            codeModeHostPath=Path.Combine(resources,"codex-code-mode-host.exe");
+            return Path.Combine(resources,"codex.exe");
+        }
+        Pin(cache,true);for(int i=0;i<names.Length;i++){stage="cache-"+names[i];string file=Path.Combine(cache,names[i]);Pin(file,false);if(Hash(file)!=hashes[i])throw new Exception("CLI_IDENTITY");}codeModeHostPath=Path.Combine(cache,"codex-code-mode-host.exe");return Path.Combine(cache,"codex.exe");
     }
     static void StartServer() {
         string cli=VendorCli();Pin(profile,true);Pin(desktop,true);string directory=Path.Combine(profile,"app-server-control");Pin(directory,true);
