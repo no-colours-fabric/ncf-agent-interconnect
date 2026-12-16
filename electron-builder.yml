@@ -36,12 +36,12 @@ artifactName: NCF-Agent-Interconnect-${version}-${os}-${arch}.${ext}
 mac:
   category: public.app-category.developer-tools
   bundleShortVersion: '3.1.2'
-  bundleVersion: '3.1.2a1'
+  bundleVersion: '3.1.2a2'
   sign:
     identity: '-'
     hardenedRuntime: false
   extendInfo:
-    NCFReleaseVersion: '3.1.2-alpha-1-20261216T105435'
+    NCFReleaseVersion: '3.1.2-alpha-2-20261216T121939'
     NSLocalNetworkUsageDescription: Exchange messages and files with nodes explicitly configured by the user.
   icon: build/assets/icon.icns
   target:
