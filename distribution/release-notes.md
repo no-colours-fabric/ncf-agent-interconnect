@@ -1,4 +1,4 @@
-# NCF Agent Interconnect 3.2.0-alpha-5-20261216T203108
+# NCF Agent Interconnect 3.2.0-alpha-6-20261216T210131
 
 Local macOS and Windows test builds.
 
