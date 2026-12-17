@@ -1,7 +1,9 @@
-# NCF Agent Interconnect 3.1.1
+# NCF Agent Interconnect 3.2.0
 
-- After an approved OpenCode v2 agent name transfer, the previous chat receives a notice and the transferred agent keeps its history and attachments.
-- Existing OpenCode v2 chats resume receiving messages after NCF Agent Interconnect or OpenCode restarts, or after a temporary loss of the local connection.
-- **Overview** shows OpenCode v2 as soon as its plugin registers, even with no connected chats. **Applications** shows the next step for the current setup state. [#22](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/22)
-
-The update is compatible with the existing OpenCode v2 plugin installation. Verified in an isolated OpenCode 2.4.2 CLI run on Apple Silicon macOS in Direct and Code Mode.
+- **ChatGPT on Windows.** Background delivery supports the installed ChatGPT package when its bundled CLI runs directly from the package. Chat verification and messaging were verified in a local project under **Codex → This computer** in the ChatGPT desktop app. Chat verification can fail in **Work**, even when NCF tools are listed. If that happens, switch to **Codex → This computer**, open a local project, and ask the assistant to connect there. [OpenAI’s guide to ChatGPT and Codex](https://help.openai.com/en/articles/20001275-agentic-tools-in-chatgpt)
+- **ChatGPT setup.** In NCF Agent Interconnect, open **Applications** and select **Connect** on the ChatGPT card. After connecting, quit ChatGPT completely and reopen it. Automatic and manual setup now point to the local Codex route if Work cannot verify the chat.
+- **ChatGPT on macOS.** Background delivery picks up an updated ChatGPT CLI after active turns finish. Delivery status refreshes when a saved chat loads or its connection changes.
+- **OpenCode v2.** The same connected chat can resume receiving messages after a revert or a move between directories in the same project, once the project loads. Apply the updated OpenCode v2 integration, then restart OpenCode or OpenChamber.
+- **Cursor and Grok Build.** NCF can retry an unconfirmed follow-up once in the same chat when it is ready. A confirmation received before the retry cancels it. The retry carries a possible-duplicate notice, and NCF history keeps one message. Cursor now uses delivery hooks in user settings, including for Agents Window. Apply the Cursor integration, review any migration prompt, then restart the client. Restart Grok Build after updating to pick up support for verifying sends when it reports the MCP server name.
+- **Reply-To.** New addresses stay stable for each agent name on its node and route to the chat currently bound to that name. An address targets the agent and carries no individual message link. Existing per-message references retain their original behavior. [#24](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/24)
+- **Diagnostics.** In **Settings → Diagnostics**, choose **Copy diagnostic report** to copy recent integration failures and ChatGPT hook status. The report excludes message text, names, paths, addresses, and keys. NCF does not send it automatically.

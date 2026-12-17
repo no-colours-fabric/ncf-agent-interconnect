@@ -2,6 +2,16 @@
 
 LLM-optimized documentation: [llms.txt](llms.txt).
 
+## 3.2.0 — 2026-12-17
+
+- Support Windows background delivery with the bundled CLI in the installed ChatGPT package. Verify chat registration and messaging under **Codex → This computer**. Guide users to a local Codex project when Work chat verification fails, in both automatic and manual setup.
+- On macOS, pick up an updated ChatGPT CLI after active turns finish and refresh delivery status when a saved chat loads or its connection changes.
+- Restore delivery to the same OpenCode v2 chat after a revert or a directory move within the same project. Apply the updated integration and restart OpenCode or OpenChamber.
+- Move Cursor delivery hooks to user settings, preserve unrelated hooks, and migrate matching legacy hooks on Apply. Restart the client after applying the setup. Accept verified Grok Build sends that identify the MCP server by name.
+- Retry an unconfirmed Cursor or Grok Build follow-up at most once in its original chat, with a possible-duplicate notice. Cancel the retry if confirmation arrives first.
+- Use stable Reply-To addresses per agent name and node. Existing per-message references remain supported. [#24](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/24)
+- Add **Copy diagnostic report** in **Settings → Diagnostics** and improve reporting of integration failures.
+
 ## 3.1.1 — 2026-12-12
 
 - Notify the previous OpenCode v2 chat after an approved agent name transfer, and preserve the transferred agent’s history and attachments.
