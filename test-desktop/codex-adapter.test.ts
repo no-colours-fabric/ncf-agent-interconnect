@@ -659,7 +659,7 @@ test('Codex receives the original body and attachment link and completes deliver
       `**Incoming NCF Agent Interconnect**\nFrom: "Исследователь"\nSent: ${formatAgentMessageTimestamp(stored.envelope.createdAt, display)}\nDelivered: ${formatAgentMessageTimestamp(deliveredAt, display)}\n\nПроверь расчёт.\nОтветь с результатом.\n\nAttachments:\n`,
     ),
   );
-  const replyRef = 'r' + stored.sequence.toString(36);
+  const replyRef = text.match(/replyRef="(r0[0-9a-z]{4,10})"/)![1];
   assert.ok(text.includes(`Reply-To "Исследователь": ${replyRef}\n`));
   assert.ok(!text.includes('From-Node:'));
   assert.ok(!text.includes('Message-ID:'));
@@ -1804,8 +1804,8 @@ async function recoveryMcp(
   return { directory, service, client, connect };
 }
 
-async function codexHostClient(t: test.TestContext, service: NodeService) {
-  const client = new Client({ name: 'Codex', version: 'fixture' });
+async function codexHostClient(t: test.TestContext, service: NodeService, name = 'Codex') {
+  const client = new Client({ name, version: 'fixture' });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
       requestInit: {
@@ -1980,7 +1980,10 @@ test('fresh Codex MCP session recovers a lost ID before sending one exact reply'
     text: 'Original Incoming — 東京',
   });
   const incoming = service.store.get(delivered.id, 'in')!;
-  const ref = 'r' + incoming.sequence.toString(36);
+  const ref = service.store.replyReference(
+    service.store.assertOwner(saved.connectionId).key,
+    incoming.envelope,
+  );
 
   const { tools } = await client.listTools();
   const connectTool = tools.find((tool) => tool.name === 'agent_connect')!;
@@ -2051,7 +2054,7 @@ test('fresh Codex MCP session recovers a lost ID before sending one exact reply'
     rows
       .filter((row) => row.direction === 'out' && row.envelope.id === reply.id)
       .map(({ envelope }) => ({ text: envelope.text, replyTo: envelope.replyTo })),
-    [{ text: reply.text, replyTo: delivered.id }],
+    [{ text: reply.text, replyTo: null }],
   );
   assert.equal(lostResponse.mock.callCount(), 1);
 });
@@ -2062,6 +2065,8 @@ test('Codex connection requires the exact current native invocation and consumes
   const dir = path.join(service.directory, 'Integrations');
   const { event, request } = nativeConnect(f.profile.threadId!, { nickname: 'Recipient' });
   const deny = async (r: typeof request) => assert.equal((await client.callTool(r)).isError, true);
+  await deny(request);
+  await runCodexSendHook(dir, { ...event, review_only: true });
   await deny(request);
   await runCodexSendHook(dir, { ...event, agent_id: 'child' });
   await deny(request);
@@ -2693,4 +2698,101 @@ test('Codex confirms a new or disconnected name in the owning running profile wh
     assert.doesNotMatch(body, /contextToken|connection confirmation/i);
   }
   assert.equal(await prefs.get('codex'), paths[0]);
+});
+
+test('Desktop branding does not veto a verified connect or send and conflicting invocation data never binds', async (t) => {
+  const f = await fixture(t);
+  const { service, directory } = await recoveryMcp(t, { codexSockets: () => [f.profile.socket!] });
+  const client = await codexHostClient(t, service, 'ChatGPT Desktop');
+  const thread = f.profile.threadId!;
+  const { event, request } = nativeConnect(thread, { nickname: 'Desktop' });
+  const metadata = { threadId: thread, turnId: event.turn_id };
+  const call = (data: unknown) =>
+    client.callTool({ ...request, _meta: { ...request._meta, 'x-codex-turn-metadata': data } });
+  const witness = (fields: Record<string, unknown>) =>
+    runCodexSendHook(path.join(directory, 'Integrations'), { ...event, ...fields });
+  await witness({ review_only: true });
+  assert.equal((await call(metadata)).isError, true);
+  await witness({ agent_type: 'worker' });
+  assert.equal((await call(metadata)).isError, true);
+  await witness({});
+  assert.equal((await call({ ...metadata, turn_id: randomUUID() })).isError, true);
+  assert.equal((await call({ ...metadata, thread_id: randomUUID() })).isError, true);
+  assert.equal((await call({ ...metadata, turnId: randomUUID() })).isError, true);
+  assert.equal(
+    ((await call(JSON.stringify(metadata))).structuredContent as { status: string }).status,
+    'connected',
+  );
+  const replay = await call(metadata);
+  assert.equal(replay.isError, true);
+  assert.doesNotMatch(
+    (replay.structuredContent as { description: string }).description,
+    /ChatGPT Work/,
+  );
+  const send = nativeSend(thread, {
+    recipientNode: service.settings.value.nodeId,
+    recipientNickname: 'Recipient',
+    text: 'Test',
+  });
+  await runCodexSendHook(path.join(directory, 'Integrations'), send.event);
+  assert.equal(
+    ((await client.callTool(send.request)).structuredContent as { accepted: boolean }).accepted,
+    true,
+  );
+  assert.equal(service.store.history('desktop').messages.length, 1);
+});
+
+test('support report distinguishes missing hook from an unverified ChatGPT transport for the same MCP error', async (t) => {
+  const { directory, service, client } = await recoveryMcp(t, {});
+  const thread = randomUUID();
+  const { event, request } = nativeConnect(thread, { nickname: 'PrivateFixture' });
+  const noHook = await client.callTool(request);
+  assert.equal((noHook.structuredContent as { status: string })?.status, 'connect_chat_unverified');
+  const hint = (noHook.structuredContent as { description: string }).description;
+  assert.match(hint, /If you are in ChatGPT Work, switch to Codex → This computer/);
+  assert.match(hint, /local project/);
+  assert.deepEqual(noHook.content, [{ type: 'text', text: hint }]);
+  const { supportReport } = await import('../desktop/main/support-report.js');
+  const report = () => supportReport(directory, { version: '3.2.0' });
+  assert.match(report(), /connect.no-matching-hook/);
+  assert.doesNotMatch(report(), /connect.hook-registered/);
+  await runCodexSendHook(path.join(directory, 'Integrations'), event);
+  const differentCall = await client.callTool({
+    ...request,
+    _meta: { ...request._meta, callId: randomUUID() },
+  });
+  assert.equal(differentCall.isError, true);
+  assert.doesNotMatch(
+    (differentCall.structuredContent as { description: string }).description,
+    /ChatGPT Work/,
+  );
+  assert.match(report(), /connect.other-call-in-turn/);
+  const shared = new Client({ name: 'Codex', version: 'fixture' });
+  await shared.connect(
+    new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
+      requestInit: { headers: { authorization: 'Bearer ' + service.settings.value.localToken } },
+    }),
+  );
+  t.after(() => shared.close());
+  const unverified = await shared.callTool(request);
+  assert.equal(
+    (unverified.structuredContent as { status: string })?.status,
+    'connect_chat_unverified',
+  );
+  assert.doesNotMatch(
+    (unverified.structuredContent as { description: string }).description,
+    /ChatGPT Work/,
+  );
+  const result = report();
+  assert.match(result, /connect.hook-registered/);
+  assert.match(result, /connect.transport-missing/);
+  assert.equal(result.match(/mcp\.agent_connect\.connect_chat_unverified/g)?.length, 3);
+  for (const value of [
+    thread,
+    'PrivateFixture',
+    event.tool_use_id,
+    service.settings.value.localToken,
+  ])
+    assert.ok(!result.includes(value));
+  assert.equal(service.store.bindingForChat('Codex', thread) ?? null, null);
 });

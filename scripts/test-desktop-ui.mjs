@@ -134,6 +134,7 @@ try {
     await manual.click();
     const form = page.locator('#mcp-setup-form-' + client);
     await form.waitFor();
+    if (client === 'codex') await form.getByTestId('copy-diagnostics').waitFor();
     await page.getByRole('heading', { name: label, exact: true }).waitFor();
     assert.equal(await form.getByRole('heading').count(), 0);
     await form.locator('footer').getByTestId('mcp-apply').waitFor();
@@ -436,6 +437,21 @@ try {
   await closeChat.click();
   await closeChat.waitFor({ state: 'hidden' });
   await page.getByTestId('nav-settings').click();
+  // Use a private clipboard in this test process. Never overwrite the user's clipboard.
+  await application.evaluate(({ clipboard }) => {
+    let text = '';
+    clipboard.writeText = (value) => {
+      text = value;
+    };
+    clipboard.readText = async () => text;
+  });
+  await page.getByTestId('copy-diagnostics').click();
+  await page.getByText('Copied', { exact: true }).waitFor({ timeout: 10000 });
+  const report = await application.evaluate(({ clipboard }) => clipboard.readText());
+  assert.match(report, /NCF Agent Interconnect .*diagnostics v1/);
+  assert.match(report, /hook.trust=/);
+  assert.ok(!report.includes(temp));
+  assert.ok(!report.includes('Private UI fixture'));
   const exportFolders = page.getByRole('table', { name: 'Permitted export folders' });
   const [exportRoot] = settings.exportRoots;
   const keep = path.join(exportRoot, 'keep-after-export-removal.txt');

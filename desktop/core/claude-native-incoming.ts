@@ -285,7 +285,11 @@ export class ClaudeNativeIncoming {
         const current = store.get(message.envelope.id, 'in');
         if (!current || current.state !== 'ready')
           throw new Error('The message changed or was cleared');
-        prepared.push({ message, files, replyRef: 'r' + current.sequence.toString(36) });
+        prepared.push({
+          message,
+          files,
+          replyRef: store.replyReference(owner.key, current.envelope),
+        });
       }
       const deliveredAt = this.authority.presentationNow();
       const display = this.authority.messageDisplayContext();

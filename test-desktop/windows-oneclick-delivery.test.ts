@@ -70,7 +70,7 @@ async function fixture(t: TestContext) {
           inspectPackage: async () => ({ running }),
         },
         metadata: async () => ({ isFile: () => true, isSymbolicLink: () => false }),
-        stockData: async () => ({ state: 'ready', directory: path.join(options.appData, 'Codex') }),
+        stockData: async () => path.join(options.appData, 'Codex'),
         stockProfile: async () => profile,
         runtime: {
           locations: () => ({ broker: path.join(directory, 'codex-win-pipe.exe') }),

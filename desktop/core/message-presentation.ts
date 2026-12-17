@@ -23,7 +23,7 @@ export interface ValidatedMessageDisplayContext {
   timeZone: string;
 }
 
-const replyReference = /^r[1-9a-z][0-9a-z]{0,10}$/;
+const replyReference = /^r(?:0[0-9a-z]{4,10}|[1-9a-z][0-9a-z]{0,10})$/;
 
 function boundedText(value: unknown, field: string, maximum: number): string {
   if (typeof value !== 'string' || !value.length || value.length > maximum)
@@ -80,7 +80,10 @@ export function formatAgentMessageTimestamp(
 
 const markdownName = (value: string): string => value.replace(/[\\`*_{}\[\]<>#!|]/g, '\\$&');
 
-export function formatAgentMessagePresentation(input: AgentMessagePresentationInput): string {
+export function formatAgentMessagePresentation(
+  input: AgentMessagePresentationInput,
+  repeated?: (text: string) => boolean,
+): string {
   const fromNickname = boundedText(input.fromNickname, 'agent nickname', 120);
   if (fromNickname !== fromNickname.trim() || /[\x00-\x1f\x7f]/.test(fromNickname))
     throw new Error('Invalid agent nickname');
@@ -110,5 +113,20 @@ export function formatAgentMessagePresentation(input: AgentMessagePresentationIn
         .join('\n')
     : '';
   const sender = markdownName(JSON.stringify(fromNickname));
-  return `**Incoming NCF Agent Interconnect**\nFrom: ${sender}\nSent: ${sent}\nDelivered: ${delivered}\n\n${input.text}${attachments}\n\nReply-To ${sender}: ${input.replyRef}\n${agentReplyInstruction(input.replyRef)}`;
+  const render = (deliveryTime: string) =>
+    `**Incoming NCF Agent Interconnect**\nFrom: ${sender}\nSent: ${sent}\nDelivered: ${deliveryTime}\n\n${input.text}${attachments}\n\nReply-To ${sender}: ${input.replyRef}\n${agentReplyInstruction(input.replyRef)}`;
+  const text = render(delivered);
+  if (!repeated?.(text)) return text;
+  return render(
+    new Date(input.deliveredAt).toLocaleString(display.locale, {
+      timeZone: display.timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      fractionalSecondDigits: 3,
+    }),
+  );
 }

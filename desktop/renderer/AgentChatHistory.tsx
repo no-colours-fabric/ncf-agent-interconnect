@@ -16,6 +16,7 @@ import OpenInNewOutlined from '@mui/icons-material/OpenInNewOutlined';
 import DownloadOutlined from '@mui/icons-material/DownloadOutlined';
 import type { Message } from '../shared/contracts.js';
 import { t, type Locale } from './i18n/index.js';
+import { deliveryError } from './i18n/cursor-retry.js';
 import { attachmentMessages } from './i18n/attachments.js';
 import { designTokens, surfaceSx } from './theme.js';
 
@@ -283,7 +284,7 @@ export function AgentChatHistory({
                 </Typography>
                 {error && (
                   <Alert severity="error" sx={{ mt: 1 }}>
-                    {error}
+                    {deliveryError(locale, error)}
                   </Alert>
                 )}
               </Paper>

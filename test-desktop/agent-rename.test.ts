@@ -91,7 +91,7 @@ test('a version-five profile keeps raw history and identity while enforcing NFC 
   assert.equal(store.attachmentReferenced(saved.attachments[0].id), true);
 });
 
-test('local sends and old Reply-To preserve the exact mailbox across rename and reuse during an attachment send', async (t) => {
+test('in-flight sends preserve the mailbox but a stable reply routes to the current holder of the name', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ncf-rename-route-'));
   const service = new NodeService(directory);
   t.after(async () => {
@@ -154,7 +154,7 @@ test('local sends and old Reply-To preserve the exact mailbox across rename and 
   assert.deepEqual(await service.userCall('renameAgent', sourceRename), { status: 'renamed' });
   await service.userCall('registerAgent', { nickname: 'Автор' });
   const address = service.resolveReplyAddress(target, {
-    replyRef: 'r' + stored.sequence.toString(36),
+    replyRef: service.store.replyReference(targetRename.key, stored.envelope),
   });
   assert.equal(address.recipientNickname, 'Автор');
   const response = await service.send({
@@ -162,8 +162,12 @@ test('local sends and old Reply-To preserve the exact mailbox across rename and 
     ...address,
     text: 'Ответ по старому коду',
   });
-  assert.equal(service.store.messageOwnerKey(response.id, 'in'), sourceRename.key);
-  assert.equal(service.store.history(service.store.keyForNickname('Автор')!).messages.length, 0);
+  assert.equal(
+    service.store.messageOwnerKey(response.id, 'in'),
+    service.store.keyForNickname('Автор'),
+  );
+  assert.notEqual(service.store.messageOwnerKey(response.id, 'in'), sourceRename.key);
+  assert.equal(service.store.get(response.id, 'in')!.envelope.replyTo, null);
   assert.deepEqual(service.store.assertOwner(target).binding, b.binding);
   assert.deepEqual(service.store.assertOwner(source).binding, a.binding);
   const fileId = stored.envelope.attachments[0].id;

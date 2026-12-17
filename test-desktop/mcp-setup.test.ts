@@ -1,3 +1,4 @@
+import { cursorIntegration } from '../desktop/core/cursor-integration.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -1302,3 +1303,89 @@ test('quick Connect offers the open Mac profiles and keeps the selected profile 
   assert.equal(saved.files[0].path, work);
   await assert.rejects(stat(home), { code: 'ENOENT' });
 });
+
+for (const platform of ['win32', 'darwin'] as const) {
+  test(
+    'Cursor user hooks migrate once with confirmation and keep unrelated hooks on ' + platform,
+    async (t) => {
+      const native = cursorIntegration({
+        platform,
+        executable: 'NCF',
+        bridge: 'cursor.js',
+        hook: 'cursor-hook.js',
+        nodeFile: 'node.json',
+      });
+      const { directory, service } = await fixture(t, {
+        instructions: (client) => ({ ...instructions(client), ...native }),
+      });
+      const config = path.join(directory, '.cursor', 'mcp.json');
+      const user = path.join(directory, '.cursor', 'hooks.json');
+      const old = path.join(
+        directory,
+        '.cursor',
+        'plugins',
+        'local',
+        'ncf-agent-interconnect',
+        'hooks',
+        'hooks.json',
+      );
+      const target = [{ id: 'configuration', path: config }];
+      const fresh = await service.preview(owner, 'cursor', target);
+      assert.equal(fresh.requiresReplacement, false);
+      assert.equal(fresh.files.find((file) => file.id === 'cursor-user-hooks')?.action, 'create');
+      assert.ok(!fresh.files.some((f) => f.id === 'cursor-legacy-hooks'));
+      assert.equal((await service.apply(owner, fresh.planId, false)).status, 'applied');
+      const initial = await readFile(user, 'utf8');
+      const expected = JSON.parse(native.managedFiles![0].content).hooks;
+      assert.deepEqual(JSON.parse(initial).hooks, expected);
+      await mkdir(path.dirname(old), { recursive: true });
+      const other = { command: 'keep me' };
+      await writeFile(
+        old,
+        JSON.stringify({ version: 1, hooks: { ...expected, stop: [other, ...expected.stop] } }),
+      );
+      const existing =
+        '// owner setting\n' +
+        JSON.stringify({
+          version: 1,
+          hooks: {
+            stop: [other, ...expected.stop, ...expected.stop],
+            beforeShellExecution: [other],
+          },
+          custom: true,
+        });
+      await writeFile(user, existing);
+      assert.equal((await service.status('cursor')).state, 'needs-update');
+      const preview = await service.preview(owner, 'cursor', target);
+      assert.equal(preview.requiresReplacement, true);
+      await assert.rejects(service.apply(owner, preview.planId, false), /Confirm replacement/);
+      assert.equal(await readFile(user, 'utf8'), existing);
+      assert.equal((await service.apply(owner, preview.planId, true)).status, 'applied');
+      const updated = await readFile(user, 'utf8');
+      assert.ok(updated.startsWith('// owner setting'));
+      assert.deepEqual(parseJson(updated), {
+        version: 1,
+        hooks: { ...expected, stop: [other, ...expected.stop], beforeShellExecution: [other] },
+        custom: true,
+      });
+      const migrated = JSON.parse(await readFile(old, 'utf8'));
+      assert.deepEqual(migrated.hooks.stop, [other]);
+      assert.ok(Object.values(migrated.hooks).flat().length === 1);
+      assert.equal((await service.status('cursor')).state, 'configured');
+      const again = await service.preview(owner, 'cursor', target);
+      assert.equal(again.requiresReplacement, false);
+      assert.equal((await service.apply(owner, again.planId, false)).status, 'unchanged');
+      assert.equal(await readFile(user, 'utf8'), updated);
+      for (const invalid of [
+        '{"hooks":{"stop":{}}}',
+        '{"version":2}',
+        '{"hooks":{},"hooks":{}}',
+        '{',
+      ]) {
+        await writeFile(user, invalid);
+        await assert.rejects(service.preview(owner, 'cursor', target));
+        assert.equal(await readFile(user, 'utf8'), invalid);
+      }
+    },
+  );
+}

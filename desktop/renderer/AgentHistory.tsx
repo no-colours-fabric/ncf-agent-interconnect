@@ -4,6 +4,7 @@ import OpenInNewOutlined from '@mui/icons-material/OpenInNewOutlined';
 import DownloadOutlined from '@mui/icons-material/DownloadOutlined';
 import type { Message } from '../shared/contracts.js';
 import { t, type Locale } from './i18n/index.js';
+import { deliveryError } from './i18n/cursor-retry.js';
 import { attachmentMessages } from './i18n/attachments.js';
 import { attachmentLimitMessages } from './i18n/attachment-limit.js';
 import { localAttachmentLimitError } from '../shared/attachment-limit.js';
@@ -171,7 +172,7 @@ export function AgentHistory({
             <Alert severity="error" sx={{ mt: 1 }}>
               {m.error === localAttachmentLimitError
                 ? attachmentLimitMessages(locale).exceeded
-                : m.error}
+                : deliveryError(locale, m.error)}
             </Alert>
           )}
         </Paper>

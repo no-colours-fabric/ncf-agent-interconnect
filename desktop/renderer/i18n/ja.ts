@@ -79,7 +79,7 @@ export const ja: Messages = {
   mcpSetup_opencodeTitle: 'OpenCodeを設定',
   mcpSetup_codexTitle: 'ChatGPTを設定',
   mcpSetup_cursorDescription:
-    'CursorをNCF Agent Interconnectに接続します。「適用」を実行すると、MCP接続が追加され、同梱のリアクティブプラグインが自動的にインストールされます。',
+    '「適用」をクリックすると、Cursor が NCF Agent Interconnect に接続され、ユーザー設定でメッセージの配信が設定されます。',
   mcpSetup_opencodeDescription:
     'OpenCode v1をNCF Agent Interconnectに接続します。接続設定を追加し、付属の連携機能を有効にします。OpenCode v2はサポートされていません。',
   mcpSetup_codexDescription:
@@ -113,6 +113,8 @@ export const ja: Messages = {
   mcpSetup_cursorNext: 'Cursorを一度再起動し、対象のチャットでエージェントを接続してください。',
   mcpSetup_opencodeNext: 'OpenCode v1 を再起動してください。',
   mcpSetup_codexNext: '対象の ChatGPT チャットで MCP を再接続してください。',
+  mcpSetup_codexWorkHint:
+    '「仕事」モードでエージェントが接続できない場合は、Codex →「このコンピューター」に切り替え、ローカルプロジェクトでエージェントを接続してください。',
   mcpSetup_copyPrompt: '接続プロンプトをコピー',
   mcpSetup_connect: 'クライアントでエージェントを接続',
   mcpSetup_configureClaude: 'Claude Codeを設定',
@@ -347,6 +349,10 @@ export const ja: Messages = {
     'エージェント同士で送信できるのは、一覧にあるフォルダー内のファイルだけです。それ以外のフォルダーからの送信はブロックされます。',
   btnAddFolder: 'フォルダーを追加',
   btnRemoveExportFolder: '許可されたエクスポートフォルダーから「{path}」を除外',
+  copyDiagnostics: '診断レポートをコピー',
+  diagnosticPrivacy:
+    'バージョン、設定状況、最近のイベントが含まれます。メッセージ、名前、パス、キーは含まれません。',
+  diagnosticCopyFailed: 'レポートをコピーできませんでした。',
   settingsDiagnostics: '診断',
   settingsNodeId: 'ノード: {id}',
   settingsMcp: 'MCP: {url}',

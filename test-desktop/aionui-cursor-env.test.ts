@@ -124,7 +124,7 @@ test('Cursor whitelist and interpolation deliver current ACP context to the real
   assert.deepEqual(original.content, [
     {
       type: 'text',
-      text: 'Cursor did not provide the current chat. Check that the NCF Agent Interconnect Cursor plugin is enabled, then send the request again.',
+      text: 'Apply Cursor setup in NCF Agent Interconnect and restart Cursor.',
     },
   ]);
   assert.equal(registrations, 0);
@@ -140,7 +140,7 @@ test('Cursor whitelist and interpolation deliver current ACP context to the real
   assert.deepEqual(emptyFailure.content, [
     {
       type: 'text',
-      text: 'Cursor did not provide the current chat. Check that the NCF Agent Interconnect Cursor plugin is enabled, then send the request again.',
+      text: 'Apply Cursor setup in NCF Agent Interconnect and restart Cursor.',
     },
   ]);
   assert.equal(registrations, 0);
@@ -171,7 +171,10 @@ test('Cursor whitelist and interpolation deliver current ACP context to the real
   for (const field of fields) assert.equal(direct.resolved.env[field], '${env:' + field + '}');
   const directFailure = await invoke(direct.client);
   assert.equal(directFailure.isError, true);
-  assert.match(JSON.stringify(directFailure.content), /Cursor did not provide the current chat/);
+  assert.match(
+    JSON.stringify(directFailure.content),
+    /Apply Cursor setup in NCF Agent Interconnect and restart Cursor/,
+  );
   assert.equal(registrations, 1);
 
   for (const absent of fields.map((field) => [field])) {

@@ -61,37 +61,8 @@ export function cursorIntegration(
     ),
     managedFiles: [
       {
-        id: 'cursor-plugin-manifest',
-        relativePath: [
-          '.cursor',
-          'plugins',
-          'local',
-          'ncf-agent-interconnect',
-          '.cursor-plugin',
-          'plugin.json',
-        ],
-        content:
-          JSON.stringify(
-            {
-              name: 'ncf-agent-interconnect',
-              version: '1.0.0',
-              description: 'Reactive exact-chat delivery for NCF Agent Interconnect.',
-              hooks: './hooks/hooks.json',
-            },
-            null,
-            2,
-          ) + '\n',
-      },
-      {
-        id: 'cursor-plugin-hooks',
-        relativePath: [
-          '.cursor',
-          'plugins',
-          'local',
-          'ncf-agent-interconnect',
-          'hooks',
-          'hooks.json',
-        ],
+        id: 'cursor-user-hooks',
+        relativePath: ['.cursor', 'hooks.json'],
         content:
           JSON.stringify(
             {

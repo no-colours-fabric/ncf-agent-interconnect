@@ -229,6 +229,9 @@ export interface Messages extends McpSetupTranslations {
   settingsExportRootsHelp: string;
   btnAddFolder: string;
   btnRemoveExportFolder: string;
+  copyDiagnostics: string;
+  diagnosticPrivacy: string;
+  diagnosticCopyFailed: string;
   settingsDiagnostics: string;
   settingsNodeId: string;
   settingsMcp: string;

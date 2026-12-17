@@ -151,6 +151,16 @@ Dictionary parity checks structure, not linguistic quality. Renderer translation
 does not change MCP instructions, core diagnostic strings or the operating
 system's own dialogs.
 
+## Cursor follow-up recovery
+
+For new native Cursor deliveries, the next completed stop in the same bound chat
+can retry an unconfirmed follow-up once. The retry carries a short duplicate warning.
+The original envelope, history entry and reply address stay unchanged. A matching
+late prompt confirmation before the retry cancels it. Once issued, the marked
+retry needs its own confirmation. The limit survives a node restart. Legacy
+attempts, MCP reads and replaced bindings are ineligible. A missing confirmation
+can still mean that the chat received the first copy.
+
 ## History reset storage
 
 Agent storage format 5 extends the existing dispatch row with a bounded delivery attempt ID and metadata. Reservation is atomic across all incoming IDs; sealed and issued phases distinguish safe pre-release cancellation from uncertainty. The receipt writer is shared with the existing Claude path. Formats 0–4 migrate inside one SQLite transaction; old binaries reject format 5. Back up a stopped node before a real upgrade and never open an upgraded profile with an older binary.

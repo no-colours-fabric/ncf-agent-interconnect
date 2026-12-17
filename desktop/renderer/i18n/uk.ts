@@ -79,7 +79,7 @@ export const uk: Messages = {
   mcpSetup_opencodeTitle: 'Налаштувати OpenCode',
   mcpSetup_codexTitle: 'Налаштувати ChatGPT',
   mcpSetup_cursorDescription:
-    'Підключіть Cursor до NCF Agent Interconnect. Застосування додає підключення MCP й автоматично встановлює вбудований реактивний плагін.',
+    'Натисніть «Застосувати», щоб підключити Cursor до NCF Agent Interconnect і налаштувати доставку повідомлень у параметрах користувача.',
   mcpSetup_opencodeDescription:
     'Підключіть OpenCode v1 до NCF Agent Interconnect. Буде додано налаштування підключення та ввімкнено вбудовану інтеграцію. OpenCode v2 не підтримується.',
   mcpSetup_codexDescription:
@@ -115,6 +115,8 @@ export const uk: Messages = {
     'Перезапустіть Cursor один раз, а потім підключіть агента в потрібному чаті.',
   mcpSetup_opencodeNext: 'Перезапустіть OpenCode v1.',
   mcpSetup_codexNext: 'Перепідключіть MCP у потрібному чаті ChatGPT.',
+  mcpSetup_codexWorkHint:
+    'Якщо агент не підключається в режимі «Робота», перейдіть у Codex → «Цей комп’ютер» і підключіть агента в локальному проєкті.',
   mcpSetup_copyPrompt: 'Скопіювати запит підключення',
   mcpSetup_connect: 'Підключити агента в клієнті',
   mcpSetup_configureClaude: 'Налаштувати Claude Code',
@@ -351,6 +353,10 @@ export const uk: Messages = {
     'Агенти можуть надсилати файли одне одному лише з указаних папок. Надсилання файлів з інших папок блокується.',
   btnAddFolder: 'Додати папку',
   btnRemoveExportFolder: 'Вилучити «{path}» зі списку дозволених папок експорту',
+  copyDiagnostics: 'Скопіювати звіт діагностики',
+  diagnosticPrivacy:
+    'Звіт містить версії, стан налаштувань і останні події. Повідомлення, імена, шляхи й ключі виключено.',
+  diagnosticCopyFailed: 'Не вдалося скопіювати звіт.',
   settingsDiagnostics: 'Діагностика',
   settingsNodeId: 'Вузол: {id}',
   settingsMcp: 'MCP: {url}',

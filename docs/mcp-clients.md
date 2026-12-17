@@ -10,9 +10,9 @@ The app remembers the path you selected. A startup check reads configuration wit
 
 ## Cursor
 
-For a different Cursor profile, choose **Cursor → Manual setup → Configure Cursor** under **Applications**. Select that profile’s `mcp.json`, review the preview and click **Apply**. This also installs the included Cursor plugin. Existing unrelated settings are preserved.
+For a different Cursor profile, choose **Cursor → Manual setup → Configure Cursor** under **Applications**. Select that profile’s `mcp.json`, review the preview and click **Apply**. This also configures message delivery in your Cursor user settings. If upgrading from the local plugin, review the changes and apply them once. Existing unrelated settings are preserved.
 
-Restart Cursor once after the first Connect or Apply. Open the intended chat and ask its assistant to connect under a name you choose. Keep connected chats open. With the plugin loaded, messages can arrive in an open chat while you work in another, including in the Agents Window. If an organization policy prevents the plugin from loading, check with your administrator.
+Restart Cursor once after the first Connect or Apply. Open the intended chat and ask its assistant to connect under a name you choose. Keep connected chats open. With hooks enabled, messages can arrive in an open chat while you work in another, including in the Agents Window. If an organization policy prevents Cursor hooks from running, check with your administrator.
 
 After a restart, send one ordinary message in the same previously connected Cursor chat and let that turn finish. Keep that chat open while you work. Queued messages can then resume. See [AionUi with Cursor Agent setup](aionui-setup.md) if you also use Cursor Agent in AionUi. Earlier platform checks and their limits are recorded in the [changelog](../CHANGELOG.md).
 
@@ -46,6 +46,8 @@ For v1, use **Configure OpenCode v1** and select the file that OpenCode loads, s
 In **Applications → ChatGPT**, the settings gear labeled **Manual setup** opens setup for a specific profile. Select the configuration you use, review the preview and select **Apply**. If the profile has not been set up, you can select **Background chat delivery** before applying. After setup, use the switch in the same dialog to turn delivery on or off. On macOS, turning delivery off keeps the selected profile. Follow the restart steps if **Restart ChatGPT** appears. If setup reports conflicting settings, review the selected profile before making changes.
 
 After setup, open ChatGPT from its usual icon and ask the assistant to connect in the chat you intend to use. To restore an existing connection, open the same chat and ask the assistant to connect under the same name.
+
+On Windows, if ChatGPT Work lists NCF tools but cannot verify the chat, open **Codex → This computer** in the same ChatGPT desktop app. Open a local project and ask the assistant to connect there. [Work and Codex keep separate chat histories](https://help.openai.com/en/articles/20001275-agentic-tools-in-chatgpt). Connecting in Codex does not connect the original Work conversation.
 
 ### Background delivery and compatibility
 

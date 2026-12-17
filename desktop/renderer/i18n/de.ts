@@ -83,7 +83,7 @@ export const de: Messages = {
   mcpSetup_opencodeTitle: 'OpenCode einrichten',
   mcpSetup_codexTitle: 'ChatGPT einrichten',
   mcpSetup_cursorDescription:
-    'Verbinden Sie Cursor mit NCF Agent Interconnect. Beim Anwenden wird die MCP-Verbindung hinzugefügt und das enthaltene reaktive Plugin automatisch installiert.',
+    'Mit „Anwenden“ verbinden Sie Cursor mit NCF Agent Interconnect und richten die Nachrichtenzustellung in Ihren Benutzereinstellungen ein.',
   mcpSetup_opencodeDescription:
     'Verbinden Sie OpenCode v1 mit NCF Agent Interconnect. Die Verbindungseinstellungen werden hinzugefügt und die mitgelieferte Integration aktiviert. OpenCode v2 wird nicht unterstützt.',
   mcpSetup_codexDescription:
@@ -120,6 +120,8 @@ export const de: Messages = {
     'Starten Sie Cursor einmal neu und verbinden Sie dann einen Agenten im vorgesehenen Chat.',
   mcpSetup_opencodeNext: 'Starten Sie OpenCode v1 neu.',
   mcpSetup_codexNext: 'Verbinden Sie MCP im gewünschten ChatGPT-Chat erneut.',
+  mcpSetup_codexWorkHint:
+    'Falls sich der Agent im Modus „Arbeit“ nicht verbinden lässt, wechseln Sie zu Codex → „Dieser Computer“ und verbinden Sie den Agenten in einem lokalen Projekt.',
   mcpSetup_copyPrompt: 'Verbindungsaufforderung kopieren',
   mcpSetup_connect: 'Einen Agenten im Client verbinden',
   mcpSetup_configureClaude: 'Claude Code einrichten',
@@ -363,6 +365,10 @@ export const de: Messages = {
     'Agenten können einander nur Dateien aus den hier aufgeführten Ordnern senden. Der Versand aus anderen Ordnern wird blockiert.',
   btnAddFolder: 'Ordner hinzufügen',
   btnRemoveExportFolder: '„{path}“ aus den erlaubten Exportordnern entfernen',
+  copyDiagnostics: 'Diagnosebericht kopieren',
+  diagnosticPrivacy:
+    'Der Bericht enthält Versionen, den Einstellungsstatus und aktuelle Ereignisse. Nachrichten, Namen, Pfade und Schlüssel sind ausgeschlossen.',
+  diagnosticCopyFailed: 'Der Bericht konnte nicht kopiert werden.',
   settingsDiagnostics: 'Diagnose',
   settingsNodeId: 'Knoten: {id}',
   settingsMcp: 'MCP: {url}',

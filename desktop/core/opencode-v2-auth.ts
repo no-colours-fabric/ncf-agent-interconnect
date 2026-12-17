@@ -26,6 +26,7 @@ const rowSchema = z
   .object({
     targetId: z.uuid(),
     generation: z.uuid(),
+    previousAssetGeneration: z.uuid().optional(),
     selected: openCodeV2TargetSchema,
     credentialVerifier: z.string().regex(/^[a-f0-9]{64}$/),
     configurationHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -180,6 +181,7 @@ export interface OpenCodeV2AuthDraft {
   readonly generationDirectory: string;
   readonly registryStamp: string;
   readonly existing?: OpenCodeV2AuthRow;
+  readonly previousAssetGeneration?: string;
 }
 export class OpenCodeV2Auth {
   readonly root: string;
@@ -414,6 +416,7 @@ export class OpenCodeV2Auth {
     const row = registry.value.targets.find(
       (row) => row.selected.configurationPath === selected.configurationPath,
     );
+    let previousAssetGeneration: string | undefined;
     if (row) {
       const provision = await this.verifyRow(row, false);
       const coherent = await this.options.configurationHash(row.selected.configurationPath).then(
@@ -421,19 +424,23 @@ export class OpenCodeV2Auth {
         () => false,
       );
       if (
-        !forceNewGeneration &&
         JSON.stringify(row.selected) === JSON.stringify(selected) &&
         coherent &&
         provision.nodeId === nodeId &&
         provision.nodeUrl === nodeUrl
-      )
-        return {
-          target: selected,
-          provision,
-          generationDirectory: this.generation(row),
-          registryStamp: registry.stamp,
-          existing: row,
-        };
+      ) {
+        // Only an asset replacement on an unchanged, verified target may carry
+        // the previous fingerprint salt. The old credential is never accepted.
+        if (forceNewGeneration) previousAssetGeneration = row.generation;
+        else
+          return {
+            target: selected,
+            provision,
+            generationDirectory: this.generation(row),
+            registryStamp: registry.stamp,
+            existing: row,
+          };
+      }
     }
     const provision = parseOpenCodeV2Provision({
       protocol: 2,
@@ -447,6 +454,7 @@ export class OpenCodeV2Auth {
       target: selected,
       provision,
       generationDirectory: this.generation(provision),
+      previousAssetGeneration,
       registryStamp: registry.stamp,
     };
   }
@@ -495,6 +503,7 @@ export class OpenCodeV2Auth {
         targetId: draft.provision.targetId,
         generation: draft.provision.generation,
         selected: draft.target,
+        previousAssetGeneration: draft.previousAssetGeneration,
         credentialVerifier: hash(draft.provision.credential),
         configurationHash,
         descriptorHash: hash(descriptor),

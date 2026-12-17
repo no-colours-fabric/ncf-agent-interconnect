@@ -91,7 +91,7 @@ test('v2 exact own-handler connect does not await idle; canonical content joins 
       resume: true,
     }),
   );
-  const ref = 'r' + service.store.get(sent.id, 'in')!.sequence.toString(36);
+  const ref = host.prompts[0].text.match(/replyRef="(r0[0-9a-z]{4,10})"/)![1];
   assert.match(
     host.prompts[0].text,
     new RegExp(
@@ -410,3 +410,55 @@ for (const late of [false, true])
       assert.equal(host.prompts.length, 2);
     },
   );
+
+test('a reply to the assignment from A arrives exactly once in B after an approved name transfer', async (t) => {
+  const { service, host, call } = await openCodeV2ProductFixture(t);
+  const old = host.addSession('ses_old');
+  const current = host.addSession('ses_new');
+  const recipient = host.addSession('ses_recipient');
+  const connect = async (chat: string, nickname: string, extra = {}) => {
+    const result = await call(chat, 'agent_connect', { nickname, ...extra });
+    assert.equal(result.isError, undefined, JSON.stringify(result));
+    return result.structuredContent as unknown as ConnectResult;
+  };
+  const first = await connect(old, 'Баки');
+  const responder = await connect(recipient, 'Валли');
+  if (first.status !== 'connected' || responder.status !== 'connected') assert.fail();
+  const send = async (chat: string, args: Record<string, unknown>) => {
+    const result = await call(chat, 'agent_send', args);
+    assert.equal(result.isError, undefined, JSON.stringify(result));
+    const id = (result.structuredContent as { id: string }).id;
+    await changed(service, () => service.store.get(id, 'in')?.state === 'processed');
+    return service.store.get(id, 'in')!.envelope;
+  };
+  const assignment = {
+    recipientNickname: 'Валли',
+    recipientNode: service.settings.value.nodeId,
+    text: 'Проверь расчёт',
+  };
+  await send(old, assignment);
+  const refs = () =>
+    host.prompts
+      .filter((p) => p.sessionID === recipient)
+      .map((p) => p.text.match(/replyRef="(r0[0-9a-z]{4,10})"/)![1]);
+  const [replyRef] = refs();
+  assert.ok(replyRef);
+  const pending = await connect(current, 'Баки');
+  if (pending.status !== 'nickname_in_use') assert.fail();
+  const moved = await connect(current, 'Баки', {
+    connectionId: pending.connectionId,
+    transferId: pending.transferId,
+    confirmTransfer: true,
+  });
+  if (moved.status !== 'connected') assert.fail();
+  assert.throws(() => service.store.assertOwner(first.binding.connectionId));
+  const response = await send(recipient, { replyRef, text: 'Расчёт верный' });
+  assert.equal(response.replyTo, null);
+  assert.equal(response.toNickname, 'Баки');
+  assert.deepEqual(
+    host.prompts.filter((p) => p.text.includes('Расчёт верный')).map((p) => p.sessionID),
+    [current],
+  );
+  await send(current, assignment);
+  assert.deepEqual(refs(), [replyRef, replyRef]);
+});

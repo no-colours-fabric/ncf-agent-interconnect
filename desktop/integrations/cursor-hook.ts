@@ -1,3 +1,4 @@
+import { traceSupport } from './claude-diagnostics.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { cursorSendPending, sendInputSchema } from '../shared/send-input.js';
@@ -131,6 +132,20 @@ function toolInput(value: unknown): Record<string, unknown> | undefined {
   return undefined;
 }
 
+// Grok Build serializes only text blocks and discards MCP metadata. Carry
+// the one-use correlation value through postToolUse, never in the final result.
+export async function cursorBridgeOutput(nodeFile: string, hash: string) {
+  const { witness } = await post(
+    nodeFile,
+    '/integrations/cursor/send',
+    { event: 'bridge', hash },
+    5000,
+  );
+  return typeof witness === 'string' && /^[A-Za-z0-9_-]{16}$/.test(witness)
+    ? cursorSendPending + ' ' + witness
+    : cursorSendPending;
+}
+
 export async function runCursorHook(
   nodeFile: string,
   event: string,
@@ -151,20 +166,36 @@ export async function runCursorHook(
       ].includes(tool)
     )
       return ignore;
+    const log = (code: string) =>
+      traceSupport(path.dirname(nodeFile), 'cursor.' + (before ? 'before' : 'after') + '.' + code);
+    let alias = false;
+    let witness: string | undefined;
     if (before) {
       const bridge = fileURLToPath(
         new URL('./cursor' + path.extname(fileURLToPath(import.meta.url)), import.meta.url),
       );
       const command = [process.execPath, bridge, '--node-file', nodeFile].join(' ');
+      // The host falls back to its provider identifier when argv is unavailable.
+      alias = raw.command === raw.mcp_server_name && typeof raw.command === 'string';
       if (
         !['ncf_agent_interconnect', 'user-ncf_agent_interconnect'].includes(
           String(raw.mcp_server_name),
         ) ||
-        raw.command !== command ||
+        (!alias && raw.command !== command) ||
         raw.url ||
         raw.mcp_server_url
-      )
+      ) {
+        log(
+          raw.url || raw.mcp_server_url
+            ? 'remote'
+            : !['ncf_agent_interconnect', 'user-ncf_agent_interconnect'].includes(
+                  String(raw.mcp_server_name),
+                )
+              ? 'server'
+              : 'command',
+        );
         return ignore;
+      }
     } else {
       const output = toolInput(raw.tool_output);
       if (
@@ -173,13 +204,28 @@ export async function runCursorHook(
         !Array.isArray(output.content) ||
         output.content.length !== 1 ||
         output.content[0]?.type !== 'text' ||
-        output.content[0]?.text !== cursorSendPending
-      )
+        typeof output.content[0]?.text !== 'string'
+      ) {
+        log('output');
         return {};
+      }
+      const text = output.content[0].text;
+      if (text !== cursorSendPending) {
+        if (!text.startsWith(cursorSendPending + ' ')) {
+          log('marker');
+          return {};
+        }
+        witness = text.slice(cursorSendPending.length + 1);
+        if (!witness || !/^[A-Za-z0-9_-]{16}$/.test(witness)) {
+          log('witness');
+          return {};
+        }
+      }
     }
     const args = toolInput(raw.tool_input);
     const parsed = sendInputSchema.safeParse(args);
     if (!parsed.success || typeof raw.tool_use_id !== 'string' || !raw.tool_use_id.length) {
+      log('arguments');
       if (!before) return {};
       return {
         permission: 'deny',
@@ -197,12 +243,25 @@ export async function runCursorHook(
           event,
           conversationId,
           callId: raw.tool_use_id,
+          ...(alias && { alias: true }),
+          ...(witness && { witness }),
           args: parsed.data,
         },
         before ? 10000 : 55000,
       );
       if (before) return { permission: 'allow' };
-      if (!outcome.result) return {};
+      if (outcome.bridgeMissing)
+        process.stderr.write('NCF Cursor postToolUse: missing bridge confirmation\n');
+      if (!outcome.result) {
+        log(outcome.bridgeMissing ? 'bridge-missing' : 'pending-missing');
+        if (!witness) return {};
+        return {
+          updated_mcp_tool_output: {
+            isError: true,
+            content: [{ type: 'text', text: cursorSendPending }],
+          },
+        };
+      }
       return {
         updated_mcp_tool_output: {
           content: [{ type: 'text', text: JSON.stringify(outcome.result) }],
@@ -221,6 +280,17 @@ export async function runCursorHook(
               : code === 'ECONNRESET'
                 ? 'connection reset'
                 : 'local request failed';
+      const reasons: Record<string, string> = {
+        'hook key unavailable or invalid': 'key',
+        'node descriptor unavailable or invalid': 'descriptor',
+        'invalid node response': 'response',
+        'local request deadline': 'timeout',
+        'connection refused': 'refused',
+        'connection reset': 'reset',
+      };
+      log(
+        /^HTTP [1-5]\d\d$/.test(reason) ? 'http-' + reason.slice(5) : (reasons[reason] ?? 'failed'),
+      );
       process.stderr.write(`NCF Cursor ${event}: ${reason}\n`);
       if (before)
         return {

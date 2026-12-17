@@ -1,3 +1,5 @@
+import { nodeFailure } from '../integrations/claude-diagnostics.js';
+import { errorCode } from '../integrations/diagnostic-codes.js';
 import { ManualChatChannels } from './manual-chat-channel.js';
 import { CodexSends } from './codex-send.js';
 import { EventEmitter } from 'node:events';
@@ -154,8 +156,10 @@ interface AutomaticConnectInput {
   resetHistory?: boolean;
 }
 
-export function codexThreadId(host: McpHost): string | undefined {
-  if (!/codex/i.test(host.client)) return;
+export function codexThreadId(host: McpHost, verifiedTransport = false): string | undefined {
+  // The native transport and one-use hook authenticate connect/send. Desktop
+  // may advertise a different product name after an update.
+  if (!verifiedTransport && !/codex/i.test(host.client)) return;
   let metadata = host.meta?.['x-codex-turn-metadata'];
   if (typeof metadata === 'string') {
     try {
@@ -328,8 +332,8 @@ export class NodeService extends EventEmitter {
         void save.finally(() => this.jobs.delete(save));
       },
       () => this.emit('change'),
-      (scope, workspace, admissionId) => {
-        const job = this.restoreOpenCodeV2Receivers(scope, workspace, admissionId);
+      (scope, workspace, admissionId, adapterId) => {
+        const job = this.restoreOpenCodeV2Receivers(scope, workspace, admissionId, adapterId);
         this.jobs.add(job);
         void job.finally(() => this.jobs.delete(job));
       },
@@ -431,17 +435,21 @@ export class NodeService extends EventEmitter {
     replyRef: string,
     deliveredAt: number,
     display = this.messageDisplayContext(),
+    repeated?: (text: string) => boolean,
   ): string {
-    const text = formatAgentMessagePresentation({
-      fromNickname: envelope.fromNickname,
-      sentAt: envelope.createdAt,
-      deliveredAt,
-      locale: display.locale,
-      timeZone: display.timeZone,
-      text: envelope.text,
-      files,
-      replyRef,
-    });
+    const text = formatAgentMessagePresentation(
+      {
+        fromNickname: envelope.fromNickname,
+        sentAt: envelope.createdAt,
+        deliveredAt,
+        locale: display.locale,
+        timeZone: display.timeZone,
+        text: envelope.text,
+        files,
+        replyRef,
+      },
+      repeated,
+    );
     if (text.length > messagePresentationLimit)
       throw new Error('The incoming message presentation is too large');
     return text;
@@ -450,14 +458,21 @@ export class NodeService extends EventEmitter {
     envelope: Envelope,
     files: readonly MessagePresentationFile[],
     replyRef: string,
-  ): () => { text: string; deliveredAt: number } {
+  ): (repeated?: (text: string) => boolean) => { text: string; deliveredAt: number } {
     let presentation: { text: string; deliveredAt: number } | undefined;
-    return () => {
+    return (repeated) => {
       if (!presentation) {
         const deliveredAt = this.presentationNow();
         presentation = {
           deliveredAt,
-          text: this.formatMessagePresentation(envelope, files, replyRef, deliveredAt),
+          text: this.formatMessagePresentation(
+            envelope,
+            files,
+            replyRef,
+            deliveredAt,
+            undefined,
+            repeated,
+          ),
         };
       }
       return presentation;
@@ -729,6 +744,7 @@ export class NodeService extends EventEmitter {
     return current() && search.startSearch();
   }
   private problem(message: string): void {
+    nodeFailure(this.directory, 'node.problem');
     this.errors = [...this.errors.slice(-19), message];
     this.emit('change');
   }
@@ -1409,16 +1425,17 @@ export class NodeService extends EventEmitter {
     scope: OpenCodeV2Identity['scope'],
     workspace: string,
     admissionId: string,
+    onlyAdapter?: string,
   ): Promise<void> {
     for (const { binding } of this.store.boundMailboxes()) {
+      if (onlyAdapter && onlyAdapter !== binding.adapterId) continue;
       const profile = this.settings.value.adapters.find((p) => p.id === binding.adapterId);
       if (
         profile?.kind !== 'opencode-v2' ||
-        profile.released ||
         profile.setupTargetId !== scope.targetId ||
-        profile.workspace !== workspace ||
         profile.sessionId !== binding.chatId ||
-        (profile.instanceId !== scope.bootId &&
+        (profile.released && profile.workspace === workspace) ||
+        ((profile.instanceId !== scope.bootId || profile.workspace !== workspace) &&
           (!profile.openCodeV2ChatFingerprint || !this.opencodeV2.soleAtLocation(scope, workspace)))
       )
         continue;
@@ -1426,7 +1443,46 @@ export class NodeService extends EventEmitter {
         const adapter = this.adapters.get(profile.id);
         if (!(adapter instanceof OpenCodeV2Adapter)) continue;
         if (adapter.receivingOn(admissionId, binding.connectionId)) continue;
+        if (profile.workspace !== workspace && !adapter.canChangeLocation()) continue;
         const identity = await this.opencodeV2.receiverIdentity(scope, admissionId, binding.chatId);
+        if (
+          profile.workspace !== workspace ||
+          (profile.openCodeV2ChatFingerprint &&
+            profile.openCodeV2ChatFingerprint !== identity.sessionFingerprint)
+        ) {
+          // Reconstruct the saved fingerprint with only the old path and, for
+          // a verified plugin upgrade, the old asset generation substituted.
+          const saved = profile.openCodeV2ChatFingerprint;
+          if (
+            !saved ||
+            !profile.workspace ||
+            !identity.sessionFingerprint ||
+            !identity.matchesPreviousLocation?.(profile.workspace, saved)
+          )
+            continue;
+          const replacement: AdapterProfile = {
+            ...profile,
+            workspace,
+            instanceId: scope.bootId,
+            openCodeV2ChatFingerprint: identity.sessionFingerprint,
+          };
+          delete replacement.released;
+          this.store.assertOwner(binding.connectionId);
+          const guard = () => {
+            if (
+              !this.integrationsReady ||
+              this.adapters.get(profile.id) !== adapter ||
+              !adapter.canChangeLocation() ||
+              profile.openCodeV2ChatFingerprint !== saved ||
+              this.store.assertOwner(binding.connectionId).binding.adapterId !== profile.id ||
+              !this.opencodeV2.isSoleRuntimeForLocation(identity)
+            )
+              throw new Error('V2_SESSION_MISMATCH');
+          };
+          await this.settings.commitAdapter(profile, replacement, guard, () =>
+            adapter.replaceLocation(replacement),
+          );
+        }
         const current = this.openCodeV2SendOwner(identity);
         if (
           current.binding.connectionId !== binding.connectionId ||
@@ -2671,7 +2727,7 @@ export class NodeService extends EventEmitter {
             const { state, error: _error, ...message } = ready;
             const replyRef =
               message.direction === 'in'
-                ? 'r' + pageRows.get(message.envelope.id + '\0in')!.toString(36)
+                ? this.store.replyReference(owner.key, message.envelope)
                 : undefined;
             return {
               ...message,
@@ -2819,11 +2875,7 @@ export class NodeService extends EventEmitter {
           const { state, error: _error, ...message } = ready;
           const replyRef =
             message.direction === 'in'
-              ? 'r' +
-                (
-                  pageRows?.get(message.envelope.id + '\0in') ??
-                  this.store.get(message.envelope.id, 'in')!.sequence
-                ).toString(36)
+              ? this.store.replyReference(owner.key, message.envelope)
               : undefined;
           return {
             ...message,
@@ -2943,6 +2995,10 @@ export class NodeService extends EventEmitter {
     trace(this.store.claudeDelivery(input.delivery)?.state ?? 'unknown');
     return { state: this.store.claudeDelivery(input.delivery)?.state ?? 'unknown' };
   }
+  acknowledgeLateCursor(connectionId: string, promptHash: string): void {
+    const delivered = this.store.completeLateCursorDelivery(connectionId, promptHash);
+    if (delivered.size) void this.notifyDelivery(connectionId, delivered).catch(() => {});
+  }
   private async notifyDelivery(connectionId: string, delivered: Set<string>): Promise<Set<string>> {
     if (delivered.size)
       for (const [key, snapshot] of this.claudeDispatchSnapshots)
@@ -3050,19 +3106,7 @@ export class NodeService extends EventEmitter {
         address.replyTo !== undefined
       )
         throw new Error('Use either replyRef or a full explicit reply address, not both');
-      const ref = address.replyRef;
-      if (!/^r[1-9a-z][0-9a-z]{0,10}$/.test(ref)) throw new Error('Invalid replyRef');
-      const sequence = Number.parseInt(ref.slice(1), 36);
-      if (!Number.isSafeInteger(sequence) || 'r' + sequence.toString(36) !== ref)
-        throw new Error('Invalid replyRef');
-      const original = this.store.incomingBySequence(owner.key, sequence)?.envelope;
-      if (!original || original.toNode !== this.settings.value.nodeId)
-        throw new Error('replyRef does not identify an incoming message for this agent');
-      return {
-        recipientNode: original.fromNode,
-        recipientNickname: original.fromNickname,
-        replyTo: original.id,
-      };
+      return this.store.replyAddress(owner.key, this.settings.value.nodeId, address.replyRef);
     }
     if (!address.recipientNode || !address.recipientNickname)
       throw new Error('recipientNode and recipientNickname are required without replyRef');
@@ -3685,6 +3729,9 @@ export class NodeService extends EventEmitter {
           this.observeCodexProjection(adapter, attempt);
       }
       if (!identity.unread && !(adapter instanceof ClaudeCodeAdapter)) continue;
+      // Only a completed stop hook can take a Cursor follow-up. Its arrival
+      // triggers a drain. Until then, leave the inbox available for MCP reads.
+      if (adapter instanceof CursorHookAdapter && !adapter.hasActiveWait()) continue;
       if (adapter instanceof ClaudeCodeAdapter && !adapter.nativeIncomingAvailable) {
         // No content stream can take this mailbox. A bounded private lookup
         // records waiting without materializing files or censusing the backlog.
@@ -3698,10 +3745,15 @@ export class NodeService extends EventEmitter {
           );
         continue;
       }
+      let cursorRetry: DeliveryAttempt | undefined;
       const eligible = (message: Message) => {
         // Content held by a Claude Code delivery is never admitted elsewhere.
         if (this.store.claudeFenced(message.envelope.id)) return false;
         const previous = this.store.dispatchState(message.envelope.id);
+        if (previous?.state === 'uncertain' && adapter instanceof CursorHookAdapter) {
+          cursorRetry = this.store.cursorRetryCandidate(message.envelope.id, binding.connectionId);
+          return !!cursorRetry;
+        }
         // Possible content admission belongs to the message, not the current
         // connection. A transfer cannot erase that uncertainty or overtake an
         // old release. If it is still running, revisit after its real outcome.
@@ -3764,7 +3816,8 @@ export class NodeService extends EventEmitter {
         };
         try {
           this.store.assertOwner(binding.connectionId);
-          if (adapter.wakeOnly)
+          if (cursorRetry) attempt = cursorRetry;
+          else if (adapter.wakeOnly)
             this.store.dispatch(row.envelope.id, binding.connectionId, 'offering');
           else
             attempt = this.store.reserveDelivery({
@@ -3806,7 +3859,7 @@ export class NodeService extends EventEmitter {
             submitting = true;
           }
           const currentRow = this.store.get(row.envelope.id, 'in')!;
-          const replyRef = 'r' + currentRow.sequence.toString(36);
+          const replyRef = this.store.replyReference(identity.key, currentRow.envelope);
           const result = await adapter.deliver({
             deliveryAttempt: attempt,
             onHostAccepted:
@@ -3845,8 +3898,18 @@ export class NodeService extends EventEmitter {
               ? (representation, host) => {
                   currentDelivery();
                   if (submitting) throw new Error('The native body was already released');
-                  this.store.sealDelivery(attempt!.id, contentHash(representation), host);
-                  this.store.issueDelivery(attempt!.id);
+                  if (cursorRetry) {
+                    attempt = this.store.issueCursorRetry(
+                      cursorRetry.id,
+                      binding.connectionId,
+                      { service: serviceEpoch, transport: transportEpoch! },
+                      contentHash(representation),
+                      host,
+                    );
+                  } else {
+                    this.store.sealDelivery(attempt!.id, contentHash(representation), host);
+                    this.store.issueDelivery(attempt!.id);
+                  }
                   submitting = true;
                 }
               : undefined,
@@ -3915,8 +3978,9 @@ export class NodeService extends EventEmitter {
             admitted = true;
           } else {
             if (attempt) {
-              if (!submitting) this.store.cancelDelivery(attempt.id);
-              else if (adapter instanceof OpenCodeV2Adapter && result.definiteNoBody)
+              if (!submitting) {
+                if (!cursorRetry) this.store.cancelDelivery(attempt.id);
+              } else if (adapter instanceof OpenCodeV2Adapter && result.definiteNoBody)
                 this.store.cancelDelivery(attempt.id, true);
               else if (!(adapter instanceof CodexQueueAdapter && result.state === 'queued'))
                 this.store.uncertainDelivery(attempt.id);
@@ -3929,9 +3993,12 @@ export class NodeService extends EventEmitter {
                 result.state,
                 result.error ?? null,
               );
+            if (result.error || ['failed', 'uncertain', 'revoked'].includes(result.state))
+              nodeFailure(this.directory, 'delivery.' + status.kind + '.' + result.state);
             offered = result.state === 'offered';
           }
         } catch (e) {
+          nodeFailure(this.directory, 'delivery.' + status.kind + '.failed', errorCode(e));
           if (attempt) {
             try {
               const phase = this.store.deliveryAttempt(attempt.id).meta.phase;

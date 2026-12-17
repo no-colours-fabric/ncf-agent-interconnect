@@ -1,3 +1,4 @@
+import { CopyDiagnostics } from './CopyDiagnostics.js';
 import { CodexSendHookStatus } from './CodexSendHookStatus.js';
 import { DesktopSessionDeliveryControl } from './DesktopSessionDeliveryControl.js';
 import { configurationProfile, type DeliveryIssue } from '../shared/desktop-session-delivery.js';
@@ -57,7 +58,7 @@ import { useMcpSetupStatuses, type McpSetupStatuses } from './mcp-setup-status.j
 import type { Locale } from './i18n/index.js';
 
 import { AionUiAuthorization } from './AionUiSetup.js';
-import { ClientSetupHelp, hasUsableClientSetup } from './ClientSetupHelp.js';
+import { ClientSetupHelp, clientNextStep, hasUsableClientSetup } from './ClientSetupHelp.js';
 
 const labels = {
   cursor: 'Cursor',
@@ -747,6 +748,7 @@ function ClientSetupDialog({
             formBusy={state.busy || deliveryBusy || !!setupBusy}
           />
         )}
+        <CopyDiagnostics invoke={invoke} locale={locale} />
         {state.previewRefreshed && state.preview && !result && (
           <Alert severity="warning">{copy.reviewHelp}</Alert>
         )}
@@ -809,7 +811,11 @@ function ClientSetupDialog({
                   )}
                 </Box>
               ))}
-            {result.status !== 'failed' && <Typography variant="body2">{m[k.next]}</Typography>}
+            {result.status !== 'failed' && (
+              <Typography variant="body2">
+                {client === 'codex' ? clientNextStep(client, locale, m) : m[k.next]}
+              </Typography>
+            )}
           </>
         )}
       </SetupFormContainer>

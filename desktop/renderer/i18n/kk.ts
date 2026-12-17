@@ -80,7 +80,7 @@ export const kk: Messages = {
   mcpSetup_opencodeTitle: 'OpenCode баптау',
   mcpSetup_codexTitle: 'ChatGPT баптау',
   mcpSetup_cursorDescription:
-    'Cursor қолданбасын NCF Agent Interconnect жүйесіне қосыңыз. «Қолдану» басылғанда MCP қосылымы қосылып, жинақтағы реактивті плагин автоматты түрде орнатылады.',
+    'Cursor қолданбасын NCF Agent Interconnect қызметіне қосып, пайдаланушы параметрлерінде хабарларды жеткізуді реттеу үшін «Қолдану» түймесін басыңыз.',
   mcpSetup_opencodeDescription:
     'OpenCode v1 қолданбасын NCF Agent Interconnect жүйесіне қосыңыз. Қосылу баптаулары қосылып, жинақтағы интеграция іске қосылады. OpenCode v2 нұсқасына қолдау көрсетілмейді.',
   mcpSetup_codexDescription:
@@ -116,6 +116,8 @@ export const kk: Messages = {
     'Cursor қолданбасын бір рет қайта іске қосып, содан кейін қажетті чатта агентті қосыңыз.',
   mcpSetup_opencodeNext: 'OpenCode v1 қолданбасын қайта іске қосыңыз.',
   mcpSetup_codexNext: 'Қажетті ChatGPT чатында MCP-ді қайта қосыңыз.',
+  mcpSetup_codexWorkHint:
+    'Егер «Жұмыс» режимінде агент қосылмаса, Codex → «Осы компьютер» бөліміне өтіп, агентті жергілікті жобада қосыңыз.',
   mcpSetup_copyPrompt: 'Қосылу сұрауын көшіру',
   mcpSetup_connect: 'Клиентте агентті қосу',
   mcpSetup_configureClaude: 'Claude Code баптау',
@@ -354,6 +356,10 @@ export const kk: Messages = {
     'Агенттер бір-біріне файлдарды тек тізімдегі қалталардан жібере алады. Басқа қалталардан файл жіберу бұғатталады.',
   btnAddFolder: 'Қалта қосу',
   btnRemoveExportFolder: '«{path}» қалтасын рұқсат етілген экспорт қалталарынан алып тастау',
+  copyDiagnostics: 'Диагностика есебін көшіру',
+  diagnosticPrivacy:
+    'Есепте нұсқалар, параметрлер күйі және соңғы оқиғалар көрсетіледі. Хабарлар, аттар, файл жолдары мен кілттер қосылмайды.',
+  diagnosticCopyFailed: 'Есепті көшіру мүмкін болмады.',
   settingsDiagnostics: 'Диагностика',
   settingsNodeId: 'Торап: {id}',
   settingsMcp: 'MCP: {url}',

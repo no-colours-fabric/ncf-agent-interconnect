@@ -905,6 +905,7 @@ test('unconfigured ChatGPT uses the common row with no advance restart instructi
     assert.ok(row.includes('data-testid="application-manual-codex"'), locale);
     assert.doesNotMatch(row, /data-testid="application-guidance-codex"/);
     assert.ok(!row.includes(sessionDeliveryMessages[locale].connectRestart), locale);
+    assert.ok(!row.includes('Codex →'), locale);
     assert.ok(sessionDeliveryMessages[locale].connectRestartTitle.includes('ChatGPT'), locale);
     if (locale !== 'en')
       assert.notEqual(
@@ -972,6 +973,7 @@ test('Applications next steps omit connection commands and their Copy action in 
       );
       const copy = mcpSetupMessages(locale);
       assert.ok(!html.includes(escaped(copy.connectionPrompt)), locale + client);
+      assert.equal(html.includes(escaped(copy.codexWorkHint)), client === 'codex', locale + client);
       assert.ok(!html.includes(escaped(copy.copyPrompt)), locale + client);
       assert.ok(html.includes(escaped(applicationSetupMessages(locale).nextStep)), locale + client);
     }
@@ -1042,6 +1044,7 @@ test('Applications working guidance requires a current ready bound chat, not sav
     assert.ok(!row.includes('data-testid="application-configured-codex"'), mode);
     assert.ok(!row.includes('Copy connection prompt'), mode);
     assert.ok(row.includes(sessionDeliveryMessages.en.connectRestart), mode);
+    assert.ok(row.includes(mcpSetupMessages('en').codexWorkHint), mode);
     assert.ok(!row.includes('Connect as agent &lt;a name you choose&gt;'), mode);
   }
 });

@@ -126,7 +126,7 @@ Set up each application or profile once. New chats then join by connecting under
 
 1. Install and start NCF Agent Interconnect on the computer you use. Closing its window keeps it running in the tray; Quit stops its connections.
 2. At startup, choose a newly detected application in **Connect your apps**, or return to **Applications** from the sidebar. **Connect** sets up its default target when no NCF entry needs replacement; replacement requires a file preview and your explicit **Apply** confirmation. Use **Manual setup** to choose another configuration file, review the preview and click **Apply**. Unrelated settings are preserved.
-3. Restart Cursor once after Connect or Apply so its included plugin loads, or restart OpenCode after adding its bundled plugin. Reconnect MCP in ChatGPT. For AionUi with Cursor Agent, complete both owner authorization and bridge setup as described in the [AionUi guide](aionui-setup.md).
+3. Restart Cursor once after Connect or Apply to load the hooks, or restart OpenCode after adding its bundled plugin. Reconnect MCP in ChatGPT. For AionUi with Cursor Agent, complete both owner authorization and bridge setup as described in the [AionUi guide](aionui-setup.md).
 4. In two configured chats, give the assistants related tasks and name who needs the other's result. A reply about that work confirms an end-to-end exchange.
 
 Several connected chats can exchange messages on one computer. To work across computers on your local network, start NCF Agent Interconnect on both and pair them in **Remote nodes**. The [setup guide](setup.md) walks through pairing and application setup.
@@ -150,7 +150,7 @@ Your ordinary work stays in the AI chats. The desktop app provides the controls 
 
 In the chat already connected as Dana, write: “Rename this agent to Review Lead.” If your AI application asks for approval, approve this specific action.
 
-Review Lead is the same agent in the same chat. Its history, pending messages and attachments remain available. Address new messages to Review Lead. Existing reply references still work. If another agent on this computer already uses the requested name, Dana keeps its name.
+Review Lead is the same agent in the same chat. Its history, pending messages and attachments remain available. Address new messages to Review Lead. Reply-To follows the name. A reply to Dana goes to whoever holds Dana on that computer. If another agent on this computer already uses the requested name, Dana keeps its name.
 
 You can also open **Agents**, choose **Rename agent** for the local agent and enter its new name. Use this option if your application cannot verify the connected chat.
 

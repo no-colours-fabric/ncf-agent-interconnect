@@ -249,3 +249,41 @@ test('a concrete native refusal reaches Quick Connect and manual setup without l
   assert.deepEqual(model.getSnapshot().issue, diagnostic);
   assert.equal(model.getSnapshot().known?.state, 'ready');
 });
+
+test('refresh follows only the selected login job and rechecks ownership before drain', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'ncf-refresh-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const profile = '/fixture/Work';
+  const job = { profile, marker: witness(profile, 123).marker };
+  let current = '';
+  let calls = 0;
+  let switched = false;
+  const delivery = createMacSessionDelivery(directory, async () => profile, {
+    read: async () => current,
+    publish: async (url) => {
+      current = url;
+    },
+    clear: async () => {
+      current = '';
+    },
+    chatgptRunning: async () => false,
+    start: async () => ({ url: urlFor(profile), job }),
+    stop: async () => assert.fail('Do not terminate an active server'),
+    stopJob: async () => assert.fail('Do not unregister a job'),
+    refreshJob: async (candidate, url, isCurrent) => {
+      calls++;
+      assert.deepEqual(candidate, job);
+      assert.equal(url, urlFor(profile));
+      if (switched) current = urlFor('/fixture/Home');
+      return isCurrent();
+    },
+  });
+  assert.equal(await delivery.refresh(), false);
+  await delivery('enable', profile);
+  assert.equal(await delivery.refresh(), true);
+  switched = true;
+  assert.equal(await delivery.refresh(), false);
+  assert.equal(await delivery.refresh(), false);
+  assert.equal(calls, 2);
+  assert.equal(current, urlFor('/fixture/Home'));
+});

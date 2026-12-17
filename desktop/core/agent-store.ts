@@ -5,6 +5,8 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import {
   codexQueueWitness,
+  cursorFollowup,
+  cursorRetry,
   type DeliveryAttempt,
   type DeliveryMetadata,
   type DeliveryPhase,
@@ -15,6 +17,8 @@ import {
 } from './delivery-attempt.js';
 import {
   nicknameKey,
+  cursorRetryPending,
+  cursorRetryExhausted,
   type Binding,
   type Attachment,
   type AgentClearInput,
@@ -101,6 +105,10 @@ export class AgentStore {
       CREATE TABLE IF NOT EXISTS manual_send_grants (key TEXT PRIMARY KEY, revision TEXT NOT NULL, public_key TEXT NOT NULL, external_chat TEXT NOT NULL, binding TEXT NOT NULL UNIQUE, generation INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS transfers (id TEXT PRIMARY KEY, key TEXT NOT NULL, generation INTEGER NOT NULL, requester TEXT NOT NULL, details TEXT NOT NULL, expires INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'transfer');
       CREATE TABLE IF NOT EXISTS messages (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, local_key TEXT NOT NULL, direction TEXT NOT NULL, envelope TEXT NOT NULL, state TEXT NOT NULL, error TEXT, UNIQUE(id,direction));
+      -- Stable addresses do not retain names after the last mailbox is cleared.
+      CREATE TABLE IF NOT EXISTS reply_addresses (digest TEXT PRIMARY KEY, ref TEXT NOT NULL UNIQUE);
+      CREATE TABLE IF NOT EXISTS reply_routes (local_key TEXT NOT NULL, local_node TEXT NOT NULL, ref TEXT NOT NULL, node TEXT NOT NULL, nickname TEXT NOT NULL, PRIMARY KEY(local_key,local_node,ref));
+      CREATE TABLE IF NOT EXISTS legacy_reply_limit AS SELECT coalesce(max(sequence),0) AS last FROM messages;
       CREATE INDEX IF NOT EXISTS inbox ON messages(local_key,state,sequence);
       CREATE INDEX IF NOT EXISTS message_summary ON messages(local_key,direction,state,json_extract(envelope,'$.createdAt'));
       CREATE TABLE IF NOT EXISTS cleared_messages (id TEXT NOT NULL, direction TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(id,direction));
@@ -151,6 +159,9 @@ export class AgentStore {
         );
         this.db.exec(
           "UPDATE dispatches SET state='uncertain' WHERE attempt_id IS NULL AND state NOT IN ('admitted','offered','waiting','failed','revoked','uncertain');",
+        );
+        this.db.exec(
+          "CREATE INDEX IF NOT EXISTS uncertain_by_connection ON dispatches(connection_id) WHERE state='uncertain'",
         );
         this.recoverDeliveries();
         this.db.exec('PRAGMA user_version=6;');
@@ -532,6 +543,7 @@ export class AgentStore {
     return result;
   }
   private clearHistory(key: string): void {
+    this.db.prepare('DELETE FROM reply_routes WHERE local_key=?').run(key);
     // Any persistent dispatch row is evidence of a possible past admission, even after its state was overwritten.
     const rows = this.db
       .prepare(
@@ -809,6 +821,71 @@ export class AgentStore {
     ) as Row | undefined;
     return r ? this.message(r) : undefined;
   }
+  // Called only for a verified incoming row at presentation. Keep address allocation
+  // separate from each mailbox's permission to use it, including across transfers.
+  replyReference(key: string, envelope: Envelope): string {
+    const node = envelope.fromNode.toLowerCase();
+    const digest = createHash('sha256')
+      .update(JSON.stringify([node, nicknameKey(envelope.fromNickname)]))
+      .digest('hex');
+    let ref = this.db.prepare('SELECT ref FROM reply_addresses WHERE digest=?').get(digest)?.ref as
+      string | undefined;
+    if (!ref) {
+      // A leading zero is outside the old canonical message-sequence namespace.
+      // Extend a colliding prefix without ever changing an issued address.
+      const digits = BigInt('0x' + digest)
+        .toString(36)
+        .padStart(50, '0');
+      for (let n = 4; n <= 10; n++) {
+        const candidate = 'r0' + digits.slice(-n);
+        const result = this.db
+          .prepare('INSERT OR IGNORE INTO reply_addresses(digest,ref) VALUES(?,?)')
+          .run(digest, candidate);
+        if (result.changes) {
+          ref = candidate;
+          break;
+        }
+      }
+      if (!ref) throw new Error('Could not allocate a unique reply address');
+    }
+    this.db
+      .prepare(
+        'INSERT OR IGNORE INTO reply_routes(local_key,local_node,ref,node,nickname) VALUES(?,?,?,?,?)',
+      )
+      .run(key, envelope.toNode, ref, node, envelope.fromNickname);
+    return ref;
+  }
+  replyAddress(key: string, localNode: string, ref: string) {
+    if (/^r0[0-9a-z]{4,10}$/.test(ref)) {
+      const row = this.db
+        .prepare(
+          'SELECT node,nickname FROM reply_routes WHERE local_key=? AND local_node=? AND ref=?',
+        )
+        .get(key, localNode, ref);
+      if (row)
+        return {
+          recipientNode: String(row.node),
+          recipientNickname: String(row.nickname),
+          replyTo: null,
+        };
+    } else {
+      // Only codes from before the upgrade may still reference an individual message.
+      if (!/^r[1-9a-z][0-9a-z]{0,10}$/.test(ref)) throw new Error('Invalid replyRef');
+      const sequence = Number.parseInt(ref.slice(1), 36);
+      if (!Number.isSafeInteger(sequence) || 'r' + sequence.toString(36) !== ref)
+        throw new Error('Invalid replyRef');
+      if (sequence <= Number(this.db.prepare('SELECT last FROM legacy_reply_limit').get()?.last)) {
+        const original = this.incomingBySequence(key, sequence)?.envelope;
+        if (original?.toNode === localNode)
+          return {
+            recipientNode: original.fromNode,
+            recipientNickname: original.fromNickname,
+            replyTo: original.id,
+          };
+      }
+    }
+    throw new Error('replyRef does not identify a sender for this agent');
+  }
   incomingBySequence(key: string, sequence: number): Message | undefined {
     const row = this.db
       .prepare("SELECT * FROM messages WHERE sequence=? AND direction='in' AND local_key=?")
@@ -1057,11 +1134,94 @@ export class AgentStore {
     }
     return attempt;
   }
+  private cursorUnconfirmed(id: string, connectionId: string): DeliveryAttempt {
+    const attempt = this.assertDeliveryCurrent(id);
+    const { transport, phase, owner, payloadHash, host } = attempt.meta;
+    if (
+      transport !== 'native' ||
+      phase !== 'uncertain' ||
+      !payloadHash ||
+      attempt.ids.length !== 1 ||
+      owner.connectionId !== connectionId ||
+      this.assertOwner(connectionId).binding.client !== 'Cursor' ||
+      !host ||
+      host.session !== owner.chatId ||
+      (host.runtime !== cursorFollowup && host.runtime !== cursorRetry) ||
+      !/^[a-f0-9]{64}$/.test(host.messageId)
+    )
+      throw new Error('Invalid Cursor follow-up');
+    return attempt;
+  }
+  cursorRetryCandidate(messageId: string, connectionId: string): DeliveryAttempt | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT attempt_id FROM dispatches WHERE message_id=? AND connection_id=? AND state='uncertain'",
+      )
+      .get(messageId, connectionId);
+    if (!row?.attempt_id) return;
+    try {
+      const prior = this.cursorUnconfirmed(String(row.attempt_id), connectionId);
+      if (prior.meta.host?.runtime === cursorFollowup) return prior;
+    } catch {
+      // Legacy, malformed or superseded reservations stay fenced.
+    }
+  }
+  // Keep the original fence until the replacement actually leaves the node.
+  // A lost wait or failed file preparation must not use up the one retry.
+  issueCursorRetry(
+    previousId: string,
+    connectionId: string,
+    lifecycle: DeliveryMetadata['lifecycle'],
+    payloadHash: string,
+    host: DeliveryMetadata['host'],
+  ): DeliveryAttempt {
+    return this.transaction(() => {
+      const prior = this.cursorUnconfirmed(previousId, connectionId);
+      if (
+        prior.meta.host?.runtime !== cursorFollowup ||
+        host?.runtime !== cursorRetry ||
+        host.session !== prior.meta.owner.chatId ||
+        host.messageId === prior.meta.host.messageId ||
+        !/^[a-f0-9]{64}$/.test(host.messageId) ||
+        payloadHash === prior.meta.payloadHash
+      )
+        throw new Error('Invalid Cursor retry');
+      const next = this.changeDelivery(
+        previousId,
+        ['uncertain'],
+        'issued',
+        { lifecycle, payloadHash, host, created: Date.now() },
+        randomUUID(),
+      );
+      this.db
+        .prepare("UPDATE messages SET error=NULL WHERE id=? AND direction='in'")
+        .run(next.ids[0]!);
+      return next;
+    });
+  }
+  completeLateCursorDelivery(connectionId: string, promptHash: string): Set<string> {
+    const matches = this.db
+      .prepare(
+        `SELECT attempt_id FROM dispatches WHERE connection_id=? AND state='uncertain'
+       AND json_extract(CASE WHEN json_valid(attempt_meta) THEN attempt_meta END,'$.host.messageId')=? LIMIT 2`,
+      )
+      .all(connectionId, promptHash);
+    if (matches.length !== 1) return new Set();
+    let attempt: DeliveryAttempt;
+    try {
+      attempt = this.cursorUnconfirmed(String(matches[0]!.attempt_id), connectionId);
+    } catch {
+      // Ignore a stale or malformed witness without interrupting the chat hook.
+      return new Set();
+    }
+    return this.finishDelivery(attempt.id, attempt.meta.lifecycle, ['uncertain']);
+  }
   private changeDelivery(
     id: string,
     from: DeliveryPhase[],
     to: DeliveryPhase,
     patch: Partial<DeliveryMetadata> = {},
+    nextId = id,
   ): DeliveryAttempt {
     const attempt = this.deliveryAttempt(id);
     if (!from.includes(attempt.meta.phase)) throw new Error('The delivery phase changed');
@@ -1071,12 +1231,13 @@ export class AgentStore {
     for (const item of attempt.ids) {
       const update = this.db
         .prepare(
-          `UPDATE dispatches SET state=?,attempt_meta=?,error=NULL WHERE
+          `UPDATE dispatches SET state=?,attempt_meta=?,attempt_id=?,error=NULL WHERE
         message_id=? AND connection_id=? AND attempt_id=? AND attempt_meta=? AND state=?`,
         )
         .run(
           coarseDelivery(to),
           encoded,
+          nextId,
           item,
           attempt.meta.owner.connectionId,
           id,
@@ -1085,7 +1246,7 @@ export class AgentStore {
         );
       if (Number(update.changes) !== 1) throw new Error('The delivery compare-and-set failed');
     }
-    return { ...attempt, meta };
+    return { ...attempt, id: nextId, meta };
   }
   sealDelivery(id: string, payloadHash: string | null, host?: DeliveryMetadata['host']): void {
     this.transaction(() => {
@@ -1120,7 +1281,11 @@ export class AgentStore {
         this.db
           .prepare("UPDATE messages SET error=? WHERE id=? AND direction='in' AND state='ready'")
           .run(
-            'Delivery is uncertain; this saved message will not be repeated automatically',
+            attempt.meta.host?.runtime === cursorFollowup
+              ? cursorRetryPending
+              : attempt.meta.host?.runtime === cursorRetry
+                ? cursorRetryExhausted
+                : 'Delivery is uncertain; this saved message will not be repeated automatically',
             item,
           );
     });
@@ -1249,6 +1414,16 @@ export class AgentStore {
             group.some((item) => this.get(String(item.message_id), 'in')?.state === 'ready'))
         )
           throw new Error('Invalid recovered attempt');
+        if (
+          meta.phase === 'issued' &&
+          (meta.host?.runtime === cursorFollowup || meta.host?.runtime === cursorRetry)
+        )
+          this.db
+            .prepare("UPDATE messages SET error=? WHERE id=? AND direction='in' AND state='ready'")
+            .run(
+              meta.host.runtime === cursorFollowup ? cursorRetryPending : cursorRetryExhausted,
+              String(row.message_id),
+            );
         // A cancelled/committed group may have been partially replaced/cleared.
         // Terminal per-row evidence remains valid; it cannot authorize an old CAS.
         const phase = ['reserved', 'sealed'].includes(meta.phase)

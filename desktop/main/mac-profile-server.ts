@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -60,6 +60,21 @@ function jobDefinition(job: ProfileJob, desktop: string) {
     xml(job.profile) +
     '</string><key>RunAtLoad</key><true/><key>KeepAlive</key><true/>' +
     '<key>ThrottleInterval</key><integer>10</integer><key>Umask</key><integer>63</integer></dict></plist>'
+  );
+}
+
+export async function verifyMacInstallation(desktop: string) {
+  await deliveryStep('verifyInstall', () =>
+    execute(
+      '/usr/bin/codesign',
+      [
+        '--verify',
+        '--strict',
+        '-R=anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',
+        desktop,
+      ],
+      { timeout: 20000 },
+    ),
   );
 }
 
@@ -200,4 +215,49 @@ export async function startProfileJob(
     if (created) await stopProfileJob(job);
     throw e;
   }
+}
+
+// A launchd job survives replacement of ChatGPT.app. Its KeepAlive policy will
+// re-read the signed package manifest after the current server finishes its turns.
+export async function refreshProfileJob(
+  desktop: string,
+  job: ProfileJob,
+  url: string,
+  helper: string,
+  stillSelected: () => Promise<boolean>,
+) {
+  const saved = await readDefinition(job.profile);
+  if (!saved || saved.contents !== jobDefinition(job, desktop)) return false;
+  const live = await jobStatus(job);
+  if (!live || !(live.pid > 1)) return false;
+  const socket = await macControlSocket(job.profile, macProfileSocketName);
+  if (url !== 'ws+unix://localhost' + socket + ':/rpc') return false;
+  const args = [
+    '--refresh-profile-listener',
+    String(live.pid),
+    desktop,
+    job.profile,
+    job.marker,
+    socket,
+  ];
+  const start = (await execute(helper, [...args, 'inspect'], { timeout: 3000 })).stdout.trim();
+  if (!/^\d+:\d+$/.test(start)) return false;
+  const installed = async () => {
+    const manifest = path.join(desktop, 'Contents/Resources/codex-cli/codex-package.json');
+    return JSON.parse(await readFile(manifest, 'utf8')).version as unknown;
+  };
+  const expected = await installed();
+  if (typeof expected !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][.a-zA-Z0-9-]+)?$/.test(expected))
+    return false;
+  const current = await verifyMacServer(job.profile, socket);
+  if (!current || current === expected) return false;
+  await verifyMacInstallation(desktop);
+  if (
+    (await installed()) !== expected ||
+    (await jobStatus(job))?.pid !== live.pid ||
+    !(await stillSelected())
+  )
+    return false;
+  await execute(helper, [...args, start], { timeout: 3000 });
+  return true;
 }

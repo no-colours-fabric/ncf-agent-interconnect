@@ -80,7 +80,7 @@ export const nl: Messages = {
   mcpSetup_opencodeTitle: 'OpenCode instellen',
   mcpSetup_codexTitle: 'ChatGPT instellen',
   mcpSetup_cursorDescription:
-    'Verbind Cursor met NCF Agent Interconnect. Met Toepassen wordt de MCP-verbinding toegevoegd en de meegeleverde reactieve plugin automatisch geïnstalleerd.',
+    'Klik op ‘Toepassen’ om Cursor met NCF Agent Interconnect te verbinden en de berichtbezorging in uw gebruikersinstellingen te configureren.',
   mcpSetup_opencodeDescription:
     'Verbind OpenCode v1 met NCF Agent Interconnect. De verbindingsinstellingen worden toegevoegd en de meegeleverde integratie wordt ingeschakeld. OpenCode v2 wordt niet ondersteund.',
   mcpSetup_codexDescription:
@@ -116,6 +116,8 @@ export const nl: Messages = {
     'Start Cursor één keer opnieuw en verbind daarna een agent in de bedoelde chat.',
   mcpSetup_opencodeNext: 'Start OpenCode v1 opnieuw.',
   mcpSetup_codexNext: 'Verbind MCP opnieuw in de gewenste ChatGPT-chat.',
+  mcpSetup_codexWorkHint:
+    'Als de agent geen verbinding kan maken in de werkmodus, ga dan naar Codex → Deze computer en verbind de agent in een lokaal project.',
   mcpSetup_copyPrompt: 'Verbindingsprompt kopiëren',
   mcpSetup_connect: 'Een agent verbinden in de client',
   mcpSetup_configureClaude: 'Claude Code instellen',
@@ -355,6 +357,10 @@ export const nl: Messages = {
     'Agenten kunnen elkaar alleen bestanden sturen uit de mappen in deze lijst. Bestanden uit andere mappen worden geblokkeerd.',
   btnAddFolder: 'Map toevoegen',
   btnRemoveExportFolder: '‘{path}’ uit de toegestane exportmappen verwijderen',
+  copyDiagnostics: 'Diagnoserapport kopiëren',
+  diagnosticPrivacy:
+    'Bevat versies, de status van instellingen en recente gebeurtenissen. Berichten, namen, paden en sleutels zijn uitgesloten.',
+  diagnosticCopyFailed: 'Het rapport kon niet worden gekopieerd.',
   settingsDiagnostics: 'Diagnostiek',
   settingsNodeId: 'Knooppunt: {id}',
   settingsMcp: 'MCP: {url}',

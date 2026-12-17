@@ -75,7 +75,7 @@ export const zh: Messages = {
   mcpSetup_opencodeTitle: '配置 OpenCode',
   mcpSetup_codexTitle: '配置 ChatGPT',
   mcpSetup_cursorDescription:
-    '将 Cursor 连接到 NCF Agent Interconnect。应用设置后会添加 MCP 连接，并自动安装内置的响应式插件。',
+    '点击“应用”将 Cursor 连接到 NCF Agent Interconnect，并在用户设置中配置消息投递。',
   mcpSetup_opencodeDescription:
     '将 OpenCode v1 连接到 NCF Agent Interconnect。将添加连接设置并启用随附的集成功能。不支持 OpenCode v2。',
   mcpSetup_codexDescription:
@@ -108,6 +108,8 @@ export const zh: Messages = {
   mcpSetup_cursorNext: '重启一次 Cursor，然后在目标聊天中连接代理。',
   mcpSetup_opencodeNext: '重启 OpenCode v1。',
   mcpSetup_codexNext: '在目标 ChatGPT 聊天中重新连接 MCP。',
+  mcpSetup_codexWorkHint:
+    '如果在“工作”模式下无法连接智能体，请切换到 Codex →“此电脑”，然后在本地项目中连接智能体。',
   mcpSetup_copyPrompt: '复制连接提示词',
   mcpSetup_connect: '在客户端中连接代理',
   mcpSetup_configureClaude: '配置 Claude Code',
@@ -324,6 +326,9 @@ export const zh: Messages = {
   settingsExportRootsHelp: '代理只能相互发送这些文件夹中的文件。来自其他文件夹的文件会被阻止发送。',
   btnAddFolder: '添加文件夹',
   btnRemoveExportFolder: '从允许的导出文件夹中移除“{path}”',
+  copyDiagnostics: '复制诊断报告',
+  diagnosticPrivacy: '包含版本、设置状态和近期事件。不包含消息、名称、路径和密钥。',
+  diagnosticCopyFailed: '无法复制报告。',
   settingsDiagnostics: '诊断',
   settingsNodeId: '节点：{id}',
   settingsMcp: 'MCP：{url}',

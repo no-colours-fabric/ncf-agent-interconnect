@@ -749,3 +749,68 @@ export function openCodeV2ConfigurationHash(source: string): string {
     .update(JSON.stringify(canonical({ server, plugin: matches[0] })))
     .digest('hex');
 }
+
+// Agents Window reads user hooks directly. Keep a single registration even
+// when the IDE also discovers the old local NCF plugin.
+export function editCursorHooks(
+  original: string,
+  desired: string,
+  removeLegacy = false,
+): McpSetupEdit {
+  const bom = original.startsWith('\uFEFF') ? '\uFEFF' : '';
+  let content = original.slice(bom.length);
+  const root = json(content);
+  if (Object.hasOwn(root, 'version') && root.version !== 1)
+    throw new Error('Unsupported Cursor hooks version');
+  const hooks = table(root, 'hooks');
+  const required = table(json(desired), 'hooks');
+  const changes: McpSetupEdit['changes'] = [];
+  const write = (keys: (number | string)[], value: unknown) => {
+    content = applyEdits(
+      content,
+      modify(content, keys, value, {
+        formattingOptions: {
+          insertSpaces: true,
+          tabSize: 2,
+          eol: original.includes('\r\n') ? '\r\n' : '\n',
+        },
+      }),
+    );
+  };
+  if (!removeLegacy && !Object.hasOwn(root, 'version')) write(['version'], 1);
+  for (const [event, entries] of Object.entries(required)) {
+    if (!Array.isArray(entries) || entries.length !== 1 || typeof entries[0].command !== 'string')
+      throw new Error('Invalid Cursor integration');
+    const target = entries[0];
+    const existing = own(hooks, event);
+    const current = existing === undefined ? [] : existing;
+    if (!Array.isArray(current)) throw new Error('Invalid Cursor hooks list');
+    const indexes: number[] = [];
+    for (const [i, entry] of current.entries()) {
+      if (!object(entry) || typeof entry.command !== 'string') continue;
+      // Match only this installation's generated command. User scripts and
+      // hooks for another node are outside this setup transaction.
+      if (entry.command === target.command) indexes.push(i);
+    }
+    const scope = 'hooks.' + event;
+    if (!indexes.length) {
+      if (!removeLegacy) {
+        write(['hooks', event, -1], target);
+        changes.push({ scope, action: 'add' });
+      }
+      continue;
+    }
+    const first = indexes[0];
+    const unchanged = !removeLegacy && isDeepStrictEqual(current[first], target);
+    for (const index of indexes.slice(removeLegacy ? 0 : 1).reverse())
+      write(['hooks', event, index], undefined);
+    if (!removeLegacy && !unchanged) write(['hooks', event, first], target);
+    changes.push({ scope, action: unchanged && indexes.length === 1 ? 'unchanged' : 'replace' });
+  }
+  json(content);
+  return {
+    content: bom + content,
+    changes,
+    requiresReplacement: changes.some((change) => change.action === 'replace'),
+  };
+}

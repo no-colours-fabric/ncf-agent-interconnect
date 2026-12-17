@@ -229,7 +229,7 @@ try {
   const deadline = Date.now() + 5000;
   while (service.store.dispatchState(message.id)?.state !== 'admitted') { if (Date.now() > deadline) throw new Error('Packaged integration did not deliver'); await new Promise(resolve => setTimeout(resolve, 10)); }
   assert.equal(prompts.length, 1); assert.equal(prompts[0].id, 'ses_packaged');
-  const replyRef = 'r' + service.store.get(message.id, 'in').sequence.toString(36);
+  const replyRef = prompts[0].text.match(/replyRef="(r0[0-9a-z]{4,10})"/)[1];
   const packagedLines = prompts[0].text.split(String.fromCharCode(10));
   assert.deepEqual(packagedLines.slice(0, 2), ['**Incoming NCF Agent Interconnect**', 'From: "Package sender"']);
   assert.match(packagedLines[2], /^Sent: .+$/); assert.match(packagedLines[3], /^Delivered: .+$/);
@@ -238,7 +238,7 @@ try {
   await host['tool.execute.before']({tool:'ncf_agent_interconnect_agent_send',sessionID:'ses_packaged'},replyCall);
   const reply = await opencode.callTool({name:'agent_send',arguments:replyCall.args});
   assert.ok(!reply.isError); const replyEnvelope = service.store.get(reply.structuredContent.id, 'out').envelope;
-  assert.equal(replyEnvelope.toNode, service.settings.value.nodeId); assert.equal(replyEnvelope.toNickname, 'Package sender'); assert.equal(replyEnvelope.replyTo, message.id);
+  assert.equal(replyEnvelope.toNode, service.settings.value.nodeId); assert.equal(replyEnvelope.toNickname, 'Package sender'); assert.equal(replyEnvelope.replyTo, null);
   while (service.snapshot().agents.find(agent => agent.nickname === 'Package recipient').unread) { if (Date.now() > deadline) throw new Error('Delivered message still unread'); await new Promise(resolve => setTimeout(resolve, 10)); } assert.deepEqual(service.snapshot().peers, []);
   assert.ok((await readFile(path.join(directory, 'Integrations/opencode.js'), 'utf8')).includes('tool.execute.before'));
   await host.event({ event: { type: 'server.instance.disposed' } });
@@ -282,11 +282,11 @@ try {
   };
   assert.equal(aionInstructions.configuration, cursorInstructions.configuration);
   assert.equal(aionInstructions.managedFiles, undefined);
-  assert.deepEqual(cursorInstructions.managedFiles.map(file => file.id).sort(), ['cursor-plugin-hooks', 'cursor-plugin-manifest']);
+  assert.deepEqual(cursorInstructions.managedFiles.map(file => file.id).sort(), ['cursor-user-hooks']);
   assert.equal(cursorConfig.command, process.execPath);
   assert.deepEqual(cursorConfig.args, [cursorBridge, '--node-file', cursorNodeFile]);
   assert.deepEqual(cursorConfig.env, expectedCursorEnvironment);
-  const hookConfiguration = JSON.parse(cursorInstructions.managedFiles.find(file => file.id === 'cursor-plugin-hooks').content);
+  const hookConfiguration = JSON.parse(cursorInstructions.managedFiles.find(file => file.id === 'cursor-user-hooks').content);
   assert.deepEqual(Object.keys(hookConfiguration.hooks).sort(), ['beforeMCPExecution', 'beforeSubmitPrompt', 'postToolUse', 'preToolUse', 'sessionEnd', 'stop']);
   assert.ok(hookConfiguration.hooks.stop[0].command.includes(cursorHook));
   const coldEnvironment = { ...process.env, ...cursorConfig.env };
@@ -356,7 +356,7 @@ try {
   assert.equal((await restoredCursor.callTool({ name: 'node_peers', arguments: {} })).structuredContent.localNode.available, true);
   const nativeCall = randomUUID();
   const cursorReply = { replyRef: followup.followup_message.match(/replyRef="(r[0-9a-z]+)"/)[1], text: 'Cursor reply — Ё / Ω' };
-  const before = await invokeCursorHook('beforeMCPExecution', {conversation_id:conversationId, tool_name:'agent_send', tool_input:JSON.stringify(cursorReply), tool_use_id:nativeCall, mcp_server_name:'user-ncf_agent_interconnect', command:[cursorConfig.command,...cursorConfig.args].join(' ')});
+  const before = await invokeCursorHook('beforeMCPExecution', {conversation_id:conversationId, tool_name:'agent_send', tool_input:JSON.stringify(cursorReply), tool_use_id:nativeCall, mcp_server_name:'ncf_agent_interconnect', command:'ncf_agent_interconnect'});
   assert.equal(before.permission, 'allow');
   const wire = await restoredCursor.callTool({name:'agent_send',arguments:cursorReply});
   const nativeResult = await invokeCursorHook('postToolUse', {conversation_id:conversationId, tool_name:'MCP:agent_send', tool_input:cursorReply, tool_use_id:nativeCall, tool_output:JSON.stringify({content:wire.content,isError:wire.isError})});
@@ -365,7 +365,7 @@ try {
   const receipt = JSON.parse(visible.content[0].text);
   assert.equal(receipt.accepted, true);
   const outgoing = cursorService.store.get(receipt.id,'out').envelope;
-  assert.equal(outgoing.replyTo, cursorMessage.id);
+  assert.equal(outgoing.replyTo, null); assert.equal(outgoing.toNickname, 'Cursor package sender');
   assert.equal(outgoing.fromNickname, 'Package Cursor');
   assert.equal(outgoing.text, cursorReply.text);
 
@@ -435,7 +435,7 @@ try {
   assert.equal(v2Prompts.length, 1);
   const v2Attempt = cursorService.store.deliveryAttempt(v2Prompts[0].id.slice(4));
   assert.equal(v2Attempt.meta.phase, 'committed'); assert.equal(v2Attempt.meta.host.messageId, v2Prompts[0].id); assert.notEqual(v2Prompts[0].id, 'msg_' + v2Message.id);
-  const v2ReplyRef = 'r' + cursorService.store.get(v2Message.id, 'in').sequence.toString(36);
+  const v2ReplyRef = v2Prompts[0].text.match(/replyRef="(r0[0-9a-z]{4,10})"/)[1];
   const v2Lines = v2Prompts[0].text.split(String.fromCharCode(10));
   assert.deepEqual(v2Lines.slice(0, 2), ['**Incoming NCF Agent Interconnect**', 'From: "Package V2 sender"']);
   assert.match(v2Lines[2], /^Sent: .+$/); assert.match(v2Lines[3], /^Delivered: .+$/);

@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { traceCodex } from '../integrations/claude-diagnostics.js';
 import { z } from 'zod';
 import type { NodeService } from './service.js';
 import { nicknameSchema, type AdapterProfile, type Binding } from '../shared/contracts.js';
@@ -46,15 +48,29 @@ function invocationKey(thread: string, meta: Record<string, unknown> | undefined
       return;
     }
   }
-  const turn = z.object({ thread_id: z.literal(thread), turn_id: z.uuid() }).safeParse(info);
+  const parsed = z
+    .object({
+      thread_id: z.literal(thread).optional(),
+      threadId: z.literal(thread).optional(),
+      turn_id: z.uuid().optional(),
+      turnId: z.uuid().optional(),
+    })
+    .safeParse(info);
+  if (!parsed.success) return;
+  const { thread_id, threadId, turn_id, turnId } = parsed.data;
+  if (!(thread_id ?? threadId) || (turn_id && turnId && turn_id !== turnId)) return;
+  const turn = turn_id ?? turnId;
   const call = z.string().min(1).max(256).safeParse(meta?.callId);
-  if (turn.success && call.success) return keyOf(thread, turn.data.turn_id, call.data);
+  if (turn && call.success) return keyOf(thread, turn, call.data);
 }
 
 export class CodexSends {
   private readonly calls = new Map<string, AuthorizedCall>();
   private readonly connects = new Map<string, AuthorizedConnect>();
   constructor(private readonly service: NodeService) {}
+  recordFailure(reason: string) {
+    traceCodex(path.join(this.service.directory, 'Integrations'), reason);
+  }
   clear() {
     this.calls.clear();
     this.connects.clear();
@@ -93,16 +109,25 @@ export class CodexSends {
 
   prepareConnect(raw: unknown) {
     const { thread, turn, call, nickname, hash } = connectWitness.parse(raw);
-    if (!this.service.integrationsReady) throw new CodexConnectUnverified();
+    if (!this.service.integrationsReady) {
+      this.recordFailure('connect.node-not-ready');
+      throw new CodexConnectUnverified();
+    }
     const key = keyOf(thread, turn, call);
     const now = Date.now();
     for (const [id, proof] of this.connects) if (proof.expires <= now) this.connects.delete(id);
     const prior = this.connects.get(key);
     if (prior) {
-      if (prior.hash !== hash) throw new CodexConnectUnverified();
+      if (prior.hash !== hash) {
+        this.recordFailure('connect.arguments-changed');
+        throw new CodexConnectUnverified();
+      }
       return;
     }
-    if (this.connects.size >= 2048) throw new CodexConnectUnverified();
+    if (this.connects.size >= 2048) {
+      this.recordFailure('connect.capacity');
+      throw new CodexConnectUnverified();
+    }
     const epoch = this.service.deliveryIncarnation;
     const stamp = this.service.store.sourceStamp(nickname);
     const destination = this.service.store.bindingForChat('Codex', thread);
@@ -121,8 +146,10 @@ export class CodexSends {
           current.connectionId !== stamp.connectionId ||
           chat?.connectionId !== destination?.connectionId ||
           chat?.generation !== destination?.generation
-        )
+        ) {
+          this.recordFailure('connect.owner-changed');
           throw new CodexConnectUnverified();
+        }
       },
     });
   }
@@ -134,17 +161,38 @@ export class CodexSends {
     assertRequest: () => void,
   ) {
     const key = invocationKey(thread, meta);
-    if (!key) throw new CodexConnectUnverified();
-    const proof = this.connects.get(key);
-    if (!proof || proof.consumed || proof.hash !== connectInputHash(input))
+    if (!key) {
+      this.recordFailure('connect.invalid-invocation-metadata');
       throw new CodexConnectUnverified();
+    }
+    const proof = this.connects.get(key);
+    if (!proof) {
+      const [chat, turn] = JSON.parse(key);
+      const prefix = JSON.stringify([chat, turn]).slice(0, -1) + ',';
+      let otherCall = false;
+      for (const [other, entry] of this.connects)
+        if (other.startsWith(prefix) && !entry.consumed && entry.expires > Date.now()) {
+          this.recordFailure('connect.other-call-in-turn');
+          otherCall = true;
+          break;
+        }
+      this.recordFailure('connect.no-matching-hook');
+      throw new CodexConnectUnverified(otherCall ? undefined : 'missing-hook');
+    }
+    if (proof.consumed || proof.hash !== connectInputHash(input)) {
+      this.recordFailure(proof.consumed ? 'connect.already-consumed' : 'connect.arguments-changed');
+      throw new CodexConnectUnverified();
+    }
     const current = () => {
       assertRequest();
-      if (this.connects.get(key) !== proof || Date.now() >= proof.expires)
+      if (this.connects.get(key) !== proof || Date.now() >= proof.expires) {
+        this.recordFailure('connect.expired');
         throw new CodexConnectUnverified();
+      }
       proof.assertOwner();
     };
     current();
+    traceCodex(path.join(this.service.directory, 'Integrations'), 'connect.verified');
     proof.consumed = true;
     return current;
   }
@@ -156,10 +204,17 @@ export class CodexSends {
     assertRequest: () => void,
   ) {
     const key = invocationKey(thread, meta);
-    if (!key) throw missingWitness();
+    if (!key) {
+      this.recordFailure('send.invalid-invocation-metadata');
+      throw missingWitness();
+    }
     const item = this.calls.get(key);
-    if (!item || item.hash !== sendInputHash(args)) throw missingWitness();
+    if (!item || item.hash !== sendInputHash(args)) {
+      this.recordFailure(item ? 'send.arguments-changed' : 'send.no-matching-hook');
+      throw missingWitness();
+    }
     const { binding, profile } = item;
+    if (!binding || !profile) this.recordFailure('send.unbound');
     if (!binding || !profile)
       throw new SendChatRequired(
         'send_chat_unbound',
@@ -177,8 +232,10 @@ export class CodexSends {
         profile.released ||
         owner?.connectionId !== binding.connectionId ||
         owner?.generation !== binding.generation
-      )
+      ) {
+        this.recordFailure(item.expires <= Date.now() ? 'send.expired' : 'send.owner-changed');
         throw changedSender();
+      }
     };
     current();
     if (!item.result)

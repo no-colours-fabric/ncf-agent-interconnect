@@ -406,6 +406,7 @@ test('same agent name on three nodes has independent routes and compact replies 
     /receipt does not belong/,
   );
   const replies: string[] = [];
+  const sharedSenderRefs = new Set<string>();
   for (const [i, service] of [b, c].entries()) {
     await until(() => a.store.get(outgoing[i].id, 'out')?.state === 'ready');
     const before = (await mcpRead(a, owners[0].binding.connectionId)) as {
@@ -420,7 +421,10 @@ test('same agent name on three nodes has independent routes and compact replies 
       nickname: owners[i + 1].nickname,
       binding: owners[i + 1].binding,
       messageId: message.envelope.id,
-      replyRef: 'r' + message.sequence.toString(36),
+      replyRef: service.store.replyReference(
+        service.store.assertOwner(owners[i + 1].binding.connectionId).key,
+        message.envelope,
+      ),
       message: {
         fromNode: message.envelope.fromNode,
         fromNickname: message.envelope.fromNickname,
@@ -431,13 +435,14 @@ test('same agent name on three nodes has independent routes and compact replies 
     assert.ok(!formatted.includes('From-Node:'));
     assert.ok(!formatted.includes(message.envelope.id));
     const ref = formatted.match(/Reply-To: (r[0-9a-z]+)/)![1];
+    sharedSenderRefs.add(ref);
     const address = service.resolveReplyAddress(owners[i + 1].binding.connectionId, {
       replyRef: ref,
     });
     assert.deepEqual(address, {
       recipientNode: a.settings.value.nodeId,
       recipientNickname: 'Общий агент',
-      replyTo: outgoing[i].id,
+      replyTo: null,
     });
     let snapshots = 0;
     const snapshot = service.files.snapshot;
@@ -448,6 +453,7 @@ test('same agent name on three nodes has independent routes and compact replies 
     await assert.rejects(
       service.send({
         ...address,
+        replyTo: outgoing[i].id,
         connectionId: owners[i + 1].binding.connectionId,
         recipientNode: service.settings.value.nodeId,
         text: 'Wrong node',
@@ -458,6 +464,7 @@ test('same agent name on three nodes has independent routes and compact replies 
     await assert.rejects(
       service.send({
         ...address,
+        replyTo: outgoing[i].id,
         connectionId: owners[i + 1].binding.connectionId,
         recipientNickname: 'Другой агент',
         text: 'Wrong name',
@@ -471,6 +478,7 @@ test('same agent name on three nodes has independent routes and compact replies 
     await assert.rejects(
       service.send({
         ...address,
+        replyTo: outgoing[i].id,
         connectionId: stranger.connectionId,
         text: 'Foreign message',
         files: ['/missing.txt'],
@@ -509,7 +517,12 @@ test('same agent name on three nodes has independent routes and compact replies 
     replies.every((id) => ['ready', 'processed'].includes(a.store.get(id, 'in')?.state ?? '')),
   );
   const history = (await mcpRead(a, owners[0].binding.connectionId)) as {
-    messages: { envelope: { id: string; fromNode: string }; direction: string; delivery: string }[];
+    messages: {
+      envelope: { id: string; fromNode: string };
+      direction: string;
+      delivery: string;
+      replyRef?: string;
+    }[];
   };
   assert.deepEqual(
     new Set(
@@ -519,16 +532,31 @@ test('same agent name on three nodes has independent routes and compact replies 
     ),
     new Set([b.settings.value.nodeId, c.settings.value.nodeId]),
   );
+  assert.equal(sharedSenderRefs.size, 1);
+  assert.equal(
+    new Set(history.messages.filter((m) => m.direction === 'in').map((m) => m.replyRef)).size,
+    2,
+  );
   for (const id of replies) {
     const incoming = a.store.get(id, 'in')!;
     const address = a.resolveReplyAddress(owners[0].binding.connectionId, {
-      replyRef: 'r' + incoming.sequence.toString(36),
+      replyRef: history.messages.find((m) => m.envelope.id === id)!.replyRef!,
     });
     assert.deepEqual(address, {
       recipientNode: incoming.envelope.fromNode,
       recipientNickname: incoming.envelope.fromNickname,
-      replyTo: id,
+      replyTo: null,
     });
+    const destination = address.recipientNode === b.settings.value.nodeId ? b : c;
+    const other = destination === b ? c : b;
+    const sent = await a.send({
+      ...address,
+      connectionId: owners[0].binding.connectionId,
+      text: 'Only this peer',
+    });
+    await until(() => destination.store.get(sent.id, 'in')?.state === 'ready');
+    assert.equal(other.store.get(sent.id, 'in'), undefined);
+    assert.equal(destination.store.get(sent.id, 'in')!.envelope.replyTo, null);
   }
   assert.ok(history.messages.every((message) => message.delivery === 'received_by_agent'));
   for (const service of [a, b, c])

@@ -106,3 +106,67 @@ test('a different chat with the saved ID cannot receive the queue; one remaining
   );
   assert.equal(f.service.store.bindingForNickname('Receiver')?.connectionId, binding.connectionId);
 });
+
+function revert(host: OpenCodeV2HostFixture, sessionID: string) {
+  host.events.publish({
+    id: 'evt_revert',
+    type: 'session.revert.committed',
+    created: Date.now(),
+    location: { directory: host.workspace },
+    data: { sessionID },
+  });
+}
+
+test('a committed revert preserves the exact mailbox, wakes it and resumes steer without reconnecting', async (t) => {
+  const f = await openCodeV2ProductFixture(t);
+  const chat = f.host.addSession('ses_revert');
+  f.host.addSession('ses_sibling');
+  await f.call(chat, 'agent_connect', { nickname: 'Receiver' });
+  const binding = f.service.store.bindingForNickname('Receiver')!;
+  const status = () => f.service.adapters.get(binding.adapterId).status();
+  await until(() => status().state === 'ready');
+  const sender = f.service.connect({ nickname: 'Sender', client: 'test' });
+  if (sender.status !== 'connected') assert.fail(sender.status);
+  const send = async (text: string) => {
+    const sent = await f.service.send({
+      connectionId: sender.binding.connectionId,
+      recipientNode: f.service.settings.value.nodeId,
+      recipientNickname: 'Receiver',
+      text,
+    });
+    await until(() => f.service.store.get(sent.id, 'in')?.state === 'processed');
+    assert.equal(f.service.store.get(sent.id, 'out')?.state, 'processed');
+    const prompt = f.host.prompts.at(-1)!;
+    assert.equal(prompt.sessionID, chat);
+    assert.ok(prompt.text.includes(text));
+    assert.equal(f.service.store.deliveryAttempt(prompt.id!.slice(4)).meta.phase, 'committed');
+    return prompt.delivery;
+  };
+  const waits = f.host.waitCalls;
+  revert(f.host, chat);
+  await until(() => f.host.waitCalls > waits && status().state === 'ready');
+  assert.notEqual(status().released, true);
+  assert.equal(await send('First after rewind'), 'queue');
+  await until(() => status().state === 'ready');
+  f.host.status(chat, 'busy');
+  revert(f.host, chat);
+  assert.equal(await send('Second after rewind'), 'steer');
+  assert.equal(f.host.prompts.length, 2);
+  assert.deepEqual(f.service.store.bindingForNickname('Receiver'), binding);
+  const reply = await f.call(chat, 'agent_send', {
+    recipientNode: f.service.settings.value.nodeId,
+    recipientNickname: 'Sender',
+    text: 'Still connected',
+  });
+  assert.equal((reply.structuredContent as { accepted: boolean }).accepted, true);
+
+  await f.handle.dispose();
+  const host = new OpenCodeV2HostFixture();
+  host.context.options = f.host.context.options;
+  host.sessions.set(chat, structuredClone(f.host.sessions.get(chat)!));
+  const handle = await startOpenCodeV2(host.context, f.provision);
+  t.after(() => handle.dispose());
+  await until(() => host.waitCalls > 0 && status().state === 'ready');
+  assert.deepEqual(f.service.store.bindingForNickname('Receiver'), binding);
+  assert.equal(host.prompts.length, 0);
+});

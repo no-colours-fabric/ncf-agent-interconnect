@@ -80,7 +80,7 @@ export const it: Messages = {
   mcpSetup_opencodeTitle: 'Configura OpenCode',
   mcpSetup_codexTitle: 'Configura ChatGPT',
   mcpSetup_cursorDescription:
-    'Collega Cursor a NCF Agent Interconnect. L’applicazione della configurazione aggiunge la connessione MCP e installa automaticamente il plugin reattivo incluso.',
+    'Seleziona «Applica» per collegare Cursor a NCF Agent Interconnect e configurare la consegna dei messaggi nelle impostazioni utente.',
   mcpSetup_opencodeDescription:
     'Collega OpenCode v1 a NCF Agent Interconnect. Verranno aggiunte le impostazioni di connessione e attivata l’integrazione inclusa. OpenCode v2 non è supportato.',
   mcpSetup_codexDescription:
@@ -115,6 +115,8 @@ export const it: Messages = {
   mcpSetup_cursorNext: 'Riavvia Cursor una volta, quindi collega un agente nella chat prevista.',
   mcpSetup_opencodeNext: 'Riavvia OpenCode v1.',
   mcpSetup_codexNext: 'Ricollega MCP nella chat ChatGPT desiderata.',
+  mcpSetup_codexWorkHint:
+    'Se l’agente non si connette in modalità Lavoro, passa a Codex → Questo computer e connetti l’agente in un progetto locale.',
   mcpSetup_copyPrompt: 'Copia richiesta di connessione',
   mcpSetup_connect: 'Collega un agente nel client',
   mcpSetup_configureClaude: 'Configura Claude Code',
@@ -355,6 +357,10 @@ export const it: Messages = {
     'Gli agenti possono inviarsi file solo dalle cartelle elencate. L’invio di file da altre cartelle viene bloccato.',
   btnAddFolder: 'Aggiungi cartella',
   btnRemoveExportFolder: 'Rimuovi «{path}» dalle cartelle di esportazione consentite',
+  copyDiagnostics: 'Copia rapporto diagnostico',
+  diagnosticPrivacy:
+    'Include versioni, stato delle impostazioni ed eventi recenti. Sono esclusi messaggi, nomi, percorsi e chiavi.',
+  diagnosticCopyFailed: 'Impossibile copiare il rapporto.',
   settingsDiagnostics: 'Diagnostica',
   settingsNodeId: 'Nodo: {id}',
   settingsMcp: 'MCP: {url}',

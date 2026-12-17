@@ -79,7 +79,7 @@ export const tr: Messages = {
   mcpSetup_opencodeTitle: 'OpenCode uygulamasını yapılandır',
   mcpSetup_codexTitle: 'ChatGPT uygulamasını yapılandır',
   mcpSetup_cursorDescription:
-    'Cursor uygulamasını NCF Agent Interconnect sistemine bağlayın. Uygula işlemi MCP bağlantısını ekler ve birlikte gelen reaktif eklentiyi otomatik olarak kurar.',
+    'Cursor uygulamasını NCF Agent Interconnect ile bağlamak ve kullanıcı ayarlarında ileti teslimini yapılandırmak için “Uygula” düğmesine basın.',
   mcpSetup_opencodeDescription:
     'OpenCode v1 uygulamasını NCF Agent Interconnect sistemine bağlayın. Bağlantı ayarları eklenecek ve paketle gelen entegrasyon etkinleştirilecektir. OpenCode v2 desteklenmez.',
   mcpSetup_codexDescription:
@@ -115,6 +115,8 @@ export const tr: Messages = {
     'Cursor uygulamasını bir kez yeniden başlatın, ardından hedef sohbette bir ajan bağlayın.',
   mcpSetup_opencodeNext: 'OpenCode v1’i yeniden başlatın.',
   mcpSetup_codexNext: 'İstediğiniz ChatGPT sohbetinde MCP’yi yeniden bağlayın.',
+  mcpSetup_codexWorkHint:
+    'Çalışma modunda ajan bağlanamıyorsa Codex → Bu bilgisayar bölümüne geçin ve ajanı yerel bir projede bağlayın.',
   mcpSetup_copyPrompt: 'Bağlantı istemini kopyala',
   mcpSetup_connect: 'İstemcide bir ajan bağla',
   mcpSetup_configureClaude: "Claude Code'u yapılandır",
@@ -351,6 +353,10 @@ export const tr: Messages = {
     'Aracılar birbirlerine yalnızca listelenen klasörlerdeki dosyaları gönderebilir. Diğer klasörlerden dosya gönderimi engellenir.',
   btnAddFolder: 'Klasör ekle',
   btnRemoveExportFolder: '“{path}” klasörünü izin verilen dışa aktarma klasörlerinden kaldır',
+  copyDiagnostics: 'Tanılama raporunu kopyala',
+  diagnosticPrivacy:
+    'Raporda sürümler, ayarların durumu ve son olaylar yer alır. Mesajlar, adlar, yollar ve anahtarlar dahil edilmez.',
+  diagnosticCopyFailed: 'Rapor kopyalanamadı.',
   settingsDiagnostics: 'Tanılama',
   settingsNodeId: 'Düğüm: {id}',
   settingsMcp: 'MCP: {url}',

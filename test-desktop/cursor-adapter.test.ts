@@ -1,3 +1,4 @@
+import { formatAgentMessagePresentation } from '../desktop/core/message-presentation.js';
 import { contentHash } from '../desktop/core/delivery-attempt.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,7 +59,7 @@ test('Cursor plugin commands use the installed Electron runtime on macOS and Win
     platform: 'win32',
   });
   const windowsHooks = JSON.parse(
-    windows.managedFiles!.find((file) => file.id === 'cursor-plugin-hooks')!.content,
+    windows.managedFiles!.find((file) => file.id === 'cursor-user-hooks')!.content,
   );
   assert.match(windowsHooks.hooks.stop[0].command, /^& \{ \$env:ELECTRON_RUN_AS_NODE='1'; /);
   assert.match(windowsHooks.hooks.stop[0].command, /\$input \| & /);
@@ -80,7 +81,7 @@ test('Cursor plugin commands use the installed Electron runtime on macOS and Win
     platform: 'darwin',
   });
   const macHooks = JSON.parse(
-    mac.managedFiles!.find((file) => file.id === 'cursor-plugin-hooks')!.content,
+    mac.managedFiles!.find((file) => file.id === 'cursor-user-hooks')!.content,
   );
   const contextualTool = new RegExp(macHooks.hooks.preToolUse[0].matcher);
   assert.ok(contextualTool.test('MCP:ncf_agent_interconnect_agent_connect'));
@@ -123,7 +124,7 @@ test(
       platform: 'win32',
     });
     const hooks = JSON.parse(
-      setup.managedFiles!.find((file) => file.id === 'cursor-plugin-hooks')!.content,
+      setup.managedFiles!.find((file) => file.id === 'cursor-user-hooks')!.content,
     );
     const command = hooks.hooks.stop[0].command as string;
     const payload = '{"text":"Unicode Привет 漢字"}';
@@ -219,15 +220,36 @@ test('Cursor hook adapter admits only the matching exact-chat follow-up confirma
   await adapter.stop();
 });
 
-test('Cursor distinguishes identical user text by its existing Reply-To and ignores an old callback', async () => {
+test('Cursor distinguishes identical same-second prompts with a stable Reply-To and ignores a stale callback', async () => {
   const adapter = new CursorHookAdapter(
     { id: randomUUID(), label: 'Cursor', kind: 'cursor-hook', sessionId: conversationId },
     () => {},
     () => {},
   );
   await adapter.start();
-  const first = event();
-  const second = { ...event(), replyRef: 'r4' };
+  const repeatedEvent = (deliveredAt: number) => {
+    const input = event();
+    input.replyRef = 'r0test';
+    input.presentMessage = (repeated) => ({
+      deliveredAt,
+      text: formatAgentMessagePresentation(
+        {
+          locale: 'en-GB',
+          timeZone: 'UTC',
+          fromNickname: 'Sender',
+          sentAt: '2026-01-01T12:00:00.000Z',
+          deliveredAt,
+          text: 'Identical',
+          files: [],
+          replyRef: input.replyRef,
+        },
+        repeated,
+      ),
+    });
+    return input;
+  };
+  const first = repeatedEvent(1731846907100);
+  const second = repeatedEvent(1731846907200);
   const wait = () => adapter.wait('completed', new AbortController().signal);
   const ready = wait();
   const delivery = adapter.deliver(first);
@@ -238,6 +260,8 @@ test('Cursor distinguishes identical user text by its existing Reply-To and igno
   const nextDelivery = adapter.deliver(second);
   const nextText = (await next).followup_message!;
   assert.notEqual(nextText, previous);
+  for (const text of [previous, nextText]) assert.match(text, /Reply-To "Sender": r0test/);
+  assert.equal(nextText.replace(/Delivered:.+/, ''), previous.replace(/Delivered:.+/, ''));
   assert.equal(adapter.acknowledge(contentHash(previous)), true);
   assert.equal(adapter.acknowledge(contentHash(nextText)), true);
   assert.equal((await nextDelivery).state, 'admitted');
@@ -379,9 +403,9 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
   const configuration = JSON.parse(setup.configuration);
   assert.equal(configuration.mcpServers.ncf_agent_interconnect.command, process.execPath);
   assert.equal(configuration.mcpServers.ncf_agent_interconnect.env.ELECTRON_RUN_AS_NODE, '1');
-  assert.equal(setup.managedFiles?.length, 2);
+  assert.equal(setup.managedFiles?.length, 1);
   assert.equal(
-    JSON.parse(setup.managedFiles!.find((file) => file.id === 'cursor-plugin-hooks')!.content).hooks
+    JSON.parse(setup.managedFiles!.find((file) => file.id === 'cursor-user-hooks')!.content).hooks
       .stop[0].loop_limit,
     null,
   );
@@ -419,7 +443,7 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
   };
   const target = configuration.mcpServers.ncf_agent_interconnect;
   const realCommand = [target.command, ...target.args].join(' ');
-  const sendEvent = (chat: string, args: Record<string, unknown>, call = randomUUID()) => ({
+  const sendEvent = (chat: string, args: Record<string, unknown>, call: string = randomUUID()) => ({
     conversation_id: chat,
     tool_name: 'agent_send',
     tool_use_id: call,
@@ -427,20 +451,28 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
     mcp_server_name: 'user-ncf_agent_interconnect',
     command: realCommand,
   });
-  const finish = async (event: ReturnType<typeof sendEvent>) => {
+  // The Grok Build executor strips metadata from the returned MCP blocks.
+  const bridgeText = async (event: ReturnType<typeof sendEvent>) => {
     const reported = await client.callTool({
       name: 'agent_send',
       arguments: JSON.parse(event.tool_input),
     });
+    assert.equal(reported.isError, true);
+    return (reported.content as { text: string }[])[0].text;
+  };
+  const complete = async (event: ReturnType<typeof sendEvent>, text: string) => {
     const post = await runCursorHook(nodeFile, 'postToolUse', {
       conversation_id: event.conversation_id,
       tool_name: 'MCP:agent_send',
       tool_use_id: event.tool_use_id,
       tool_input: JSON.parse(event.tool_input),
-      tool_output: JSON.stringify({ content: reported.content, isError: reported.isError }),
+      tool_output: JSON.stringify({ content: [{ type: 'text', text }], isError: true }),
     });
-    const result = post.updated_mcp_tool_output as
+    return post.updated_mcp_tool_output as
       { content: { text: string }[]; isError: boolean } | undefined;
+  };
+  const finish = async (event: ReturnType<typeof sendEvent>) => {
+    const result = await complete(event, await bridgeText(event));
     return result && { isError: result.isError, data: JSON.parse(result.content[0].text) };
   };
   const prepare = (event: ReturnType<typeof sendEvent>) =>
@@ -505,6 +537,64 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
       })
     ).isError,
   );
+  const grok = (chat: string) => ({
+    ...sendEvent(
+      chat,
+      { ...direct, text: 'Grok alias' },
+      'call-' + randomUUID() + '\nfc_' + randomUUID() + '_0',
+    ),
+    mcp_server_name: 'ncf_agent_interconnect',
+    command: 'ncf_agent_interconnect',
+  });
+  const countAlias = (nickname: string) =>
+    service.store
+      .history(service.store.keyForNickname(nickname)!, 0, 200)
+      .messages.filter((m) => m.direction === 'out' && m.envelope.text === 'Grok alias').length;
+  const primary = grok(conversationId);
+  const other = grok(secondChat);
+  const plain = await bridgeText(primary);
+  for (const changed of [
+    { mcp_server_url: 'https://invalid.example' },
+    { url: 'https://invalid.example' },
+    { mcp_server_name: 'other' },
+    { command: 'other' },
+  ]) {
+    const call = { ...grok(conversationId), ...changed };
+    await prepare(call);
+    assert.equal(await finish(call), undefined);
+  }
+  await Promise.all([prepare(primary), prepare(other)]);
+  assert.equal(await complete(primary, plain), undefined);
+  const [wireA, wireB] = await Promise.all([bridgeText(primary), bridgeText(other)]);
+  assert.notEqual(wireA, wireB);
+  assert.equal((await complete(primary, plain + ' AAAAAAAAAAAAAAAA'))?.content[0].text, plain);
+  assert.equal(countAlias('Курсор'), 0);
+  assert.equal(countAlias('Cursor Two'), 0);
+  const acceptedB = await complete(other, wireB);
+  assert.equal(acceptedB?.isError, false);
+  assert.deepEqual(await complete(other, wireB), acceptedB);
+  assert.equal((await complete(primary, wireB))?.isError, true);
+  assert.equal(countAlias('Курсор'), 0);
+  const acceptedA = await complete(primary, wireA);
+  assert.equal(acceptedA?.isError, false);
+  for (const [result, nickname] of [
+    [acceptedA, 'Курсор'],
+    [acceptedB, 'Cursor Two'],
+  ] as const) {
+    const success = JSON.parse(result!.content[0].text);
+    assert.equal(success.accepted, true);
+    assert.equal(service.store.get(success.id, 'out')?.envelope.fromNickname, nickname);
+    assert.equal(countAlias(nickname), 1);
+    assert.doesNotMatch(JSON.stringify(result), /witness|unavailable|contextToken|sendReceipt/);
+  }
+  const alteredAlias = grok(secondChat);
+  await prepare(alteredAlias);
+  const changedArgs = {
+    ...alteredAlias,
+    tool_input: JSON.stringify({ ...direct, text: 'different' }),
+  };
+  assert.equal(await complete(alteredAlias, await bridgeText(changedArgs)), undefined);
+  assert.equal(countAlias('Cursor Two'), 1);
   const events = [sendEvent(conversationId, direct), sendEvent(secondChat, direct)];
   await Promise.all(events.map(prepare));
   const [two, one] = await Promise.all([finish(events[1]), finish(events[0])]);
@@ -707,7 +797,8 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
     recipientNickname: 'Курсор-ревьюер',
     text: 'После перезапуска',
   });
-  await until(() => service.store.dispatchState(second.id)?.state === 'failed');
+  assert.equal(service.store.get(second.id, 'in')?.state, 'ready');
+  assert.equal(service.store.dispatchState(second.id), null);
   await runCursorHook(nodeFile, 'beforeSubmitPrompt', {
     conversation_id: randomUUID(),
     prompt: 'Это другой чат.',
@@ -719,6 +810,7 @@ test('Cursor plugin context is one-use and arbitrary owner prompts restore exact
   });
   assert.equal(service.adapters.get(body.binding.adapterId).status().state, 'recovering');
   assert.deepEqual(service.store.assertOwner(body.binding.connectionId).binding, originalBinding);
+  assert.equal(service.store.dispatchState(second.id), null);
   const secondWait = runCursorHook(nodeFile, 'stop', {
     conversation_id: conversationId,
     status: 'completed',

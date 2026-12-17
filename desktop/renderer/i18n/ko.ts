@@ -77,7 +77,7 @@ export const ko: Messages = {
   mcpSetup_opencodeTitle: 'OpenCode 설정',
   mcpSetup_codexTitle: 'ChatGPT 설정',
   mcpSetup_cursorDescription:
-    'Cursor를 NCF Agent Interconnect에 연결하세요. 적용하면 MCP 연결이 추가되고 포함된 반응형 플러그인이 자동으로 설치됩니다.',
+    '‘적용’을 클릭하면 Cursor가 NCF Agent Interconnect에 연결되고 사용자 설정에서 메시지 전달이 구성됩니다.',
   mcpSetup_opencodeDescription:
     'OpenCode v1을 NCF Agent Interconnect에 연결하세요. 연결 설정이 추가되고 포함된 통합 기능이 활성화됩니다. OpenCode v2는 지원하지 않습니다.',
   mcpSetup_codexDescription:
@@ -111,6 +111,8 @@ export const ko: Messages = {
   mcpSetup_cursorNext: 'Cursor를 한 번 다시 시작한 다음 대상 채팅에서 에이전트를 연결하세요.',
   mcpSetup_opencodeNext: 'OpenCode v1을 다시 시작하세요.',
   mcpSetup_codexNext: '원하는 ChatGPT 채팅에서 MCP를 다시 연결하세요.',
+  mcpSetup_codexWorkHint:
+    '업무 모드에서 에이전트가 연결되지 않으면 Codex → 이 컴퓨터로 전환한 후 로컬 프로젝트에서 에이전트를 연결하세요.',
   mcpSetup_copyPrompt: '연결 프롬프트 복사',
   mcpSetup_connect: '클라이언트에서 에이전트 연결',
   mcpSetup_configureClaude: 'Claude Code 설정',
@@ -341,6 +343,10 @@ export const ko: Messages = {
     '에이전트는 목록에 있는 폴더의 파일만 서로 보낼 수 있습니다. 다른 폴더의 파일 전송은 차단됩니다.',
   btnAddFolder: '폴더 추가',
   btnRemoveExportFolder: "허용된 내보내기 폴더에서 '{path}' 제외",
+  copyDiagnostics: '진단 보고서 복사',
+  diagnosticPrivacy:
+    '버전, 설정 상태 및 최근 이벤트가 포함됩니다. 메시지, 이름, 경로 및 키는 제외됩니다.',
+  diagnosticCopyFailed: '보고서를 복사하지 못했습니다.',
   settingsDiagnostics: '진단',
   settingsNodeId: '노드: {id}',
   settingsMcp: 'MCP: {url}',

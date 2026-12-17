@@ -1,3 +1,6 @@
+import { nodeFailure } from '../integrations/claude-diagnostics.js';
+import { errorCode, toolEvent } from '../integrations/diagnostic-codes.js';
+import { CodexConnectFailure } from './codex-queue.js';
 import { agentInstructions, agentTools, type AgentToolName } from '../shared/agent-tools.js';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -266,6 +269,9 @@ export function createAgentMcp(
         if (delivery) service.store.cancelClaudeDelivery(delivery, 'The call lost its authority');
         handoff?.discardDelivery();
         const recovery = agentToolFailure(name, e, args as Record<string, unknown>, invoked);
+        nodeFailure(service.directory, toolEvent(name, recovery.status), errorCode(e));
+        if (e instanceof CodexConnectFailure)
+          nodeFailure(service.directory, 'codex.' + e.stage + '.' + (e.reason ?? 'failed'));
         const response: CallToolResult = {
           isError: true,
           content: [{ type: 'text', text: recovery.description }],
@@ -330,10 +336,20 @@ export function createAgentMcp(
       !extra.openCodeV2Identity &&
       (extra.handoff?.codexTransport || /codex/i.test(host.client))
     ) {
-      const thread = codexThreadId(host);
+      const thread = codexThreadId(host, extra.handoff?.codexTransport === true);
       const handoff = extra.handoff;
-      if (!thread || !handoff?.codexTransport || args.contextToken)
+      if (!thread || !handoff?.codexTransport || args.contextToken) {
+        if (handoff && !handoff.codexTransport)
+          service.codexSends.recordFailure('connect.' + handoff.transportIssue);
+        service.codexSends.recordFailure(
+          !thread
+            ? 'connect.no-thread'
+            : !handoff?.codexTransport
+              ? 'connect.unverified-transport'
+              : 'connect.legacy-confirmation',
+        );
         throw new CodexConnectUnverified();
+      }
       const current = service.codexSends.authorizeConnect(thread, host.meta, input, () => {
         if (!isActive()) throw new CodexConnectUnverified();
         handoff.assertCurrent();
@@ -453,12 +469,18 @@ export function createAgentMcp(
         hash,
       );
       if (!native) {
-        const thread = codexThreadId(host);
+        const thread = codexThreadId(host, extra.handoff?.codexTransport === true);
         if (thread && extra.handoff?.codexTransport)
           return service.codexSends.send(thread, extra._meta, args, () => {
             if (!isActive()) throw changed();
             extra.handoff!.assertCurrent();
           });
+        if (thread || extra.handoff?.codexTransport || /codex/i.test(host.client))
+          service.codexSends.recordFailure(
+            !thread
+              ? 'send.no-thread'
+              : 'send.' + (extra.handoff?.transportIssue ?? 'unverified-transport'),
+          );
         if (thread)
           throw new SendChatRequired(
             'send_chat_unverified',
@@ -578,7 +600,11 @@ export class McpEndpoint {
     );
   }
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // An unauthenticated request must not write to the node's private storage.
+    let authenticated = false;
     const reject = (status: number, error: string) => {
+      if (authenticated && this.service.running)
+        nodeFailure(this.service.directory, 'http.reject.' + status);
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify({ error }));
     };
@@ -681,6 +707,7 @@ export class McpEndpoint {
         return;
       }
     }
+    authenticated = true;
     if (req.url === '/integrations/claude/helper' && req.method === 'POST') {
       await this.claudeHelper(req, res, reject);
       return;
@@ -942,11 +969,16 @@ export class McpEndpoint {
           (call.params?.name === 'agent_send' || call.params?.name === 'agent_connect') &&
           !v2Target &&
           this.service.settings.value.codexTransportToken
-        )
+        ) {
+          scope.transportIssue =
+            req.headers['x-ncf-codex-transport'] === undefined
+              ? 'transport-missing'
+              : 'transport-mismatch';
           scope.codexTransport = secretMatches(
             req.headers['x-ncf-codex-transport'],
             this.service.settings.value.codexTransportToken,
           );
+        }
         if (req.headers['x-ncf-chat-proof'] !== undefined) {
           try {
             if (v2Target || call.params?.name !== 'agent_send') throw changed();

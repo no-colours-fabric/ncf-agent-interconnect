@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
+// Cursor echoes a prompt hash, not an event ID. The second marker is terminal
+// for automatic retries, including after recovery of an interrupted write.
+export const cursorFollowup = 'cursor-followup';
+export const cursorRetry = 'cursor-followup-retry';
 export const codexQueueWitness = 'codex-queue';
 
 const text = z.string().min(1).max(200);

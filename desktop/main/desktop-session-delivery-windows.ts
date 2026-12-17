@@ -4,9 +4,9 @@ import { watch } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { deliveryStep, diagnosticFor } from './mac-delivery-failure.js';
 import { randomUUID } from 'node:crypto';
 import type { DesktopSessionDelivery, DeliveryAction } from '../shared/desktop-session-delivery.js';
-import { resolveWindowsCodexDesktopData } from './codex-shortcut-windows.js';
 
 export interface WindowsDesktopDeliveryOptions {
   userData: string;
@@ -53,11 +53,12 @@ interface Dependencies {
   runtime: Runtime;
   platform: Platform;
   metadata: (filename: string) => Promise<{ isFile(): boolean; isSymbolicLink(): boolean }>;
-  stockData: typeof resolveWindowsCodexDesktopData;
+  stockData: (appData: string) => Promise<string>;
   stockProfile: () => Promise<string>;
 }
 const require = createRequire(import.meta.url);
-const runtime = require('../integrations/codex-windows-service.cjs') as Runtime;
+const runtime = require('../integrations/codex-windows-service.cjs') as Runtime &
+  Pick<Dependencies, 'stockData'>;
 const platform = require('../integrations/codex-windows-bridge.cjs') as Platform;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const unavailable = (): DesktopSessionDelivery => ({ state: 'unavailable' });
@@ -70,7 +71,7 @@ export function createWindowsDesktopSessionDeliveryHandler(
     runtime,
     platform,
     metadata: lstat,
-    stockData: resolveWindowsCodexDesktopData,
+    stockData: runtime.stockData,
     stockProfile: () => platform.canonical(path.join(homedir(), '.codex'), true),
   },
 ): (action: DeliveryAction, expected?: string) => Promise<DesktopSessionDelivery> {
@@ -119,10 +120,13 @@ export function createWindowsDesktopSessionDeliveryHandler(
         return { state: 'conflict' };
       // Refuse before any state/registry write or worker start. The owner closes
       // ChatGPT; this API never terminates or restarts an application.
-      if ((await dependencies.platform.inspectPackage()).running !== 0)
+      if (
+        (await deliveryStep('verifyInstall', () => dependencies.platform.inspectPackage()))
+          .running !== 0
+      )
         return { state: 'close-required' };
-      if ((await dependencies.stockData(options.appData, false)).state !== 'ready')
-        return unavailable();
+      if (action === 'enable')
+        await deliveryStep('verifyProfile', () => dependencies.stockData(options.appData));
       if (settings?.enabled && !same(settings.profile, profile)) return { state: 'conflict' };
       if (action === 'disable') {
         if (!settings) return ready;
@@ -145,12 +149,15 @@ export function createWindowsDesktopSessionDeliveryHandler(
       const registry = await dependencies.runtime.registry(options, next, 'status');
       if (registry.conflict) return { state: 'conflict' };
       await dependencies.runtime.saveSettings(options, next);
-      const result = await dependencies.runtime.start(options, next);
+      const result = await deliveryStep('startServer', () =>
+        dependencies.runtime.start(options, next),
+      );
       // A concurrent startup or a lost status reply cannot authorize withdrawing
       // another live instance's route. Only the worker that owns the pipe does so.
       return result.state === 'enabled' ? { ...result, requiresClosedChatGPT: true } : result;
-    } catch {
-      return unavailable();
+    } catch (error) {
+      const diagnostic = diagnosticFor(error);
+      return diagnostic ? { state: 'unavailable', diagnostic } : unavailable();
     }
   }
   return (action, expected) => {

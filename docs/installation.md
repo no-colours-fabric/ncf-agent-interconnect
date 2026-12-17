@@ -56,8 +56,7 @@ the app and its connections. Start at login is optional under Settings.
 To update, quit the installed application before replacing it. Before upgrading
 to 1.0.0, retain a complete backup of its stopped profile, including history and
 attachments. Its data folder is separate from the app binary. Reconnect MCP
-after an update. Restart Cursor or
-OpenCode if its included plugin changed.
+after an update. Restart Cursor after its hook settings change. Restart OpenCode after its plugin changes.
 Restart Claude Code or reload its plugins after changing its NCF setup.
 
 Your names, history, attachments, pairings and AionUi authorization carry over. An older version may be unable to open your updated data. If you roll back, preserve any data created since the update and restore the backup made before upgrading.
@@ -65,9 +64,7 @@ Your names, history, attachments, pairings and AionUi authorization carry over. 
 ## Removal
 
 Remove `ncf_agent_interconnect` from the client MCP configuration. In ChatGPT also remove `ncf_agent_interconnect_inbox` if present. Remove the
-OpenCode plugin entry if present. For direct Cursor, remove only the managed
-`.cursor/plugins/local/ncf-agent-interconnect` directory under your home and
-restart Cursor to unload its hooks; preserve other plugins. For Claude Code,
+OpenCode plugin entry if present. For direct Cursor, remove only the NCF hooks from `~/.cursor/hooks.json` and the legacy NCF plugin if present. Preserve unrelated entries and restart Cursor. For Claude Code,
 disable only the NCF main and gate plugins in the selected profile and remove
 only their NCF marketplace entry and exact NCF permission rules if no longer
 needed. Preserve unrelated plugins and permissions, then restart Claude Code.
