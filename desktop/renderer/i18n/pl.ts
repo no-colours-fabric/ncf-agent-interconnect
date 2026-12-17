@@ -117,7 +117,8 @@ export const pl: Messages = {
   mcpSetup_cursorNext:
     'Uruchom Cursor ponownie jeden raz, a następnie połącz agenta w docelowym czacie.',
   mcpSetup_opencodeNext: 'Uruchom ponownie OpenCode v1.',
-  mcpSetup_codexNext: 'Połącz ponownie MCP w wybranym czacie ChatGPT.',
+  mcpSetup_codexNext:
+    'Połącz ponownie MCP w wybranym czacie ChatGPT. Jeśli agent nie łączy się w trybie Praca, przejdź do Codex → Ten komputer i połącz agenta w projekcie lokalnym.',
   mcpSetup_copyPrompt: 'Kopiuj polecenie połączenia',
   mcpSetup_connect: 'Połącz agenta w kliencie',
   mcpSetup_configureClaude: 'Skonfiguruj Claude Code',

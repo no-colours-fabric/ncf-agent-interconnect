@@ -32,7 +32,11 @@ export class SendChatRequired extends Error {
   }
 }
 
-export class CodexConnectUnverified extends Error {}
+export class CodexConnectUnverified extends Error {
+  constructor(readonly reason?: 'missing-hook') {
+    super();
+  }
+}
 
 export class CodexRenameReconnectRequired extends Error {}
 
@@ -109,7 +113,9 @@ export function agentToolFailure(
   if (error instanceof CodexConnectUnverified)
     return guidance(
       'connect_chat_unverified',
-      'Apply ChatGPT setup for this profile in NCF and enable its chat hook in ChatGPT.',
+      error.reason === 'missing-hook'
+        ? 'If you are in ChatGPT Work, switch to Codex → This computer and connect the agent in a local project. Otherwise, apply ChatGPT setup in NCF and enable the chat hook in ChatGPT.'
+        : 'Apply ChatGPT setup for this profile in NCF and enable its chat hook in ChatGPT.',
     );
   if (error instanceof SendNotStored)
     return {

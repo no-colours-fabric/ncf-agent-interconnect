@@ -2723,7 +2723,12 @@ test('Desktop branding does not veto a verified connect or send and conflicting 
     ((await call(JSON.stringify(metadata))).structuredContent as { status: string }).status,
     'connected',
   );
-  assert.equal((await call(metadata)).isError, true);
+  const replay = await call(metadata);
+  assert.equal(replay.isError, true);
+  assert.doesNotMatch(
+    (replay.structuredContent as { description: string }).description,
+    /ChatGPT Work/,
+  );
   const send = nativeSend(thread, {
     recipientNode: service.settings.value.nodeId,
     recipientNickname: 'Recipient',
@@ -2743,11 +2748,25 @@ test('support report distinguishes missing hook from an unverified ChatGPT trans
   const { event, request } = nativeConnect(thread, { nickname: 'PrivateFixture' });
   const noHook = await client.callTool(request);
   assert.equal((noHook.structuredContent as { status: string })?.status, 'connect_chat_unverified');
+  const hint = (noHook.structuredContent as { description: string }).description;
+  assert.match(hint, /If you are in ChatGPT Work, switch to Codex → This computer/);
+  assert.match(hint, /local project/);
+  assert.deepEqual(noHook.content, [{ type: 'text', text: hint }]);
   const { supportReport } = await import('../desktop/main/support-report.js');
   const report = () => supportReport(directory, { version: '3.2.0' });
   assert.match(report(), /connect.no-matching-hook/);
   assert.doesNotMatch(report(), /connect.hook-registered/);
   await runCodexSendHook(path.join(directory, 'Integrations'), event);
+  const differentCall = await client.callTool({
+    ...request,
+    _meta: { ...request._meta, callId: randomUUID() },
+  });
+  assert.equal(differentCall.isError, true);
+  assert.doesNotMatch(
+    (differentCall.structuredContent as { description: string }).description,
+    /ChatGPT Work/,
+  );
+  assert.match(report(), /connect.other-call-in-turn/);
   const shared = new Client({ name: 'Codex', version: 'fixture' });
   await shared.connect(
     new StreamableHTTPClientTransport(new URL(service.snapshot().mcpUrl), {
@@ -2760,10 +2779,14 @@ test('support report distinguishes missing hook from an unverified ChatGPT trans
     (unverified.structuredContent as { status: string })?.status,
     'connect_chat_unverified',
   );
+  assert.doesNotMatch(
+    (unverified.structuredContent as { description: string }).description,
+    /ChatGPT Work/,
+  );
   const result = report();
   assert.match(result, /connect.hook-registered/);
   assert.match(result, /connect.transport-missing/);
-  assert.equal(result.match(/mcp\.agent_connect\.connect_chat_unverified/g)?.length, 2);
+  assert.equal(result.match(/mcp\.agent_connect\.connect_chat_unverified/g)?.length, 3);
   for (const value of [
     thread,
     'PrivateFixture',

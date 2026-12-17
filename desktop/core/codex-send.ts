@@ -166,23 +166,21 @@ export class CodexSends {
       throw new CodexConnectUnverified();
     }
     const proof = this.connects.get(key);
-    if (!proof || proof.consumed || proof.hash !== connectInputHash(input)) {
-      if (!proof) {
-        const [chat, turn] = JSON.parse(key);
-        const prefix = JSON.stringify([chat, turn]).slice(0, -1) + ',';
-        for (const [other, entry] of this.connects)
-          if (other.startsWith(prefix) && !entry.consumed && entry.expires > Date.now()) {
-            this.recordFailure('connect.other-call-in-turn');
-            break;
-          }
-      }
-      this.recordFailure(
-        !proof
-          ? 'connect.no-matching-hook'
-          : proof.consumed
-            ? 'connect.already-consumed'
-            : 'connect.arguments-changed',
-      );
+    if (!proof) {
+      const [chat, turn] = JSON.parse(key);
+      const prefix = JSON.stringify([chat, turn]).slice(0, -1) + ',';
+      let otherCall = false;
+      for (const [other, entry] of this.connects)
+        if (other.startsWith(prefix) && !entry.consumed && entry.expires > Date.now()) {
+          this.recordFailure('connect.other-call-in-turn');
+          otherCall = true;
+          break;
+        }
+      this.recordFailure('connect.no-matching-hook');
+      throw new CodexConnectUnverified(otherCall ? undefined : 'missing-hook');
+    }
+    if (proof.consumed || proof.hash !== connectInputHash(input)) {
+      this.recordFailure(proof.consumed ? 'connect.already-consumed' : 'connect.arguments-changed');
       throw new CodexConnectUnverified();
     }
     const current = () => {

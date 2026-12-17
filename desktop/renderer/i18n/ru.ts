@@ -112,7 +112,8 @@ export const ru: Messages = {
   mcpSetup_failed: 'Не удалось применить настройку.',
   mcpSetup_cursorNext: 'Один раз перезапустите Cursor, затем подключите агента в нужном чате.',
   mcpSetup_opencodeNext: 'Перезапустите OpenCode v1.',
-  mcpSetup_codexNext: 'Переподключите MCP в нужном чате ChatGPT.',
+  mcpSetup_codexNext:
+    'Переподключите MCP в нужном чате ChatGPT. Если агент не подключается в режиме «Работа», переключитесь в Codex → «Этот компьютер» и подключите агента в локальном проекте.',
   mcpSetup_copyPrompt: 'Скопировать запрос подключения',
   mcpSetup_connect: 'Подключить агента в клиенте',
   mcpSetup_configureClaude: 'Настроить Claude Code',

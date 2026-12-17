@@ -112,7 +112,8 @@ export const ja: Messages = {
   mcpSetup_failed: '設定を適用できませんでした。',
   mcpSetup_cursorNext: 'Cursorを一度再起動し、対象のチャットでエージェントを接続してください。',
   mcpSetup_opencodeNext: 'OpenCode v1 を再起動してください。',
-  mcpSetup_codexNext: '対象の ChatGPT チャットで MCP を再接続してください。',
+  mcpSetup_codexNext:
+    '対象の ChatGPT チャットで MCP を再接続してください。「仕事」モードでエージェントが接続できない場合は、Codex →「このコンピューター」に切り替え、ローカルプロジェクトでエージェントを接続してください。',
   mcpSetup_copyPrompt: '接続プロンプトをコピー',
   mcpSetup_connect: 'クライアントでエージェントを接続',
   mcpSetup_configureClaude: 'Claude Codeを設定',

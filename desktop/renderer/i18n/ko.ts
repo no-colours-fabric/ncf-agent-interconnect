@@ -110,7 +110,8 @@ export const ko: Messages = {
   mcpSetup_failed: '설정을 적용할 수 없습니다.',
   mcpSetup_cursorNext: 'Cursor를 한 번 다시 시작한 다음 대상 채팅에서 에이전트를 연결하세요.',
   mcpSetup_opencodeNext: 'OpenCode v1을 다시 시작하세요.',
-  mcpSetup_codexNext: '원하는 ChatGPT 채팅에서 MCP를 다시 연결하세요.',
+  mcpSetup_codexNext:
+    '원하는 ChatGPT 채팅에서 MCP를 다시 연결하세요. 업무 모드에서 에이전트가 연결되지 않으면 Codex → 이 컴퓨터로 전환한 후 로컬 프로젝트에서 에이전트를 연결하세요.',
   mcpSetup_copyPrompt: '연결 프롬프트 복사',
   mcpSetup_connect: '클라이언트에서 에이전트 연결',
   mcpSetup_configureClaude: 'Claude Code 설정',
