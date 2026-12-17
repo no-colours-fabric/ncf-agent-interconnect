@@ -85,7 +85,7 @@ test('session delivery checks the selected profile and releases only its own set
 test('an explicit Home to Work switch recovers the old selection if publication fails', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'ncf-profile-switch-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  let profile = '/fixture/Home',
+  let profile = '/fixture/profile-b',
     current = '',
     fail = false;
   const url = (name: string) => 'ws+unix://localhost' + name + '/owner.sock:/rpc';
@@ -104,13 +104,13 @@ test('an explicit Home to Work switch recovers the old selection if publication 
   };
   const create = () => createMacSessionDelivery(dir, async () => profile, host);
   await create()('enable', profile);
-  profile = '/fixture/Work';
+  profile = '/fixture/profile-a';
   fail = true;
   await assert.rejects(create()('enable', profile), /publish failed/);
   assert.deepEqual(await create()('status'), {
     state: 'enabled',
     scope: 'login',
-    profile: '/fixture/Home',
+    profile: '/fixture/profile-b',
   });
   fail = false;
   assert.deepEqual(await create()('enable', profile), {
@@ -119,7 +119,7 @@ test('an explicit Home to Work switch recovers the old selection if publication 
     profile,
     restartRequired: true,
   });
-  await create()('disable', '/fixture/Home');
+  await create()('disable', '/fixture/profile-b');
   assert.equal(current, url(profile));
 });
 
@@ -135,8 +135,8 @@ const witness = (profile: string, pid: number) => ({
 test('only owned processes are stopped across profile switches and an interrupted disable can retry', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'ncf-managed-delivery-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const home = '/fixture/Home';
-  const work = '/fixture/Work';
+  const home = '/fixture/profile-b';
+  const work = '/fixture/profile-a';
   const own = new Set([123, 456]);
   const unrelated = new Set([789]);
   const issued: number[] = [];
@@ -187,7 +187,7 @@ test('only owned processes are stopped across profile switches and an interrupte
 test('an older receipt releases only its login selector without inferring process ownership', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'ncf-legacy-delivery-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const profile = '/fixture/Home';
+  const profile = '/fixture/profile-b';
   let current = urlFor(profile);
   await writeFile(
     path.join(dir, 'mac-session-delivery.json'),
@@ -253,7 +253,7 @@ test('a concrete native refusal reaches Quick Connect and manual setup without l
 test('refresh follows only the selected login job and rechecks ownership before drain', async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), 'ncf-refresh-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const profile = '/fixture/Work';
+  const profile = '/fixture/profile-a';
   const job = { profile, marker: witness(profile, 123).marker };
   let current = '';
   let calls = 0;
@@ -274,7 +274,7 @@ test('refresh follows only the selected login job and rechecks ownership before 
       calls++;
       assert.deepEqual(candidate, job);
       assert.equal(url, urlFor(profile));
-      if (switched) current = urlFor('/fixture/Home');
+      if (switched) current = urlFor('/fixture/profile-b');
       return isCurrent();
     },
   });
@@ -285,5 +285,5 @@ test('refresh follows only the selected login job and rechecks ownership before 
   assert.equal(await delivery.refresh(), false);
   assert.equal(await delivery.refresh(), false);
   assert.equal(calls, 2);
-  assert.equal(current, urlFor('/fixture/Home'));
+  assert.equal(current, urlFor('/fixture/profile-b'));
 });
