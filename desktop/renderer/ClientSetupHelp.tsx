@@ -49,7 +49,7 @@ export function clientNextStep(
     : client === 'cursor'
       ? copy.cursorReload
       : client === 'codex'
-        ? messages.codexNext
+        ? messages.codexNext + ' ' + messages.codexWorkHint
         : client === 'aionui'
           ? messages.aionRestartAction
           : messages.opencodeNext;

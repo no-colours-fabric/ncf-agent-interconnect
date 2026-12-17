@@ -114,8 +114,9 @@ export const uk: Messages = {
   mcpSetup_cursorNext:
     'Перезапустіть Cursor один раз, а потім підключіть агента в потрібному чаті.',
   mcpSetup_opencodeNext: 'Перезапустіть OpenCode v1.',
-  mcpSetup_codexNext:
-    'Перепідключіть MCP у потрібному чаті ChatGPT. Якщо агент не підключається в режимі «Робота», перейдіть у Codex → «Цей комп’ютер» і підключіть агента в локальному проєкті.',
+  mcpSetup_codexNext: 'Перепідключіть MCP у потрібному чаті ChatGPT.',
+  mcpSetup_codexWorkHint:
+    'Якщо агент не підключається в режимі «Робота», перейдіть у Codex → «Цей комп’ютер» і підключіть агента в локальному проєкті.',
   mcpSetup_copyPrompt: 'Скопіювати запит підключення',
   mcpSetup_connect: 'Підключити агента в клієнті',
   mcpSetup_configureClaude: 'Налаштувати Claude Code',

@@ -86,7 +86,8 @@ export function applicationNextStep(
   locale: Locale,
   messages = mcpSetupMessages(locale),
 ): string {
-  if (client === 'codex') return sessionDeliveryMessages[locale].connectRestart;
+  if (client === 'codex')
+    return sessionDeliveryMessages[locale].connectRestart + ' ' + messages.codexWorkHint;
   if (client === 'opencode-v2') return applicationSetupMessages(locale).openCodeV2Next;
   if (client === 'claude') return messages.claudeNext;
   if (client === 'aionui') return messages.aionNext;
@@ -236,9 +237,7 @@ export function NextStep({
         data-testid={'application-guidance-' + client}
         sx={{ mt: 1.5, overflowWrap: 'anywhere', whiteSpace: 'normal' }}
       >
-        {client === 'codex' ? (
-          sessionDeliveryMessages[locale].connectRestart
-        ) : working ? (
+        {working && client !== 'codex' ? (
           <ReadyChatGuidance locale={locale} />
         ) : (
           applicationNextStep(client, locale, m)

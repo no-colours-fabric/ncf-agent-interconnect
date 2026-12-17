@@ -114,8 +114,9 @@ export const it: Messages = {
   mcpSetup_failed: 'Impossibile applicare la configurazione.',
   mcpSetup_cursorNext: 'Riavvia Cursor una volta, quindi collega un agente nella chat prevista.',
   mcpSetup_opencodeNext: 'Riavvia OpenCode v1.',
-  mcpSetup_codexNext:
-    'Ricollega MCP nella chat ChatGPT desiderata. Se l’agente non si connette in modalità Lavoro, passa a Codex → Questo computer e connetti l’agente in un progetto locale.',
+  mcpSetup_codexNext: 'Ricollega MCP nella chat ChatGPT desiderata.',
+  mcpSetup_codexWorkHint:
+    'Se l’agente non si connette in modalità Lavoro, passa a Codex → Questo computer e connetti l’agente in un progetto locale.',
   mcpSetup_copyPrompt: 'Copia richiesta di connessione',
   mcpSetup_connect: 'Collega un agente nel client',
   mcpSetup_configureClaude: 'Configura Claude Code',

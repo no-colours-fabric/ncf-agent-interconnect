@@ -115,8 +115,9 @@ export const nl: Messages = {
   mcpSetup_cursorNext:
     'Start Cursor één keer opnieuw en verbind daarna een agent in de bedoelde chat.',
   mcpSetup_opencodeNext: 'Start OpenCode v1 opnieuw.',
-  mcpSetup_codexNext:
-    'Verbind MCP opnieuw in de gewenste ChatGPT-chat. Als de agent geen verbinding kan maken in de werkmodus, ga dan naar Codex → Deze computer en verbind de agent in een lokaal project.',
+  mcpSetup_codexNext: 'Verbind MCP opnieuw in de gewenste ChatGPT-chat.',
+  mcpSetup_codexWorkHint:
+    'Als de agent geen verbinding kan maken in de werkmodus, ga dan naar Codex → Deze computer en verbind de agent in een lokaal project.',
   mcpSetup_copyPrompt: 'Verbindingsprompt kopiëren',
   mcpSetup_connect: 'Een agent verbinden in de client',
   mcpSetup_configureClaude: 'Claude Code instellen',

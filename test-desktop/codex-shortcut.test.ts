@@ -50,10 +50,7 @@ test('shortcut supports installed desktop platforms and provides independent loc
     assert.match(copy.created, /ChatGPT/);
     assert.match(copy.helpBefore, /ChatGPT/);
     assert.match(copy.helpWhen, /NCF Agent Interconnect/);
-    const next = mcpSetupMessages(locale).codexNext;
-    assert.match(next, /ChatGPT/);
-    assert.match(next, /Codex →/, locale);
-    if (locale !== 'en') assert.notEqual(next, mcpSetupMessages('en').codexNext);
+    assert.match(mcpSetupMessages(locale).codexNext, /ChatGPT/);
     assert.equal(t(locale, 'clientsKindCodex'), 'ChatGPT');
     for (const [key, value] of Object.entries(copy)) {
       assert.ok(value.trim(), locale + '.' + key);

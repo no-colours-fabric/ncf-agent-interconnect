@@ -2,11 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { hasUsableClientSetup } from '../desktop/renderer/ClientSetupHelp.js';
+import { supportedLocales } from '../desktop/renderer/i18n/index.js';
+import { ClientSetupHelp, hasUsableClientSetup } from '../desktop/renderer/ClientSetupHelp.js';
 import { ClaudeSetupDialog } from '../desktop/renderer/McpSetup.js';
 import { mcpSetupMessages } from '../desktop/renderer/i18n/mcp-setup.js';
 import type { McpSetupStatus } from '../desktop/shared/mcp-setup.js';
 import type { AdapterState, AgentIdentity } from '../desktop/shared/contracts.js';
+
+test('ChatGPT setup keeps the MCP step and explains the local Codex route in every locale', () => {
+  for (const locale of supportedLocales) {
+    const messages = mcpSetupMessages(locale);
+    const html = renderToStaticMarkup(
+      createElement(ClientSetupHelp, { client: 'codex', locale, messages }),
+    );
+    assert.match(html, /MCP/);
+    assert.match(html, /Codex →/, locale);
+    if (locale !== 'en')
+      assert.notEqual(messages.codexWorkHint, mcpSetupMessages('en').codexWorkHint);
+    if (locale === 'ru')
+      assert.match(html, /«Работа».*Codex → «Этот компьютер».*локальном проекте/);
+  }
+});
 
 const configured: McpSetupStatus = {
   client: 'claude',

@@ -115,8 +115,9 @@ export const kk: Messages = {
   mcpSetup_cursorNext:
     'Cursor қолданбасын бір рет қайта іске қосып, содан кейін қажетті чатта агентті қосыңыз.',
   mcpSetup_opencodeNext: 'OpenCode v1 қолданбасын қайта іске қосыңыз.',
-  mcpSetup_codexNext:
-    'Қажетті ChatGPT чатында MCP-ді қайта қосыңыз. Егер «Жұмыс» режимінде агент қосылмаса, Codex → «Осы компьютер» бөліміне өтіп, агентті жергілікті жобада қосыңыз.',
+  mcpSetup_codexNext: 'Қажетті ChatGPT чатында MCP-ді қайта қосыңыз.',
+  mcpSetup_codexWorkHint:
+    'Егер «Жұмыс» режимінде агент қосылмаса, Codex → «Осы компьютер» бөліміне өтіп, агентті жергілікті жобада қосыңыз.',
   mcpSetup_copyPrompt: 'Қосылу сұрауын көшіру',
   mcpSetup_connect: 'Клиентте агентті қосу',
   mcpSetup_configureClaude: 'Claude Code баптау',

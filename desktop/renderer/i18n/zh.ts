@@ -107,8 +107,9 @@ export const zh: Messages = {
   mcpSetup_failed: '无法应用设置。',
   mcpSetup_cursorNext: '重启一次 Cursor，然后在目标聊天中连接代理。',
   mcpSetup_opencodeNext: '重启 OpenCode v1。',
-  mcpSetup_codexNext:
-    '在目标 ChatGPT 聊天中重新连接 MCP。如果在“工作”模式下无法连接智能体，请切换到 Codex →“此电脑”，然后在本地项目中连接智能体。',
+  mcpSetup_codexNext: '在目标 ChatGPT 聊天中重新连接 MCP。',
+  mcpSetup_codexWorkHint:
+    '如果在“工作”模式下无法连接智能体，请切换到 Codex →“此电脑”，然后在本地项目中连接智能体。',
   mcpSetup_copyPrompt: '复制连接提示词',
   mcpSetup_connect: '在客户端中连接代理',
   mcpSetup_configureClaude: '配置 Claude Code',

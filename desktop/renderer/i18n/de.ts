@@ -119,8 +119,9 @@ export const de: Messages = {
   mcpSetup_cursorNext:
     'Starten Sie Cursor einmal neu und verbinden Sie dann einen Agenten im vorgesehenen Chat.',
   mcpSetup_opencodeNext: 'Starten Sie OpenCode v1 neu.',
-  mcpSetup_codexNext:
-    'Verbinden Sie MCP im gewünschten ChatGPT-Chat erneut. Falls sich der Agent im Modus „Arbeit“ nicht verbinden lässt, wechseln Sie zu Codex → „Dieser Computer“ und verbinden Sie den Agenten in einem lokalen Projekt.',
+  mcpSetup_codexNext: 'Verbinden Sie MCP im gewünschten ChatGPT-Chat erneut.',
+  mcpSetup_codexWorkHint:
+    'Falls sich der Agent im Modus „Arbeit“ nicht verbinden lässt, wechseln Sie zu Codex → „Dieser Computer“ und verbinden Sie den Agenten in einem lokalen Projekt.',
   mcpSetup_copyPrompt: 'Verbindungsaufforderung kopieren',
   mcpSetup_connect: 'Einen Agenten im Client verbinden',
   mcpSetup_configureClaude: 'Claude Code einrichten',

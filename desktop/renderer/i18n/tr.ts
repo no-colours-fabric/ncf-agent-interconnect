@@ -114,8 +114,9 @@ export const tr: Messages = {
   mcpSetup_cursorNext:
     'Cursor uygulamasını bir kez yeniden başlatın, ardından hedef sohbette bir ajan bağlayın.',
   mcpSetup_opencodeNext: 'OpenCode v1’i yeniden başlatın.',
-  mcpSetup_codexNext:
-    'İstediğiniz ChatGPT sohbetinde MCP’yi yeniden bağlayın. Çalışma modunda ajan bağlanamıyorsa Codex → Bu bilgisayar bölümüne geçin ve ajanı yerel bir projede bağlayın.',
+  mcpSetup_codexNext: 'İstediğiniz ChatGPT sohbetinde MCP’yi yeniden bağlayın.',
+  mcpSetup_codexWorkHint:
+    'Çalışma modunda ajan bağlanamıyorsa Codex → Bu bilgisayar bölümüne geçin ve ajanı yerel bir projede bağlayın.',
   mcpSetup_copyPrompt: 'Bağlantı istemini kopyala',
   mcpSetup_connect: 'İstemcide bir ajan bağla',
   mcpSetup_configureClaude: "Claude Code'u yapılandır",

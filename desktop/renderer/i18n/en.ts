@@ -110,8 +110,9 @@ export const en: Messages = {
   mcpSetup_failed: 'Setup could not be applied.',
   mcpSetup_cursorNext: 'Restart Cursor once, then connect an agent in the intended chat.',
   mcpSetup_opencodeNext: 'Restart OpenCode v1.',
-  mcpSetup_codexNext:
-    'Reconnect MCP in the intended ChatGPT chat. If the agent cannot connect in Work mode, switch to Codex → This computer and connect the agent in a local project.',
+  mcpSetup_codexNext: 'Reconnect MCP in the intended ChatGPT chat.',
+  mcpSetup_codexWorkHint:
+    'If the agent cannot connect in Work mode, switch to Codex → This computer and connect the agent in a local project.',
   mcpSetup_copyPrompt: 'Copy connection prompt',
   mcpSetup_connect: 'Connect an agent in the client',
   mcpSetup_configureClaude: 'Configure Claude Code',

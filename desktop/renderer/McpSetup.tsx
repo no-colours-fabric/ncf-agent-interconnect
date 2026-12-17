@@ -58,7 +58,7 @@ import { useMcpSetupStatuses, type McpSetupStatuses } from './mcp-setup-status.j
 import type { Locale } from './i18n/index.js';
 
 import { AionUiAuthorization } from './AionUiSetup.js';
-import { ClientSetupHelp, hasUsableClientSetup } from './ClientSetupHelp.js';
+import { ClientSetupHelp, clientNextStep, hasUsableClientSetup } from './ClientSetupHelp.js';
 
 const labels = {
   cursor: 'Cursor',
@@ -811,7 +811,11 @@ function ClientSetupDialog({
                   )}
                 </Box>
               ))}
-            {result.status !== 'failed' && <Typography variant="body2">{m[k.next]}</Typography>}
+            {result.status !== 'failed' && (
+              <Typography variant="body2">
+                {client === 'codex' ? clientNextStep(client, locale, m) : m[k.next]}
+              </Typography>
+            )}
           </>
         )}
       </SetupFormContainer>
