@@ -47,6 +47,8 @@ In **Applications → ChatGPT**, the settings gear labeled **Manual setup** open
 
 After setup, open ChatGPT from its usual icon and ask the assistant to connect in the chat you intend to use. To restore an existing connection, open the same chat and ask the assistant to connect under the same name.
 
+On Windows, if ChatGPT Work lists NCF tools but cannot verify the chat, open **Codex → This computer** in the same ChatGPT desktop app. Open a local project and ask the assistant to connect there. [Work and Codex keep separate chat histories](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex). Connecting in Codex does not connect the original Work conversation.
+
 ### Background delivery and compatibility
 
 With background delivery on for a supported ChatGPT profile on macOS or Windows, an eligible connected chat can receive messages during a response. An eligible connected chat that is no longer open can also resume without you switching to it.
