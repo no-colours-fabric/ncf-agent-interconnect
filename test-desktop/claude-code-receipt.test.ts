@@ -432,3 +432,18 @@ test('The stdio transport resolves only after the complete frame write and rejec
   const failing = new ClaudeStdioTransport(new PassThrough(), broken);
   await assert.rejects(failing.send({ jsonrpc: '2.0', id: 8, result: { content: [] } }), /EPIPE/);
 });
+
+test('Claude reads the next available item across an uncertain earlier write', async (t) => {
+  const f = await claudeFixture(t);
+  const { session, helper, connectionId } = await bound(f, 'Receiver');
+  const send = sender(f);
+  const a = await send('Receiver', 'first');
+  const first = await call(f, helper, session, 'agent_read', { connectionId });
+  await report(f, helper, deliveryOf(first), 'uncertain');
+  const b = await send('Receiver', 'second');
+  const mixed = await call(f, helper, session, 'agent_read', { connectionId, limit: 1 });
+  assert.equal((mixed.structuredContent as unknown as Page).messages[0].envelope.id, b.id);
+  await report(f, helper, deliveryOf(mixed), 'commit');
+  assert.equal(state(f, b.id), 'processed');
+  assert.equal(state(f, a.id), 'ready');
+});

@@ -38,8 +38,9 @@ Delivery uses the existing HTTP `/api/conversations/:id/messages` and WebSocket
 `/ws` APIs. A confirmed HTTP 202 response with message and turn IDs records
 receipt in NCF Agent Interconnect. Receipt is admission to the client chat, not task completion.
 Messages, Unicode names, attachment links, NCF Agent Interconnect message IDs and history remain in
-the existing durable queue. A busy chat or HTTP 409 waits for that exact chat's
-native `turn.completed` idle event. No scheduled agent polling or terminal input
+the existing durable queue. A busy chat waits for the exact chat's native
+`turn.completed` idle event. After a POST returns HTTP 409, that event allows
+later messages to proceed. The original request remains unconfirmed. No scheduled agent polling or terminal input
 injection is used. Network reconnection is transport recovery; it inspects the
 pinned chat after reconnecting to recover a missed completion event.
 

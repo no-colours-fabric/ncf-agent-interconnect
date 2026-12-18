@@ -279,10 +279,9 @@ chat, start a new attempt with the same message ID and include a possible-duplic
 warning. Changing a binding MUST NOT consume or renew the retry. A confirmed
 message MUST NOT be retried.
 
-**Known gap in 3.2.0.** The NCF adapter for Cursor and Grok Build checks the
-original connection ID and generation before retrying. Reconnecting even the
-same chat can block an otherwise eligible retry. Test both rejection of stale
-callbacks and recovery through the new channel.
+Test rejection of stale callbacks alongside recovery through a new binding.
+Include a reconnect to the same chat, a transfer between applications and
+a reset with the previous retry still pending.
 
 After proved admission and durable receipt, a failed automatic reaction MUST NOT
 make that body unread or authorize another delivery. Track admission and reaction

@@ -267,7 +267,9 @@ export class AionUiAdapter implements AgentAdapter {
       if (response.status === 409) {
         this.blocked = version === this.idleVersion;
         if (!this.blocked) setImmediate(() => this.idle());
-        return { state: 'waiting' };
+        // Only the next item can proceed on idle. A bare conflict does
+        // not establish whether this POST reached the conversation.
+        return { state: 'uncertain' };
       }
       if ([401, 403].includes(response.status)) {
         await this.sessions.revoke(this.id());

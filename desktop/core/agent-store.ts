@@ -116,6 +116,7 @@ export class AgentStore {
       CREATE TABLE IF NOT EXISTS timeline (cursor INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT NOT NULL, direction TEXT NOT NULL, UNIQUE(message_id,direction));
       CREATE TABLE IF NOT EXISTS system_events (id INTEGER PRIMARY KEY AUTOINCREMENT, connection_id TEXT NOT NULL, event TEXT NOT NULL, dispatch_state TEXT NOT NULL DEFAULT 'pending', error TEXT);
       CREATE TABLE IF NOT EXISTS dispatches (message_id TEXT PRIMARY KEY, connection_id TEXT NOT NULL, state TEXT NOT NULL, error TEXT);
+      CREATE TABLE IF NOT EXISTS retry_origins (message_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL UNIQUE, attempt_meta TEXT NOT NULL);
       UPDATE system_events SET dispatch_state='uncertain' WHERE dispatch_state='dispatching';
       -- A wake signal carries no content: an interrupted offer is stale, not uncertain.
       UPDATE dispatches SET state='offered',error=NULL WHERE state='offering';
@@ -164,6 +165,8 @@ export class AgentStore {
           "CREATE INDEX IF NOT EXISTS uncertain_by_connection ON dispatches(connection_id) WHERE state='uncertain'",
         );
         this.recoverDeliveries();
+        for (const mailbox of this.boundMailboxes())
+          if (mailbox.unread) this.restoreRetryAllowance(mailbox.key, mailbox.binding);
         this.db.exec('PRAGMA user_version=6;');
       });
       this.attachments = new AttachmentLedger(this.db);
@@ -394,6 +397,7 @@ export class AgentStore {
           input.resetHistory ? randomUUID() : row.incarnation,
           key,
         );
+      if (!input.resetHistory) this.restoreRetryAllowance(key, binding);
       return {
         status: 'connected',
         nickname: String(row.nickname),
@@ -563,7 +567,10 @@ export class AgentStore {
       this.queueFileCleanup(id, envelope.attachments);
       this.db.prepare('DELETE FROM timeline WHERE message_id=? AND direction=?').run(id, direction);
       this.db.prepare('DELETE FROM messages WHERE id=? AND direction=?').run(id, direction);
-      if (direction === 'in') this.db.prepare('DELETE FROM dispatches WHERE message_id=?').run(id);
+      if (direction === 'in') {
+        this.db.prepare('DELETE FROM dispatches WHERE message_id=?').run(id);
+        this.db.prepare('DELETE FROM retry_origins WHERE message_id=?').run(id);
+      }
     }
   }
   clearedState(id: string, direction: 'in' | 'out'): MessageState | undefined {
@@ -901,7 +908,7 @@ export class AgentStore {
   ): { messages: Message[]; nextCursor: number; hasMore: boolean } {
     const rows = this.db
       .prepare(
-        `SELECT m.*,t.cursor AS sequence FROM timeline t JOIN messages m ON m.id=t.message_id AND m.direction=t.direction WHERE m.local_key=? AND t.cursor>? ${unread ? "AND m.direction='in' AND m.state='ready'" : ''} ${unfenced ? `AND NOT (m.direction='in' AND ${fenced('m.id')})` : ''} ORDER BY t.cursor LIMIT ?`,
+        `SELECT m.*,t.cursor AS sequence FROM timeline t JOIN messages m ON m.id=t.message_id AND m.direction=t.direction WHERE m.local_key=? AND t.cursor>? ${unread ? "AND m.direction='in' AND m.state='ready'" : ''} ${unfenced ? `AND NOT (m.direction='in' AND (${fenced('m.id')} OR EXISTS (SELECT 1 FROM dispatches d WHERE d.message_id=m.id AND d.state IN ('dispatching','uncertain'))))` : ''} ORDER BY t.cursor LIMIT ?`,
       )
       .all(key, after, limit + 1) as Row[];
     const messages = rows.slice(0, limit).map((r) => this.message(r));
@@ -1134,16 +1141,69 @@ export class AgentStore {
     }
     return attempt;
   }
+  // Only an original Cursor follow-up has an automatic replay allowance.
+  // Preserve its evidence when a new binding takes over. From this point
+  // normal reservation, cancellation and admission rules apply to the retry.
+  private restoreRetryAllowance(key: string, binding: Binding): void {
+    const rows = this.db
+      .prepare(
+        `SELECT d.message_id, d.attempt_id
+      FROM dispatches d JOIN messages m ON d.message_id=m.id AND m.direction='in'
+      WHERE m.local_key=? AND m.state='ready' AND d.state='uncertain'
+      AND d.connection_id<>? AND d.attempt_id IS NOT NULL
+      AND json_extract(CASE WHEN json_valid(d.attempt_meta) THEN d.attempt_meta END,'$.host.runtime')=?`,
+      )
+      .all(key, binding.connectionId, cursorFollowup);
+    for (const row of rows) {
+      const messageId = String(row.message_id);
+      if (this.claudeFenced(messageId) || this.isTransferredRetry(messageId)) continue;
+      let prior: DeliveryAttempt;
+      try {
+        prior = this.cursorEvidence(this.deliveryAttempt(String(row.attempt_id)));
+      } catch {
+        continue;
+      }
+      const { owner, host } = prior.meta;
+      if (
+        host?.runtime !== cursorFollowup ||
+        owner.agentKey !== key ||
+        owner.generation >= binding.generation ||
+        owner.incarnation !== this.sourceStampByKey(key).incarnation
+      )
+        continue;
+      this.db
+        .prepare('INSERT INTO retry_origins VALUES(?,?,?)')
+        .run(messageId, prior.id, encodeDelivery(prior.meta));
+      this.db
+        .prepare(
+          "UPDATE dispatches SET connection_id=?,state='waiting',error=NULL,attempt_id=NULL,attempt_meta=NULL WHERE message_id=? AND attempt_id=?",
+        )
+        .run(binding.connectionId, messageId, prior.id);
+    }
+  }
+  isTransferredRetry(messageId: string): boolean {
+    return !!this.db
+      .prepare(
+        "SELECT 1 FROM retry_origins r JOIN messages m ON m.id=r.message_id AND m.direction='in' WHERE r.message_id=? AND m.state='ready'",
+      )
+      .get(messageId);
+  }
   private cursorUnconfirmed(id: string, connectionId: string): DeliveryAttempt {
     const attempt = this.assertDeliveryCurrent(id);
+    if (
+      attempt.meta.owner.connectionId !== connectionId ||
+      this.assertOwner(connectionId).binding.client !== 'Cursor'
+    )
+      throw new Error('Invalid Cursor binding');
+    return this.cursorEvidence(attempt);
+  }
+  private cursorEvidence(attempt: DeliveryAttempt): DeliveryAttempt {
     const { transport, phase, owner, payloadHash, host } = attempt.meta;
     if (
       transport !== 'native' ||
       phase !== 'uncertain' ||
       !payloadHash ||
       attempt.ids.length !== 1 ||
-      owner.connectionId !== connectionId ||
-      this.assertOwner(connectionId).binding.client !== 'Cursor' ||
       !host ||
       host.session !== owner.chatId ||
       (host.runtime !== cursorFollowup && host.runtime !== cursorRetry) ||
@@ -1158,7 +1218,7 @@ export class AgentStore {
         "SELECT attempt_id FROM dispatches WHERE message_id=? AND connection_id=? AND state='uncertain'",
       )
       .get(messageId, connectionId);
-    if (!row?.attempt_id) return;
+    if (!row?.attempt_id || this.isTransferredRetry(messageId)) return;
     try {
       const prior = this.cursorUnconfirmed(String(row.attempt_id), connectionId);
       if (prior.meta.host?.runtime === cursorFollowup) return prior;
@@ -1178,6 +1238,7 @@ export class AgentStore {
     return this.transaction(() => {
       const prior = this.cursorUnconfirmed(previousId, connectionId);
       if (
+        this.isTransferredRetry(prior.ids[0]!) ||
         prior.meta.host?.runtime !== cursorFollowup ||
         host?.runtime !== cursorRetry ||
         host.session !== prior.meta.owner.chatId ||
@@ -1288,6 +1349,12 @@ export class AgentStore {
                 : 'Delivery is uncertain; this saved message will not be repeated automatically',
             item,
           );
+      // A transfer can finish while the original hook is still in flight.
+      if (attempt.meta.host?.runtime === cursorFollowup) {
+        const key = attempt.meta.owner.agentKey;
+        const current = this.db.prepare('SELECT binding FROM agents WHERE key=?').get(key);
+        if (current?.binding) this.restoreRetryAllowance(key, JSON.parse(String(current.binding)));
+      }
     });
   }
   completeDelivery(id: string, lifecycle: DeliveryMetadata['lifecycle']): Set<string> {
@@ -1321,28 +1388,58 @@ export class AgentStore {
       payloadHash,
     });
   }
+  // The new observer can attest a historical queue submission only in the
+  // same mailbox, profile adapter and thread. Never reassign the attempt.
+  assertCodexProjectionCurrent(id: string, connectionId: string): DeliveryAttempt {
+    const attempt = this.deliveryAttempt(id);
+    const { owner, host, transport, phase, payloadHash } = attempt.meta;
+    const current = this.assertOwner(connectionId);
+    const item = attempt.ids[0]!;
+    if (
+      transport !== 'native' ||
+      !payloadHash ||
+      attempt.ids.length !== 1 ||
+      (phase !== 'issued' && phase !== 'uncertain') ||
+      host?.runtime !== codexQueueWitness ||
+      host.messageId !== id ||
+      host.session !== owner.chatId ||
+      current.key !== owner.agentKey ||
+      current.binding.client !== 'Codex' ||
+      current.binding.chatId !== owner.chatId ||
+      current.binding.adapterId !== owner.adapterId ||
+      (owner.connectionId === connectionId
+        ? current.binding.generation !== owner.generation
+        : current.binding.generation <= owner.generation) ||
+      this.sourceStampByKey(current.key).incarnation !== owner.incarnation ||
+      this.messageOwnerKey(item, 'in') !== current.key ||
+      this.get(item, 'in')?.state !== 'ready' ||
+      this.claudeFenced(item)
+    )
+      throw new Error('The Codex projection binding changed');
+    return attempt;
+  }
   pendingCodexQueueDeliveries(connectionId: string): DeliveryAttempt[] {
+    const current = this.assertOwner(connectionId);
     const rows = this.db
       .prepare(
-        "SELECT DISTINCT attempt_id FROM dispatches WHERE connection_id=? AND state IN ('dispatching','uncertain') AND attempt_id IS NOT NULL",
+        `SELECT d.attempt_id FROM dispatches d JOIN messages m
+      ON m.id=d.message_id AND m.direction='in' WHERE m.local_key=? AND m.state='ready'
+      AND d.state IN ('dispatching','uncertain') AND d.attempt_id IS NOT NULL
+      AND json_extract(CASE WHEN json_valid(d.attempt_meta) THEN d.attempt_meta END,'$.host.runtime')=?`,
       )
-      .all(connectionId) as Row[];
+      .all(current.key, codexQueueWitness);
     return rows.flatMap((row) => {
       try {
-        const attempt = this.deliveryAttempt(String(row.attempt_id));
-        const { host, phase } = attempt.meta;
-        return attempt.ids.length === 1 &&
-          (phase === 'issued' || phase === 'uncertain') &&
-          host?.runtime === codexQueueWitness &&
-          host.messageId === attempt.id
-          ? [attempt]
-          : [];
+        return [this.assertCodexProjectionCurrent(String(row.attempt_id), connectionId)];
       } catch {
         return [];
       }
     });
   }
-  completeCodexQueueDelivery(attempt: DeliveryAttempt): Set<string> {
+  completeCodexQueueDelivery(
+    attempt: DeliveryAttempt,
+    connectionId = attempt.meta.owner.connectionId,
+  ): Set<string> {
     const { host, payloadHash, lifecycle } = attempt.meta;
     if (
       !host ||
@@ -1351,21 +1448,30 @@ export class AgentStore {
       !payloadHash
     )
       throw new Error('The Codex transcript witness is unavailable');
-    return this.finishDelivery(attempt.id, lifecycle, ['issued', 'uncertain'], {
-      host,
-      payloadHash,
-    });
+    return this.finishDelivery(
+      attempt.id,
+      lifecycle,
+      ['issued', 'uncertain'],
+      {
+        host,
+        payloadHash,
+      },
+      connectionId,
+    );
   }
   private finishDelivery(
     id: string,
     lifecycle: DeliveryMetadata['lifecycle'],
     phases: DeliveryPhase[],
     witness?: { host: NonNullable<DeliveryMetadata['host']>; payloadHash: string },
+    codexObserver?: string,
   ): Set<string> {
     return this.transaction(() => {
       const previous = this.deliveryAttempt(id);
       if (previous.meta.phase === 'committed') return new Set<string>();
-      const attempt = this.assertDeliveryCurrent(id);
+      const attempt = codexObserver
+        ? this.assertCodexProjectionCurrent(id, codexObserver)
+        : this.assertDeliveryCurrent(id);
       if (JSON.stringify(attempt.meta.lifecycle) !== JSON.stringify(lifecycle))
         throw new Error('The delivery lifecycle changed');
       if (

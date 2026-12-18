@@ -190,7 +190,7 @@ test('a fresh Cursor wait never resubmits legacy or MCP uncertainty', async (t) 
   for (const id of held) assert.equal(f.service.store.dispatchState(id)?.state, 'uncertain');
 });
 
-test('a name transfer preserves history and never resubmits unconfirmed tasks to the other Cursor chat', async (t) => {
+test('an approved transfer carries a single marked retry before later tasks in the new chat', async (t) => {
   const f = await fixture(t);
   await f.lose(f.id);
   const adapterId = randomUUID(),
@@ -215,9 +215,71 @@ test('a name transfer preserves history and never resubmits unconfirmed tasks to
   await f.send('Task B');
   const next = await f.hook('stop', { status: 'completed', conversationId: chatId });
   const actual = String(next.followup_message);
-  assert.ok(actual.includes('Task B') && !actual.includes(text) && !actual.includes(marker));
+  assert.ok(actual.startsWith(marker) && actual.includes(text) && !actual.includes('Task B'));
   await f.ack(actual, chatId);
   const db = f.service.store;
-  assert.equal(db.get(f.id, 'in')?.state, 'ready');
+  await until(() => db.get(f.id, 'in')?.state === 'processed');
+  const fresh = String(
+    (await f.hook('stop', { status: 'completed', conversationId: chatId })).followup_message,
+  );
+  assert.ok(fresh.includes('Task B') && !fresh.includes(marker));
+  await f.ack(fresh, chatId);
   assert.equal(db.history(db.keyForNickname('Receiver')!).messages.length, 2);
+});
+
+test('reconnecting to the same Cursor chat preserves the allowance and never refreshes it', async (t) => {
+  const f = await fixture(t);
+  await f.lose(f.id);
+  let prior = f.binding;
+  for (let i = 0; i < 2; i++) {
+    f.service.disconnect(prior.connectionId);
+    const next = f.service.connect({
+      nickname: 'Receiver',
+      client: 'Cursor',
+      adapterId: prior.adapterId,
+      chatId: prior.chatId,
+    });
+    if (next.status !== 'connected') assert.fail();
+    prior = next.binding;
+    await f.restart();
+    if (!i) {
+      const retry = await f.stop();
+      assert.ok(retry.startsWith(marker) && retry.includes(text));
+      await f.lose(f.id);
+    }
+  }
+  await f.send('Fresh');
+  const fresh = await f.stop();
+  assert.ok(fresh.includes('Fresh') && !fresh.includes(marker));
+  await f.ack(fresh);
+  assert.equal(f.service.store.get(f.id, 'in')?.state, 'ready');
+});
+
+test('a confirmed reset removes even an unused transferred retry before a restart', async (t) => {
+  const f = await fixture(t);
+  await f.lose(f.id);
+  f.service.disconnect(f.binding.connectionId);
+  const same = f.service.connect({
+    nickname: 'Receiver',
+    client: 'Cursor',
+    adapterId: f.binding.adapterId,
+    chatId: f.binding.chatId,
+  });
+  assert.equal(same.status, 'connected');
+  assert.equal(f.service.store.isTransferredRetry(f.id), true);
+  const args = { nickname: 'Receiver', client: 'Fixture', chatId: randomUUID() };
+  const preview = f.service.connect(args);
+  if (preview.status !== 'nickname_in_use') assert.fail();
+  const next = f.service.connect({
+    ...args,
+    connectionId: preview.connectionId,
+    transferId: preview.choices.find((c) => c.mode === 'reset')!.transferId,
+    confirmTransfer: true,
+    resetHistory: true,
+  });
+  assert.equal(next.status, 'connected');
+  await f.restart();
+  assert.equal(f.service.store.get(f.id, 'in'), undefined);
+  assert.equal(f.service.store.isTransferredRetry(f.id), false);
+  assert.equal(f.service.store.dispatchState(f.id), null);
 });

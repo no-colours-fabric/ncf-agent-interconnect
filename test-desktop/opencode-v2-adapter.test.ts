@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import {
   OpenCodeV2HostFixture,
@@ -462,3 +464,110 @@ test('a reply to the assignment from A arrives exactly once in B after an approv
   await send(current, assignment);
   assert.deepEqual(refs(), [replyRef, replyRef]);
 });
+
+test('Cursor eligible retry transferred to OpenCode v2, plus one fresh task', async (t) => {
+  const { service, host, call } = await openCodeV2ProductFixture(t);
+  const file = path.join(service.settings.value.exportRoots[0], 'brief.txt');
+  await writeFile(file, 'original');
+  const chatId = randomUUID(),
+    adapterId = randomUUID();
+  await service.installAdapter({
+    id: adapterId,
+    sessionId: chatId,
+    kind: 'cursor-hook',
+    label: 'Cursor',
+  });
+  const old = service.connect({ client: 'Cursor', nickname: 'Receiver', adapterId, chatId });
+  const sender = service.connect({ nickname: 'Sender', client: 'fixture' });
+  if (sender.status !== 'connected' || old.status !== 'connected') throw Error();
+  const send = (text: string) =>
+    service.send({
+      connectionId: sender.binding.connectionId,
+      recipientNode: service.settings.value.nodeId,
+      recipientNickname: 'Receiver',
+      text,
+      files: text === 'first' ? [file] : [],
+    });
+  const a = await send('first');
+  const original = service.store.get(a.id, 'in')!.envelope;
+  assert.equal(original.attachments.length, 1);
+  const hook = (event: string) =>
+    service.contexts.handleCursorHook(
+      { event, conversationId: chatId, status: 'completed' },
+      AbortSignal.timeout(2000),
+    );
+  await hook('stop');
+  await hook('sessionEnd');
+  await until(() => service.store.dispatchState(a.id)?.state === 'uncertain');
+  assert.ok(service.store.cursorRetryCandidate(a.id, old.binding.connectionId));
+  const id = host.addSession('ses_move');
+  const proposal = (await call(id, 'agent_connect', { nickname: 'Receiver' }))
+    .structuredContent as ConnectResult;
+  if (proposal.status !== 'nickname_in_use') assert.fail();
+  const moved = await call(id, 'agent_connect', {
+    nickname: 'Receiver',
+    connectionId: proposal.connectionId,
+    transferId: proposal.transferId,
+    confirmTransfer: true,
+  });
+  assert.equal((moved.structuredContent as ConnectResult).status, 'connected');
+  const b = await send('second');
+  await until(() => service.store.get(b.id, 'in')?.state === 'processed');
+
+  assert.equal(host.prompts.length, 2);
+  assert.ok(host.prompts[0].text.startsWith('[Automatic retry. If already handled, ignore.]'));
+  assert.ok(host.prompts[0].text.includes('first'));
+  assert.ok(host.prompts[0].text.includes('brief.txt'));
+  assert.equal(host.prompts[0].sessionID, id);
+  assert.deepEqual(service.store.get(a.id, 'in')?.envelope, original);
+  assert.ok(
+    host.prompts[1].text.includes('second') && !host.prompts[1].text.includes('Automatic retry'),
+  );
+  assert.equal(service.store.get(a.id, 'in')?.state, 'processed');
+  assert.equal(service.store.get(a.id, 'out')?.state, 'processed');
+  assert.equal(service.store.get(a.id, 'in')?.envelope.text, 'first');
+});
+
+for (const mode of ['no reconnect', 'recover binding', 'replace binding'] as const)
+  test('v2 lost projection permits new work with ' + mode, async (t) => {
+    const { service, host, call } = await openCodeV2ProductFixture(t, { timeoutMs: 120 });
+    const id = host.addSession('ses_late_receipt');
+    host.promptResult = async (input) => host.user(input);
+    const connect = async () => {
+      const result = (await call(id, 'agent_connect', { nickname: 'Receiver' }))
+        .structuredContent as ConnectResult;
+      if (result.status !== 'connected') assert.fail();
+      assert.equal(result.binding.chatId, id);
+      await changed(
+        service,
+        () => service.adapters.get(result.binding.adapterId).status().state === 'ready',
+      );
+      return result.binding;
+    };
+    const initial = await connect();
+    const sender = service.connect({ nickname: 'Sender', client: 'Fixture' });
+    if (sender.status !== 'connected') assert.fail();
+    const send = (text: string) =>
+      service.send({
+        connectionId: sender.binding.connectionId,
+        recipientNode: service.settings.value.nodeId,
+        recipientNickname: 'Receiver',
+        text,
+      });
+    const a = await send('first');
+    await changed(service, () => service.store.dispatchState(a.id)?.state === 'uncertain');
+    if (mode === 'replace binding') service.disconnect(initial.connectionId);
+    if (mode !== 'no reconnect') await connect();
+    host.promptResult = undefined;
+    const b = await send('second');
+    await changed(service, () => service.store.get(b.id, 'in')?.state === 'processed');
+    assert.equal(service.store.get(a.id, 'in')?.state, 'ready');
+    host.delivered(id, host.prompts[0].id!);
+    if (mode === 'no reconnect')
+      await changed(service, () => service.store.get(a.id, 'in')?.state === 'processed');
+    const c = await send('third');
+    await changed(service, () => service.store.get(c.id, 'in')?.state === 'processed');
+    assert.equal(host.prompts.length, 3);
+    for (const prompt of host.prompts) assert.equal(prompt.sessionID, id);
+    if (mode === 'replace binding') assert.equal(service.store.get(a.id, 'in')?.state, 'ready');
+  });

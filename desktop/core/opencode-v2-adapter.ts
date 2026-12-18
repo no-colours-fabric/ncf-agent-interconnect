@@ -619,6 +619,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
   private arm?: Extract<OpenCodeV2Evidence, { kind: 'ready' }>;
   private unlisten?: () => void;
   private pending?: Pending;
+  private readonly late = new Map<string, Pending>();
   private stopped = false;
   constructor(
     public profile: AdapterProfile,
@@ -651,17 +652,26 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       !this.stopped
     );
   }
+  private releasePending(pending: Pending): void {
+    if (this.pending !== pending) return;
+    clearTimeout(pending.timer);
+    this.pending = undefined;
+    pending.uncertain = true;
+    this.late.set(pending.command.attemptId, pending);
+    if (this.late.size > 64) this.late.delete(this.late.keys().next().value!);
+    pending.resolve({ state: 'uncertain' });
+  }
+  private retirePending(): void {
+    if (this.pending) this.releasePending(this.pending);
+    this.late.clear();
+  }
   private unavailable(): void {
     this.arm = undefined;
     this.state.state = 'error';
     this.state.error = 'The OpenCode v2 receive path is unavailable';
     this.state.capabilities.wakeIdle = false;
     this.state.capabilities.receiveActive = false;
-    if (this.pending) {
-      this.pending.resolve({ state: 'uncertain' });
-      clearTimeout(this.pending.timer);
-      this.pending = undefined;
-    }
+    this.retirePending();
     if (!this.stopped) this.changed();
   }
   async start(): Promise<void> {
@@ -722,6 +732,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       owner.adapterId !== this.profile.id
     )
       throw new Error('V2_SCOPE_UNAVAILABLE');
+    this.retirePending();
     this.identity = identity;
     this.owner = owner;
     this.arm = undefined;
@@ -780,22 +791,27 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       this.changed();
       return;
     }
-    const pending = this.pending;
+    if (!('attemptId' in event)) return;
+    const pending = this.late.get(event.attemptId) ?? this.pending;
     if (
       !pending ||
-      !('attemptId' in event) ||
       event.attemptId !== pending.command.attemptId ||
       event.hostMessageId !== pending.command.hostMessageId ||
       event.nonce !== pending.command.nonce ||
       event.outboundHash !== pending.command.outboundHash
     )
       return;
+    if (pending.uncertain && pending.input.isCurrent?.() === false) {
+      this.late.delete(event.attemptId);
+      return;
+    }
     if (event.kind === 'submitted') pending.input.onHostAccepted?.();
     if (event.kind === 'projected') {
       if (event.canonicalHash !== createCanonicalHash(pending.command.text)) return;
       // The node verifies the same durable attempt/current owner before the sole commit.
       if (pending.input.isCurrent?.() === false) return;
-      if (pending.uncertain)
+      if (pending.uncertain) {
+        this.late.delete(event.attemptId);
         pending.input.onNativeProjected?.({
           host: {
             messageId: event.hostMessageId,
@@ -804,6 +820,9 @@ export class OpenCodeV2Adapter implements AgentAdapter {
           },
           payloadHash: event.outboundHash,
         });
+        // A later command may already own the current arm.
+        return;
+      }
       clearTimeout(pending.timer);
       this.pending = undefined;
       pending.resolve({ state: 'admitted' });
@@ -816,9 +835,8 @@ export class OpenCodeV2Adapter implements AgentAdapter {
         })
         .catch(() => this.unavailable());
     } else if (event.kind === 'uncertain') {
-      pending.uncertain = true;
-      pending.resolve({ state: 'uncertain' });
-    } else if (event.kind === 'not-released') {
+      this.releasePending(pending);
+    } else if (event.kind === 'not-released' && pending === this.pending) {
       clearTimeout(pending.timer);
       this.pending = undefined;
       pending.resolve({ state: 'failed', definiteNoBody: true });
@@ -891,10 +909,17 @@ export class OpenCodeV2Adapter implements AgentAdapter {
     return new Promise<Admission>((resolve) => {
       let issued = false;
       const timer = setTimeout(() => {
-        if (this.pending?.command === command) this.pending.uncertain = true;
-        resolve({ state: 'uncertain' });
-        this.state.state = 'uncertain';
-        this.changed();
+        if (this.pending?.command !== command) return;
+        this.releasePending(this.pending);
+        if (!this.arm) {
+          this.state.state = 'uncertain';
+          this.changed();
+          void this.bridges
+            .command(identity, { kind: 'arm', scope: identity.scope, owner, nonce: randomUUID() })
+            .catch(() => {
+              if (this.identity === identity) this.unavailable();
+            });
+        }
       }, 13000);
       timer.unref();
       this.pending = { command, input, resolve, timer, uncertain: false };
@@ -904,6 +929,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
           if (
             this.stopped ||
             this.owner !== owner ||
+            this.pending?.command !== command ||
             !validRuntime() ||
             input.isCurrent?.() === false
           )
@@ -933,8 +959,19 @@ export class OpenCodeV2Adapter implements AgentAdapter {
               resolve({ state: 'failed', definiteNoBody: true });
               return;
             }
-            if (this.pending?.command === command) this.pending.uncertain = true;
-            resolve({ state: 'uncertain' });
+            if (this.pending?.command === command) {
+              this.releasePending(this.pending);
+              void this.bridges
+                .command(identity, {
+                  kind: 'arm',
+                  scope: identity.scope,
+                  owner,
+                  nonce: randomUUID(),
+                })
+                .catch(() => {
+                  if (this.identity === identity) this.unavailable();
+                });
+            }
           },
         );
     });

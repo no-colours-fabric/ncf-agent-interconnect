@@ -60,7 +60,7 @@ import {
   McpReadAttachmentFailure,
 } from './mcp-agent-guidance.js';
 import type { ResponseInvocation } from './mcp-response-handoff.js';
-import { contentHash, type DeliveryAttempt } from './delivery-attempt.js';
+import { automaticRetryNotice, contentHash, type DeliveryAttempt } from './delivery-attempt.js';
 import { mcpInstructions } from './instructions.js';
 import { ClientContexts, type ClientContext } from './client-contexts.js';
 import {
@@ -437,19 +437,21 @@ export class NodeService extends EventEmitter {
     display = this.messageDisplayContext(),
     repeated?: (text: string) => boolean,
   ): string {
-    const text = formatAgentMessagePresentation(
-      {
-        fromNickname: envelope.fromNickname,
-        sentAt: envelope.createdAt,
-        deliveredAt,
-        locale: display.locale,
-        timeZone: display.timeZone,
-        text: envelope.text,
-        files,
-        replyRef,
-      },
-      repeated,
-    );
+    const text =
+      (this.store.isTransferredRetry(envelope.id) ? automaticRetryNotice : '') +
+      formatAgentMessagePresentation(
+        {
+          fromNickname: envelope.fromNickname,
+          sentAt: envelope.createdAt,
+          deliveredAt,
+          locale: display.locale,
+          timeZone: display.timeZone,
+          text: envelope.text,
+          files,
+          replyRef,
+        },
+        repeated,
+      );
     if (text.length > messagePresentationLimit)
       throw new Error('The incoming message presentation is too large');
     return text;
@@ -2335,7 +2337,7 @@ export class NodeService extends EventEmitter {
       if (waiter.taking) this.drainAdapters();
     };
     try {
-      const hasReady = this.store.history(owner.key, after, 1, true).messages.length > 0;
+      const hasReady = this.store.history(owner.key, after, 1, true, true).messages.length > 0;
       if (hasReady && waiter.preferNative) this.drainAdapters();
       if (!hasReady || waiter.nativeSelected) await arrival;
       handoff.assertCurrent();
@@ -2607,7 +2609,16 @@ export class NodeService extends EventEmitter {
   }
   private selectReadPage(key: string, after: number, limit: number, unread: boolean) {
     try {
-      return this.store.history(key, after, limit, unread);
+      const page = this.store.history(key, after, limit, unread, unread);
+      // Preserve the explicit held-only result. A held row must never displace
+      // an available message, including one past the requested page size.
+      if (
+        unread &&
+        !page.messages.length &&
+        this.store.history(key, after, 1, true).messages.length
+      )
+        throw new Error('Message delivery is in progress or uncertain; content is not repeated');
+      return page;
     } catch (error) {
       throw unread ? error : new McpHistoryPageFailure('unavailable', error);
     }
@@ -2816,11 +2827,15 @@ export class NodeService extends EventEmitter {
       adapter?.beforeRead?.(connectionId);
       const page = this.selectReadPage(owner.key, after, limit, unread);
       const pageRows = unread ? undefined : this.captureReadRows(page.messages, false);
-      if (unread && page.messages.some((row) => this.store.claudeFenced(row.envelope.id)))
-        throw new Error('Message delivery is in progress or uncertain; content is not repeated');
       const fenced = new Set(
         page.messages
-          .filter((row) => row.direction === 'in' && this.store.claudeFenced(row.envelope.id))
+          .filter(
+            (row) =>
+              row.direction === 'in' &&
+              row.state === 'ready' &&
+              (this.store.claudeFenced(row.envelope.id) ||
+                this.store.deliveryFenced(row.envelope.id)),
+          )
           .map((row) => row.envelope.id),
       );
       const ids = page.messages
@@ -3465,7 +3480,10 @@ export class NodeService extends EventEmitter {
         const waiter = this.pendingReads.get(binding.connectionId);
         if (waiter?.preferNative) {
           // A mailbox cursor follows ready order, which can differ from insertion order.
-          if (!waiter.taking && this.store.history(key, waiter.after, 1, true).messages.length)
+          if (
+            !waiter.taking &&
+            this.store.history(key, waiter.after, 1, true, true).messages.length
+          )
             readAfterNative = waiter;
         } else if (waiter && incoming.sequence > waiter.after) {
           waiter.taking = true;
@@ -3581,7 +3599,11 @@ export class NodeService extends EventEmitter {
       snapshot.after = Math.min(page.nextCursor, snapshot.finalCursor);
     }
   }
-  private observeCodexProjection(adapter: CodexQueueAdapter, attempt: DeliveryAttempt): void {
+  private observeCodexProjection(
+    adapter: CodexQueueAdapter,
+    attempt: DeliveryAttempt,
+    connectionId = attempt.meta.owner.connectionId,
+  ): void {
     const owner = attempt.meta.owner;
     const serviceEpoch = this.deliveryIncarnation;
     adapter.observeDelivery(
@@ -3594,15 +3616,15 @@ export class NodeService extends EventEmitter {
             this.adapters.get(owner.adapterId) !== adapter
           )
             return false;
-          this.store.assertDeliveryCurrent(attempt.id);
+          this.store.assertCodexProjectionCurrent(attempt.id, connectionId);
           return true;
         } catch {
           return false;
         }
       },
       () => {
-        const delivered = this.store.completeCodexQueueDelivery(attempt);
-        void this.notifyDelivery(owner.connectionId, delivered)
+        const delivered = this.store.completeCodexQueueDelivery(attempt, connectionId);
+        void this.notifyDelivery(connectionId, delivered)
           .then(() => {
             this.emit('change');
             this.drainAdapters();
@@ -3726,7 +3748,7 @@ export class NodeService extends EventEmitter {
       ) {
         this.restoredCodexProjections.set(adapter, binding.connectionId);
         for (const attempt of this.store.pendingCodexQueueDeliveries(binding.connectionId))
-          this.observeCodexProjection(adapter, attempt);
+          this.observeCodexProjection(adapter, attempt, binding.connectionId);
       }
       if (!identity.unread && !(adapter instanceof ClaudeCodeAdapter)) continue;
       // Only a completed stop hook can take a Cursor follow-up. Its arrival
@@ -3785,8 +3807,14 @@ export class NodeService extends EventEmitter {
         claudeBacklogUntil = candidate?.backlogUntil;
       } else {
         this.claudeDispatchSnapshots.delete(identity.key);
-        ready = this.store.history(identity.key, 0, 200, true).messages;
-        selected = ready.find(eligible);
+        let after = 0;
+        for (;;) {
+          const page = this.store.history(identity.key, after, 200, true);
+          ready = page.messages;
+          selected = ready.find(eligible);
+          if (selected || !page.hasMore || page.nextCursor <= after) break;
+          after = page.nextCursor;
+        }
       }
       const row = selected;
       if (!row) continue;
@@ -3862,6 +3890,7 @@ export class NodeService extends EventEmitter {
           const replyRef = this.store.replyReference(identity.key, currentRow.envelope);
           const result = await adapter.deliver({
             deliveryAttempt: attempt,
+            transferredRetry: this.store.isTransferredRetry(row.envelope.id),
             onHostAccepted:
               attempt && adapter instanceof OpenCodeV2Adapter
                 ? () => {
@@ -4041,7 +4070,17 @@ export class NodeService extends EventEmitter {
           this.dispatching.delete(dispatchKey);
           const redrain = this.adapterRedrain.delete(dispatchKey);
           this.emit('change');
-          if (admitted || offered || redrain) this.drainAdapters();
+          // New work can arrive while the previous request awaits its verdict.
+          if (
+            admitted ||
+            offered ||
+            redrain ||
+            (submitting &&
+              this.running &&
+              serviceEpoch === this.deliveryIncarnation &&
+              this.store.deliveryFenced(row.envelope.id))
+          )
+            this.drainAdapters();
         }
       })();
       this.jobs.add(job);

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AgentStore } from '../desktop/core/agent-store.js';
 import { contentHash } from '../desktop/core/delivery-attempt.js';
-async function fixture(t: import('node:test').TestContext) {
+async function fixture(t: import('node:test').TestContext, codex = false) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ncf-v2-ledger-'));
   let store = new AgentStore(directory);
   t.after(async () => {
@@ -15,7 +15,7 @@ async function fixture(t: import('node:test').TestContext) {
   });
   const args = {
     nickname: 'V2 owner',
-    client: 'OpenCode v2',
+    client: codex ? 'Codex' : 'OpenCode v2',
     adapterId: randomUUID(),
     chatId: 'ses_exact',
   };
@@ -45,8 +45,8 @@ async function fixture(t: import('node:test').TestContext) {
     lifecycle: { service: randomUUID(), transport: randomUUID() },
   });
   const host = {
-    messageId: 'msg_' + attempt.id,
-    runtime: randomUUID() + ':' + randomUUID() + ':' + randomUUID(),
+    messageId: codex ? attempt.id : 'msg_' + attempt.id,
+    runtime: codex ? 'codex-queue' : randomUUID() + ':' + randomUUID() + ':' + randomUUID(),
     session: args.chatId,
   };
   const payloadHash = contentHash('exact full native input');
@@ -185,4 +185,34 @@ test('v2 restart retains uncertain host identity and rejects generic completion 
       }),
     /uncertain|progress/,
   );
+});
+
+test('Codex reattaches the exact queue witness only for the current observer of the same chat', async (t) => {
+  const f = await fixture(t, true);
+  const old = f.attempt.meta.owner.connectionId;
+  f.store.uncertainDelivery(f.attempt.id);
+  f.restart();
+  const [orig] = f.store.pendingCodexQueueDeliveries(old);
+  assert.ok(orig);
+  f.store.disconnect(old);
+  for (const other of [{ adapterId: randomUUID() }, { chatId: 'ses_other' }]) {
+    const wrong = f.store.connect({ ...f.args, ...other });
+    if (wrong.status !== 'connected') assert.fail();
+    assert.deepEqual(f.store.pendingCodexQueueDeliveries(wrong.binding.connectionId), []);
+    assert.throws(() => f.store.completeCodexQueueDelivery(orig, wrong.binding.connectionId));
+    f.store.disconnect(wrong.binding.connectionId);
+  }
+  const c = f.store.connect(f.args);
+  if (c.status !== 'connected') assert.fail();
+  const id = c.binding.connectionId;
+  assert.equal(f.store.pendingCodexQueueDeliveries(id).length, 1);
+  assert.throws(() => f.store.completeCodexQueueDelivery(orig));
+  assert.throws(() =>
+    f.store.completeCodexQueueDelivery(
+      { ...orig, meta: { ...orig.meta, payloadHash: contentHash('wrong') } },
+      id,
+    ),
+  );
+  assert.deepEqual([...f.store.completeCodexQueueDelivery(orig, id)], [f.message]);
+  assert.equal(f.store.completeCodexQueueDelivery(orig, id).size, 0);
 });

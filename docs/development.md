@@ -191,13 +191,22 @@ system's own dialogs.
 
 ## Cursor follow-up recovery
 
-For new native Cursor deliveries, the next completed stop in the same bound chat
-can retry an unconfirmed follow-up once. The retry carries a short duplicate warning.
-The original envelope, history entry and reply address stay unchanged. A matching
-late prompt confirmation before the retry cancels it. Once issued, the marked
-retry needs its own confirmation. The limit survives a node restart. Legacy
-attempts, MCP reads and replaced bindings are ineligible. A missing confirmation
-can still mean that the chat received the first copy.
+An original native Cursor follow-up with a verified prompt hash and missing
+confirmation qualifies for one marked retry. On reconnect or approved transfer
+with history, retain the original attempt as evidence and reserve the retry
+through the current channel. Preserve the envelope, attachments and reply address.
+A matching confirmation before retry cancels it. A released retry requires its
+own receipt. Legacy attempts without proof and uncertain MCP reads stay held.
+
+## Independent inbox progress
+
+Select available rows in timeline order across page boundaries. Keep held rows
+in history and exclude their bodies from reads. Report a blocked inbox when
+only held rows remain. A missing OpenCode v2 projection frees the session for
+new work while bounded, current-runtime evidence can still complete that attempt.
+After a Codex reconnect, match the original queue ID and payload in the exact
+thread and profile adapter under the current mailbox authority. Never enqueue
+another copy to obtain a receipt.
 
 ## History reset storage
 

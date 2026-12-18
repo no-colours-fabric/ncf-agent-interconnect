@@ -1,3 +1,4 @@
+import { automaticRetryNotice } from './delivery-attempt.js';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { AdapterProfile, Message } from '../shared/contracts.js';
@@ -293,17 +294,19 @@ export class ClaudeNativeIncoming {
       }
       const deliveredAt = this.authority.presentationNow();
       const display = this.authority.messageDisplayContext();
-      const texts = prepared.map(({ message, files, replyRef }) =>
-        formatAgentMessagePresentation({
-          fromNickname: message.envelope.fromNickname,
-          sentAt: message.envelope.createdAt,
-          deliveredAt,
-          locale: display.locale,
-          timeZone: display.timeZone,
-          text: message.envelope.text,
-          files,
-          replyRef,
-        }),
+      const texts = prepared.map(
+        ({ message, files, replyRef }) =>
+          (store.isTransferredRetry(message.envelope.id) ? automaticRetryNotice : '') +
+          formatAgentMessagePresentation({
+            fromNickname: message.envelope.fromNickname,
+            sentAt: message.envelope.createdAt,
+            deliveredAt,
+            locale: display.locale,
+            timeZone: display.timeZone,
+            text: message.envelope.text,
+            files,
+            replyRef,
+          }),
       );
       const body = texts.join('\n\n');
       if (body.length > nativeClaudeBodyLimit)

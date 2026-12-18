@@ -681,3 +681,65 @@ for (const deny of [false, true])
     assert.deepEqual(order, deny ? ['gate'] : ['gate', 'wire']);
     assert.equal(result.state, deny ? 'failed' : 'admitted');
   });
+
+function seedHeld(f: Awaited<ReturnType<typeof nativeFixture>>, count: number) {
+  const db = f.service.store,
+    node = f.service.settings.value.nodeId;
+  const ids = Array.from({ length: count }, () => {
+    const id = randomUUID();
+    db.insertLocal(
+      {
+        protocol: 2,
+        id,
+        fromNode: node,
+        toNode: node,
+        fromNickname: 'Sender',
+        toNickname: 'Receiver',
+        createdAt: new Date().toISOString(),
+        text: 'held',
+        replyTo: null,
+        attachments: [],
+      },
+      true,
+    );
+    return id;
+  });
+  const a = db.reserveDelivery({
+    connectionId: f.connectionId,
+    ids,
+    transport: 'mcp-response',
+    lifecycle: { service: randomUUID(), transport: randomUUID() },
+  });
+  db.sealDelivery(a.id, contentHash('fixture'));
+  db.issueDelivery(a.id);
+  db.uncertainDelivery(a.id);
+  return ids;
+}
+
+for (const path of ['native', 'MCP'] as const)
+  test(path + ' gets message 201 past 200 held rows', async (t) => {
+    const f = await nativeFixture(
+      t,
+      async (input) => {
+        input.beforeRelease?.(agentMessageText(input));
+        return { state: 'admitted' };
+      },
+      true,
+      false,
+    );
+    const ids = seedHeld(f, 200),
+      next = await f.send();
+    if (path === 'native') f.ready();
+    else {
+      const page = await f.client.callTool({
+        name: 'agent_read',
+        arguments: { connectionId: f.connectionId, after: 0, limit: 1 },
+      });
+      assert.ok(!page.isError);
+      assert.ok(JSON.stringify(page.content).includes(next.id));
+      assert.ok(!JSON.stringify(page.content).includes(ids[0]));
+    }
+    await until(() => f.service.store.get(next.id, 'in')?.state === 'processed');
+    assert.equal(f.calls(), path === 'native' ? 1 : 0);
+    for (const id of ids) assert.equal(f.service.store.dispatchState(id)?.state, 'uncertain');
+  });

@@ -1029,7 +1029,7 @@ export class CodexQueueAdapter implements AgentAdapter {
       host.session !== this.profile.threadId ||
       owner.chatId !== host.session ||
       owner.adapterId !== this.profile.id ||
-      this.projections.has(host.messageId)
+      this.projections.get(host.messageId)?.isCurrent()
     )
       return;
     this.projections.set(host.messageId, {

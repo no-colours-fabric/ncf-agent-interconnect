@@ -1,6 +1,11 @@
 import { agentReplyInstruction } from './agent-reply-instruction.js';
 import { EventEmitter } from 'node:events';
-import { contentHash, cursorFollowup, cursorRetry } from './delivery-attempt.js';
+import {
+  automaticRetryNotice,
+  contentHash,
+  cursorFollowup,
+  cursorRetry,
+} from './delivery-attempt.js';
 import type {
   AdapterProfile,
   AdapterState,
@@ -43,6 +48,7 @@ export type EventInput = {
   beforeRelease?: (actualRepresentation: string, host?: DeliveryMetadata['host']) => void;
   /** Private common-ledger attempt; never host/model-controlled input. */
   deliveryAttempt?: DeliveryAttempt;
+  transferredRetry?: boolean;
   onHostAccepted?: () => void;
   onNativeProjected?: (witness: {
     host: NonNullable<DeliveryMetadata['host']>;
@@ -275,7 +281,7 @@ export class CursorHookAdapter implements AgentAdapter {
       this.previousDisplay = hash;
       return repeated;
     });
-    const text = retry ? '[Automatic retry. If already handled, ignore.]\n' + bodyText : bodyText;
+    const text = retry ? automaticRetryNotice + bodyText : bodyText;
     const promptHash = contentHash(text);
     const response = { followup_message: text };
     const representation = JSON.stringify(response);
@@ -292,7 +298,7 @@ export class CursorHookAdapter implements AgentAdapter {
       this.admission = { promptHash, isCurrent: input.isCurrent, resolve, timer };
       try {
         input.beforeRelease?.(representation, {
-          runtime: retry ? cursorRetry : cursorFollowup,
+          runtime: retry || input.transferredRetry ? cursorRetry : cursorFollowup,
           session: input.binding.chatId,
           messageId: promptHash,
         });
@@ -519,7 +525,8 @@ export class OpenCodeAdapter implements AgentAdapter {
       const body = JSON.stringify({ parts: [{ type: 'text', text }] });
       input.beforeRelease?.(body);
       const response = await this.request(route, { method: 'POST', body });
-      if ([409, 429].includes(response.status)) return { state: 'waiting' };
+      // A status code alone cannot rule out admission after the POST.
+      if ([409, 429].includes(response.status)) return { state: 'uncertain' };
       if (!response.ok)
         return this.failure(
           response.status >= 500 ? 'uncertain' : 'failed',

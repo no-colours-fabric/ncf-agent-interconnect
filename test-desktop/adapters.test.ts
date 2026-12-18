@@ -204,6 +204,25 @@ test('transport recovery retries a failed status lookup but never repeats an unc
   await until(() => service.adapters.get(adapterId).status().state === 'ready');
   assert.equal(service.store.dispatchState(second.id)?.state, 'uncertain');
   assert.equal(f.prompts.length, 2);
+  const send = (text: string) =>
+    service.send({
+      connectionId: sender.binding.connectionId,
+      recipientNode: service.settings.value.nodeId,
+      recipientNickname: 'Получатель',
+      text,
+    });
+  for (const status of [409, 429]) {
+    const before: number = f.prompts.length;
+    f.state.reply = status;
+    const held = await send('unconfirmed');
+    await until(() => service.store.dispatchState(held.id)?.state === 'uncertain');
+    f.state.reply = 204;
+    f.emitIdle();
+    const fresh = await send('fresh');
+    await until(() => service.store.get(fresh.id, 'in')?.state === 'processed');
+    assert.equal(f.prompts.length, before + 2);
+    assert.equal(service.store.get(held.id, 'in')?.state, 'ready');
+  }
 });
 
 test('adapter refuses a different returned session and does not post prompts to it', async (t) => {

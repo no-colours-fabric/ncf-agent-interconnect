@@ -795,6 +795,18 @@ export async function startOpenCodeV2(
     }
     eventResponse.write('data: ' + JSON.stringify(parsed) + '\n\n');
   };
+  // Keep a bounded set of late witnesses without occupying a session's
+  // submission slot. Unsettled native calls still count against capacity.
+  const late = new Map<string, Attempt>();
+  const detach = (attempt: Attempt) => {
+    const id = attempt.command.attemptId;
+    if (attempts.get(id) !== attempt) return;
+    attempts.delete(id);
+    if (!attempt.failed && attemptCurrent(attempt)) {
+      late.set(id, attempt);
+      if (late.size > maxAttempts) late.delete(late.keys().next().value!);
+    }
+  };
   const uncertain = (
     attempt: Attempt,
     reasonCode: string,
@@ -803,6 +815,13 @@ export async function startOpenCodeV2(
     attempt.failed ||= invalidWitness;
     const result: OpenCodeV2Evidence = { kind: 'uncertain', ...captured(attempt), reasonCode };
     publish(result);
+    const bound = attempt.bound;
+    if (attemptCurrent(attempt) && bound.attempt === attempt) {
+      bound.attempt = undefined;
+      if (attempt.returned || attempt.failed) detach(attempt);
+      bound.requested = true;
+      pump();
+    }
     return result;
   };
   const revoke = (bound: BoundSession, reasonCode: string): void => {
@@ -818,6 +837,8 @@ export async function startOpenCodeV2(
         attempts.delete(attempt.command.attemptId);
       bound.attempt = undefined;
     }
+    for (const [id, item] of attempts) if (item.bound === bound) attempts.delete(id);
+    for (const [id, item] of late) if (item.bound === bound) late.delete(id);
     publish({ kind: 'revoked', ...base(bound), owner: bound.owner, reasonCode });
     sessions.delete(bound.owner.chatId);
   };
@@ -844,6 +865,7 @@ export async function startOpenCodeV2(
       nativeEvent: attempt.event,
     });
     attempts.delete(attempt.command.attemptId);
+    late.delete(attempt.command.attemptId);
     if (attempt.bound.attempt === attempt) {
       attempt.bound.attempt = undefined;
       pump();
@@ -987,7 +1009,7 @@ export async function startOpenCodeV2(
       return;
     }
     if (event.type === 'session.inbox.delivered') {
-      for (const attempt of attempts.values()) {
+      for (const attempt of [...attempts.values(), ...late.values()]) {
         if (
           attempt.command.owner.chatId !== id ||
           attempt.command.hostMessageId !== event.data.inboxID ||
@@ -1228,6 +1250,7 @@ export async function startOpenCodeV2(
     if (
       bound.unusedArms.has(command.armId) &&
       !attempts.has(command.attemptId) &&
+      !late.has(command.attemptId) &&
       !pendingSubmits.has(command.attemptId)
     )
       return noBody('V2_ARM_CHANGED');
@@ -1238,6 +1261,7 @@ export async function startOpenCodeV2(
       bound.attempt ||
       bound.preflight ||
       attempts.has(command.attemptId) ||
+      late.has(command.attemptId) ||
       pendingSubmits.has(command.attemptId)
     )
       fail('V2_ARM_UNAVAILABLE');
@@ -1342,6 +1366,7 @@ export async function startOpenCodeV2(
         if (payload.metadata !== undefined && Object.keys(object(payload.metadata)).length)
           fail('V2_POSTHOOK_MISMATCH');
         attempt.returned = true;
+        if (bound.attempt !== attempt) detach(attempt);
         publish({ kind: 'submitted', ...captured(attempt), canonicalHash: attempt.canonicalHash });
         finish(attempt);
         return {
@@ -1350,7 +1375,11 @@ export async function startOpenCodeV2(
           canonicalHash: attempt.canonicalHash,
         } as OpenCodeV2Evidence;
       })
-      .catch(() => uncertain(attempt, 'V2_PROMPT_UNCERTAIN'));
+      .catch(() => {
+        const result = uncertain(attempt, 'V2_PROMPT_UNCERTAIN');
+        detach(attempt);
+        return result;
+      });
     const timed = new Promise<OpenCodeV2Evidence>((resolve) => {
       attempt.timer = setTimeout(
         () => resolve(uncertain(attempt, 'V2_PROMPT_TIMEOUT', false)),
