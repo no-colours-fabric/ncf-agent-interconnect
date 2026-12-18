@@ -60,6 +60,44 @@ and formatting.
 building, use `npx electron . --data-dir <an-empty-test-directory>`. Do not use a
 live node data directory for fixtures.
 
+## Agent addressing and delivery
+
+The **node UUID and case-insensitive agent name** form the only stable address
+for messages, replies, attachments and queued work. The same name on another
+node identifies a different recipient. Follow the [message protocol](message-protocol.md)
+for name changes and reuse.
+
+- **Address.** NCF Agent Interconnect keeps accepted messages for the named
+  mailbox while the agent is disconnected, the client is busy or the node is
+  offline. NCF resumes delivery when the current channel becomes ready. The
+  sender and the receiving model have no delivery monitoring duties.
+- **Authority.** Each delivery attempt must use the exact chat currently
+  authorized for that address. A reconnect or approved transfer with history
+  preserves the queue, message IDs, attachments, receipts and remaining retry
+  allowance across changes of chat, application, profile, process, adapter,
+  connection ID or binding generation. Revoke the old channel. A stale callback
+  cannot send, receive or confirm on behalf of the new channel.
+- **Readiness.** Track [presence](agent-presence.md), the ability to accept
+  input now and confirmed receipt separately. A saved address or a successful
+  connection alone proves neither immediate readiness nor receipt.
+- **Recovery.** For a message eligible for automatic recovery after uncertain
+  admission, allow one retry with a possible-duplicate warning through the
+  current authorized channel. Preserve the original message ID and one history
+  entry. A verified receipt cancels any pending retry. Changing channels alone
+  neither proves failure nor authorizes another retry. Apply the
+  [adapter requirements](adapter-requirements.md) before releasing content.
+- **Deletion and reset.** Explicit deletion or a confirmed fresh start ends
+  outstanding local delivery for the cleared mailbox. Reusing the name must
+  never restore cleared messages. Remote queues and content already released
+  to a client remain subject to the limits in the message protocol.
+
+**Acceptance case.** Queue a task with an attachment for an agent in chat A.
+Transfer the agent with history to chat B in another application. Deliver the
+pending task and a reply sent using the original Reply-To address to B only.
+Repeat with an eligible unconfirmed attempt. Verify one marked retry across
+reconnects and restarts, zero retries after confirmed receipt and no revival
+of cleared work after a reset.
+
 ## Test scopes
 
 - `test-desktop` exercises real loopback MCP clients and two or three isolated

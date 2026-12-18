@@ -74,7 +74,10 @@ An offline configured node keeps its remote queue. A mailbox without a bound cha
 keeps messages for that name on that node, including an explicitly selected local
 mailbox. Reconnection and restart preserve the destination and message UUID.
 Reusing a UUID is valid only for an identical retry; changed content or addresses
-are rejected. Existing messages are never automatically rerouted.
+are rejected. A reconnect or approved transfer with history keeps the original
+address. Pending messages follow the current authorized chat for that address.
+See [agent addressing and delivery](development.md#agent-addressing-and-delivery)
+for recovery after an unconfirmed attempt.
 
 `agent_read` returns new ready input. `agent_history` returns persistent incoming
 and outgoing history. Both automatically record receipt of incoming messages

@@ -91,10 +91,12 @@ ordinary workflow steps. Configured and operational states MUST remain distinct.
 
 ## 3. Exact identity and ownership
 
-Names are chosen by the user and scoped to an explicit node. Preserve Unicode
-and the product's case-insensitive identity rules. A nickname alone, a workspace,
-a foreground window, an open tab or the most recent conversation MUST NOT select
-the delivery destination.
+The node UUID and user-chosen agent name form the sole stable address.
+Preserve Unicode and the product's case-insensitive identity rules. Follow the
+[agent addressing and delivery rules](development.md#agent-addressing-and-delivery).
+Adapters MUST resolve the current authorized chat for each attempt. A nickname
+alone, a workspace, a foreground window, an open tab or the most recent
+conversation MUST NOT establish chat authority.
 
 The integration MUST obtain exact conversation identity from an identified host
 boundary and bind it to the current client instance. Prefer documented supported
@@ -269,6 +271,19 @@ reservation. A transfer MUST NOT replay an uncertain body merely because the
 new consumer has different authority. Reconcile only with supported host evidence
 or an explicit recovery decision that exposes the remaining uncertainty.
 
+A documented automatic retry policy is one such recovery decision. Check the
+original attempt, message ID, mailbox continuity and receipt before retrying.
+If the attempt qualifies, the node MUST preserve the unused single retry across
+reconnects and approved transfers with history. Resolve the current authorized
+chat, start a new attempt with the same message ID and include a possible-duplicate
+warning. Changing a binding MUST NOT consume or renew the retry. A confirmed
+message MUST NOT be retried.
+
+**Known gap in 3.2.0.** The NCF adapter for Cursor and Grok Build checks the
+original connection ID and generation before retrying. Reconnecting even the
+same chat can block an otherwise eligible retry. Test both rejection of stale
+callbacks and recovery through the new channel.
+
 After proved admission and durable receipt, a failed automatic reaction MUST NOT
 make that body unread or authorize another delivery. Track admission and reaction
 separately. Do not claim exactly-once external task execution when the host
@@ -397,7 +412,7 @@ explicit limitation for each relevant case:
 | Content       | Canonical sender/body/reply route; Unicode, multiline text and attachments; full-content mode has one native body without a read-command substitute; notification-and-read mode has a content-free notice and one complete read result |
 | Receipt       | Exact admitted ID/content; host rewrite/deny; request cancellation and ID reuse; empty/error response; response release and commit crash windows                                                                                       |
 | Recovery      | Node/client restart; plugin reload/reconnect; compaction; clear/fork; helper replacement; stale callbacks and late responses                                                                                                           |
-| Durability    | Multiple messages/pages; blocked and uncertain backlog; concurrent consumers; no replay after uncertain admission or after receipt                                                                                                     |
+| Durability    | Multiple messages/pages; blocked and uncertain backlog; concurrent consumers; one marked retry when eligible across reconnect or transfer, none after receipt                                                                          |
 | Shutdown      | Ordinary supported Quit; actual main-process exit; no late closed-storage access                                                                                                                                                       |
 | Compatibility | Existing supported version/adapter behavior retained; declared frontend/version boundaries                                                                                                                                             |
 

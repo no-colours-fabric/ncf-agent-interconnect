@@ -52,8 +52,14 @@ requires separate confirmation.
   each remains accessible. Mark schematic or out-of-scope areas explicitly;
   schematic presentation does not authorize removal in the implemented product.
   Removing or reducing a capability requires an explicit owner decision.
-- The user chooses agent names. Moving an occupied name requires explicit user
-  approval and revokes the previous binding.
+- The sole stable agent address is the node UUID and case-insensitive agent
+  name. The user chooses the name. Moving an occupied name requires explicit
+  user approval and revokes the previous binding.
+- Keep messages, replies, attachments and pending delivery with that address
+  across reconnects and history-preserving transfers. Resolve the current
+  authorized chat for each attempt. Channel changes alone must preserve
+  pending work and the remaining retry allowance. Follow the
+  [agent addressing and delivery rules](docs/development.md#agent-addressing-and-delivery).
 - Local agents can exchange messages without remote peers. Remote nodes require
   an explicit address and pairing code.
 - Record receipt automatically when a message is returned through MCP or admitted
