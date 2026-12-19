@@ -1,5 +1,11 @@
 #import <AppKit/AppKit.h>
 #import <libproc.h>
+#import <Security/Security.h>
+
+// macOS exposes the running image's CodeDirectory hash even after unlink.
+extern int csops(pid_t, unsigned int, void *, size_t);
+static const unsigned int readCodeDirectoryHash = 5; // CS_OPS_CDHASH
+
 #import <limits.h>
 #import <signal.h>
 #import <unistd.h>
@@ -72,6 +78,37 @@ static BOOL deliveryLaunchMatches(pid_t pid, const char *profile, const char *ma
     return homeFound && markerFound;
 }
 
+// Sparkle can replace the bundle without changing the CLI. A deleted image
+// has no proc_pidpath. Accept only the same signed executable as the installed
+// package, with the original private launchd job, profile and listening peer.
+static BOOL sameInstalledCLI(pid_t peer, NSString *root) {
+    // The manifest entry is a shell launcher. Its signed Mach-O target is the running image.
+    NSString *entry = @"CodexCLI.app/Contents/MacOS/codex";
+    char canonical[PATH_MAX];
+    if (!realpath([root stringByAppendingPathComponent:entry].fileSystemRepresentation, canonical) ||
+        ![@(canonical) hasPrefix:root]) return NO;
+    SecStaticCodeRef code = NULL;
+    SecRequirementRef requirement = NULL;
+    CFDictionaryRef info = NULL;
+    NSURL *url = [NSURL fileURLWithPath:@(canonical)];
+    unsigned char digest[20];
+    BOOL valid = SecStaticCodeCreateWithPath((__bridge CFURLRef)url, kSecCSDefaultFlags, &code) == errSecSuccess &&
+        SecRequirementCreateWithString(CFSTR("anchor apple generic and certificate leaf[subject.OU] = \"2DC432GLL2\""),
+                                       kSecCSDefaultFlags, &requirement) == errSecSuccess &&
+        SecStaticCodeCheckValidity(code, kSecCSBasicValidateOnly, requirement) == errSecSuccess &&
+        SecCodeCopySigningInformation(code, kSecCSDefaultFlags, &info) == errSecSuccess &&
+        csops(peer, readCodeDirectoryHash, digest, sizeof digest) == 0;
+    if (valid) {
+        NSData *installed = ((__bridge NSDictionary *)info)[(__bridge id)kSecCodeInfoUnique];
+        valid = [installed isKindOfClass:NSData.class] && installed.length == sizeof digest &&
+            memcmp(installed.bytes, digest, sizeof digest) == 0;
+    }
+    if (info) CFRelease(info);
+    if (requirement) CFRelease(requirement);
+    if (code) CFRelease(code);
+    return valid;
+}
+
 // Match the actual listening peer to the launchd job, signed package and selected profile.
 static int verifyProfileListener(const char *pidText, const char *app, const char *profile, const char *marker, const char *socketPath, const char *refresh) {
     char *end = NULL;
@@ -110,10 +147,16 @@ static int verifyProfileListener(const char *pidText, const char *app, const cha
         return kill(peer, SIGHUP) == 0 ? 0 : 1;
     }
     char exe[PROC_PIDPATHINFO_MAXSIZE];
-    if (proc_pidpath(peer, exe, sizeof exe) <= 0 || !verifiedDesktop(peer, exe, &before)) return 1;
     NSString *root = [@(app) stringByAppendingString:@"/Contents/Resources/codex-cli/"];
-    if (![@(exe) hasPrefix:root] || !deliveryLaunchMatches(peer, profile, marker, nil)) return 1;
-    return verifiedDesktop(peer, exe, &after) && sameProcessIdentity(&before, &after) ? 0 : 1;
+    if (proc_pidpath(peer, exe, sizeof exe) > 0 && [@(exe) hasPrefix:root]) {
+        if (!verifiedDesktop(peer, exe, &before) || !deliveryLaunchMatches(peer, profile, marker, nil)) return 1;
+        return verifiedDesktop(peer, exe, &after) && sameProcessIdentity(&before, &after) ? 0 : 1;
+    }
+    if (proc_pidinfo(peer, PROC_PIDTBSDINFO, 0, &before, sizeof before) != sizeof before ||
+        before.pbi_ppid != 1 || before.pbi_uid != getuid() || before.pbi_ruid != getuid() ||
+        !deliveryLaunchMatches(peer, profile, marker, root) || !sameInstalledCLI(peer, root)) return 1;
+    return proc_pidinfo(peer, PROC_PIDTBSDINFO, 0, &after, sizeof after) == sizeof after &&
+        sameProcessIdentity(&before, &after) ? 0 : 1;
 }
 
 static int verifyRegisteredListener(const char *home, const char *endpoint) {

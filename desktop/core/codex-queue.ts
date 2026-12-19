@@ -1103,7 +1103,7 @@ export class CodexQueueAdapter implements AgentAdapter {
         this.ensureWatcher();
         for (const [id, projection] of this.projections)
           if (!projection.isCurrent()) this.projections.delete(id);
-        if (shared ? thread.state === 'notLoaded' : this.wakeChat)
+        if (shared ? thread.state === 'notLoaded' || thread.state === 'idle' : this.wakeChat)
           await this.wakePendingQueue(call, thread.id, shared).catch(() => {});
         let cursor: string | undefined;
         for (let page = 0; page < projectionPageLimit && this.projections.size; page++) {
@@ -1167,9 +1167,11 @@ export class CodexQueueAdapter implements AgentAdapter {
         if (!current()) continue;
         const generation = this.launchGeneration;
         if (shared) {
-          if ((await this.verifyThread(call, shared)).state !== 'notLoaded' || !current()) return;
-          await call('thread/resume', { threadId, excludeTurns: true });
-          // Some owners resume to idle while leaving the original submission queued.
+          const state = (await this.verifyThread(call, shared)).state;
+          if (!current()) return;
+          if (state === 'notLoaded') await call('thread/resume', { threadId, excludeTurns: true });
+          else if (state !== 'idle') return;
+          // A passive writer or an earlier owner can leave the exact head on an idle chat.
           // Start only that same row; the owner atomically claims its queue ID.
           if (
             typeof row.id === 'string' &&
@@ -1189,6 +1191,9 @@ export class CodexQueueAdapter implements AgentAdapter {
               await call('thread/queue/start', { threadId, queuedSubmissionId: row.id });
             }
           }
+          // Leave later submissions eligible once they become the head.
+          if (generation === this.launchGeneration) item.wakePending = false;
+          return;
         } else {
           await this.wakeChat?.(this.profile, current, item.wakePending || 'delivery');
         }
@@ -1296,6 +1301,7 @@ export class CodexQueueAdapter implements AgentAdapter {
             (!input.isCurrent || input.isCurrent())
           ) {
             try {
+              this.lastWokenMessage = messageId;
               await call('thread/queue/start', { threadId, queuedSubmissionId });
             } catch (error) {
               if (

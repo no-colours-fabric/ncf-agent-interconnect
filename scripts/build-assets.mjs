@@ -81,6 +81,8 @@ if (process.platform === 'darwin') {
       '-fobjc-arc',
       '-framework',
       'AppKit',
+      '-framework',
+      'Security',
       '-arch',
       'arm64',
       '-arch',

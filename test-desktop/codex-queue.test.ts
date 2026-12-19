@@ -432,6 +432,10 @@ async function fixture(
     expireTurn: () => {
       expiredTurn = true;
     },
+    idle: () => {
+      threadState = 'idle';
+      latestTurn = { id: activeTurn, status: 'completed' };
+    },
     interrupt: () => {
       threadState = 'idle';
       latestTurn = { id: activeTurn, status: 'interrupted' };
@@ -873,4 +877,46 @@ test('live delivery refreshes receiveActive when a saved chat loads after startu
   f.unload();
   assert.equal(await f.adapter.hasExactChat(), true);
   assert.equal(f.adapter.status().capabilities.receiveActive, false);
+});
+
+test('an idle owner claims only the existing exact NCF head after passive queueing', async (t) => {
+  const f = await fixture(t, true);
+  f.idle();
+  f.echoInput();
+  await f.adapter.start();
+  await f.adapter.deliver(f.input);
+  const row = f.queued[0]!;
+  Object.assign(row, { id: f.queuedId });
+  f.queued.unshift({ ...row, clientUserMessageId: randomUUID() });
+  let receipts = 0;
+  f.adapter.observeDelivery(
+    f.attempt,
+    () => true,
+    () => receipts++,
+  );
+  await delay(180);
+  assert.equal(f.started.length, 0);
+  f.queued.shift();
+  Object.assign(row, { input: [{ type: 'text', text: f.body + '!' }] });
+  f.adapter.desktopLaunched();
+  await delay(180);
+  assert.equal(f.started.length, 0);
+  Object.assign(row, { input: [{ type: 'text', text: f.body }] });
+  f.activate();
+  f.adapter.desktopLaunched();
+  await delay(180);
+  assert.equal(f.started.length, 0);
+  f.idle();
+  f.adapter.desktopLaunched();
+  await delay(180);
+  assert.deepEqual(f.started, [
+    { threadId: f.input.binding.chatId, queuedSubmissionId: f.queuedId },
+  ]);
+  assert.equal(f.resumed.length, 0);
+  assert.equal(f.queued.length, 1);
+  assert.equal(receipts, 0);
+  await f.setProjection(f.attempt.id, f.body);
+  await delay(180);
+  assert.equal(receipts, 1);
+  assert.equal(f.started.length, 1);
 });
