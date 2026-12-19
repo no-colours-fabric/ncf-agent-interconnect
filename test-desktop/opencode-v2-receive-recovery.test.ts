@@ -43,6 +43,8 @@ for (const restart of ['plugin', 'node'] as const) {
         f.service.store.bindingForNickname('Receiver')?.connectionId,
         binding.connectionId,
       );
+      // Receipt commits before the plugin arms the next delivery.
+      await until(() => f.service.adapters.get(binding.adapterId).status().state === 'ready');
       const entry = f.service
         .agentDirectories()
         .find((d) => d.local)!
