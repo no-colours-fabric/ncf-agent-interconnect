@@ -929,21 +929,27 @@ export class NodeService extends EventEmitter {
   private refreshPresence(): void {
     if (!this.store || !this.network) return;
     const adapters = new Map(this.adapters.states().map((state) => [state.id, state]));
+    const profiles = new Map(this.settings.value.adapters.map((profile) => [profile.id, profile]));
     const changed = this.presence.update(
       this.store.boundMailboxes().map((agent) => {
         const adapter = adapters.get(agent.binding.adapterId);
         const application = agentApplicationSchema.safeParse(adapter?.kind).data;
-        const cursor = adapter?.kind === 'cursor-hook';
-        const adapterInstance = cursor ? this.adapters.get(agent.binding.adapterId) : undefined;
-        const cursorActive =
-          adapterInstance instanceof CursorHookAdapter && adapterInstance.hasActiveWait();
-        const online =
-          this.running &&
-          (this.presence.isOnline(agent.binding.connectionId) || cursorActive === true);
+        const profile = profiles.get(agent.binding.adapterId);
+        const chatId = profile?.kind === 'codex-desktop' ? profile.threadId : profile?.sessionId;
+        const cursor = adapter?.kind === 'cursor-hook' ? this.adapters.get(adapter.id) : undefined;
+        // A restored chat can receive without a new MCP session. Cursor additionally
+        // needs a pending stop hook to accept a follow-up for this conversation.
         const automatic =
           adapter?.state === 'ready' &&
+          !adapter.released &&
+          adapter.capabilities.exactSession &&
           adapter.capabilities.wakeIdle &&
-          (!cursor || cursorActive === true);
+          profile?.kind === adapter.kind &&
+          !profile.released &&
+          chatId === agent.binding.chatId &&
+          (!cursor || (cursor instanceof CursorHookAdapter && cursor.hasActiveWait()));
+        const online =
+          this.running && (automatic || this.presence.isOnline(agent.binding.connectionId));
         return {
           nickname: agent.nickname,
           ...(application ? { application } : {}),
@@ -1025,13 +1031,14 @@ export class NodeService extends EventEmitter {
       (directory) => !args.nodeId || directory.nodeId === args.nodeId.toLowerCase(),
     );
     if (args.nodeId && !directories.length) throw new Error('The node is not configured');
+    const includeUnavailable = args.includeUnavailable ?? true;
     const snapshotId = createHash('sha256')
       .update(
         JSON.stringify({
           directories,
           nodeId: args.nodeId,
           nickname: args.nickname,
-          includeUnavailable: !!args.includeUnavailable,
+          includeUnavailable,
         }),
       )
       .digest('hex');
@@ -1059,7 +1066,7 @@ export class NodeService extends EventEmitter {
         directory.agents
           .filter(
             (agent) =>
-              (args.includeUnavailable || agent.availability === 'online') &&
+              (includeUnavailable || agent.availability === 'online') &&
               (!args.nickname || nicknameKey(agent.nickname) === nicknameKey(args.nickname)),
           )
           .map((agent) => ({

@@ -7,16 +7,16 @@ authenticated connection. No LAN scan, new pairing or transitive directory
 forwarding occurs. Addresses remain the pair `(node UUID, agent name)`.
 
 The mailbox, durable chat binding and live client transport are separate states.
-A mailbox without a binding is absent from the directory. A saved binding without
-live client evidence is `unknown`. An `online` agent has an active MCP client
-transport; an idle model remains online. This is not proof that the model is
-executing work or that a future message will be admitted to a chat.
+A mailbox without a binding is absent from the directory. A bound name is discoverable even when availability is `unknown`. An agent is
+`online` while it has a live bound MCP transport or its current adapter confirms
+automatic delivery to the exact chat. Cursor requires an active stop hook for
+automatic delivery. Model activity and message receipts are separate signals.
 
 Successful bound MCP requests and protocol pings provide live evidence. Protocol
 pings run every 15 seconds with a five-second timeout, independently of model
 work. Successful requests or pings renew a 20-second live-evidence lease. A failed
-ping cannot override a still-current lease; lease expiry makes presence unknown
-without revoking the binding.
+ping cannot override a still-current lease; lease expiry removes only the MCP evidence.
+An independently ready delivery channel keeps the agent online.
 Several sessions can support one binding; losing one does not remove another.
 Late negative ping results cannot override evidence received after that probe
 started. Valid requests refresh existing session associations. Unresponsive
@@ -24,7 +24,8 @@ sessions with no successful activity expire after five minutes; their transports
 close, while bindings remain. A late request then receives 404 and must initialize
 a new session. In a shared transport, closing one chat is not observable from
 transport liveness alone: use `agent_disconnect` or an integration lifecycle event.
-After node restart, bindings remain unknown until the client reconnects. A stale
+After node restart, the directory lists saved bindings immediately. Restoring an
+exact receive channel brings its agent online without a new MCP request. A stale
 session from an approved name transfer cannot change the new binding's presence.
 `agent_disconnect` explicitly releases the current binding and announces departure
 while retaining history and queued messages. It does not disconnect other chats.
@@ -45,12 +46,12 @@ within a bounded frame byte budget;
 larger directories explicitly report truncation and incomplete visibility.
 
 `agents_list` reads the event-fed cache without querying remote agents. It accepts
-optional `nodeId`, `nickname`, `includeUnavailable` (default false), `cursor` and
+optional `nodeId`, `nickname`, `includeUnavailable` (default true), `cursor` and
 `limit` (default 100, maximum 200). It returns full agent addresses and node states
 (`ready`, `syncing`, `offline`, `unsupported`), freshness, completeness and a
 snapshot-bound pagination cursor. A changed directory requires restarting
 pagination. Offline and unsupported peers are never represented as empty ready
-directories. Unknown clients are included only when requested.
+directories. Set `includeUnavailable: false` to select only online agents.
 
 Remote names are visible under Agents and Remote nodes. Selecting a remote entry
 sets both recipient fields. Matching a name on another ready node produces a
@@ -103,7 +104,7 @@ On both computers measure the following, recording catalog results and UI images
    Disconnect one agent: its peer entry disappears, capability is revoked and
    the other name in the shared SDK session remains online.
 4. Close one isolated client session, then kill another SDK process. The relevant
-   bindings become unknown, remain in `includeUnavailable` output and keep their
+   MCP-only bindings become unknown, remain in default results and keep their
    history. Other sessions remain online. Allow at most one 15-second heartbeat
    interval plus its five-second timeout and UI propagation.
 5. Request a name in another synthetic session, observe `nickname_in_use`, then
@@ -111,7 +112,8 @@ On both computers measure the following, recording catalog results and UI images
    remains online after the old session closes.
 6. Stop a test node. The peer immediately shows offline and excludes its agents
    from live discovery. Start it again: the authoritative snapshot contains saved
-   bindings as unknown. Reconnect test handles and verify push availability returns
+   bindings. Check that restored automatic channels appear online before any new
+   MCP calls. Reconnect MCP-only test handles and verify push availability returns
    in both UIs and catalogs, with no duplicated or missing agents.
 7. Separately check an already paired native 0.8.0 test node. If pairing formats
    have changed, pair two fresh test profiles before upgrading one executable.

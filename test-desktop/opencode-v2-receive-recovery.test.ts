@@ -43,6 +43,12 @@ for (const restart of ['plugin', 'node'] as const) {
         f.service.store.bindingForNickname('Receiver')?.connectionId,
         binding.connectionId,
       );
+      const entry = f.service
+        .agentDirectories()
+        .find((d) => d.local)!
+        .agents.find((a) => a.nickname === 'Receiver');
+      assert.equal(entry?.availability, 'online');
+      assert.equal(entry?.delivery, 'automatic');
       assert.deepEqual(
         host.prompts.map((p) => p.sessionID),
         [chat],

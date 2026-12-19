@@ -25,6 +25,7 @@ import {
 import { codexQueueWitness, contentHash } from '../desktop/core/delivery-attempt.js';
 import { McpSetupService } from '../desktop/core/mcp-setup.js';
 import { McpSetupPaths } from '../desktop/core/mcp-setup-paths.js';
+import { agentRows } from '../desktop/renderer/agents-table-model.js';
 import { NodeService } from '../desktop/core/service.js';
 import { formatAgentMessageTimestamp } from '../desktop/core/message-presentation.js';
 import type { AdapterProfile } from '../desktop/shared/contracts.js';
@@ -261,6 +262,12 @@ test(
     service = new NodeService(directory);
     await service.open();
     assert.equal(service.adapters.get(target.binding.adapterId).status().state, 'error');
+    const directoryEntry = () =>
+      service
+        .agentDirectories()
+        .find((d) => d.local)!
+        .agents.find((a) => a.nickname === target.nickname)!;
+    assert.equal(directoryEntry().availability, 'unknown');
     const queued = await send('Deliver only when the exact handler is available.');
     assert.equal(service.store.get(queued.id, 'in')?.state, 'ready');
     assert.equal(f.requests.filter((r) => r.method.startsWith('thread-follower-')).length, 1);
@@ -268,6 +275,8 @@ test(
     // Discovery itself cannot create a handler in an external application.
     f.state.discoveryResult = 'success';
     await until(() => service.store.get(queued.id, 'in')?.state === 'processed');
+    assert.equal(directoryEntry().availability, 'online');
+    assert.equal(directoryEntry().delivery, 'automatic');
     assert.deepEqual(
       service.store.assertOwner(target.binding.connectionId).binding,
       target.binding,
@@ -1764,6 +1773,21 @@ test('agent_connect keeps MCP available and resumes the same saved Codex binding
   assert.equal((await connect({ connectionId }, randomUUID())).isError, true);
 
   assert.deepEqual((await connect()).structuredContent?.binding, saved.binding);
+  assert.equal(submitted.length, 0);
+
+  // Keep the same queue owner alive and restart only the node. No new MCP
+  // request from the receiver may be required to update the table.
+  await service.stop();
+  await service.start();
+  const rows = agentRows(service.snapshot());
+  assert.equal(rows.find((row) => row.nickname === 'Receiver')?.online, true);
+  assert.equal(rows.find((row) => row.nickname === 'Sender')?.online, false);
+  const entry = service
+    .agentDirectories()
+    .find((d) => d.local)!
+    .agents.find((a) => a.nickname === 'Receiver');
+  assert.equal(entry?.delivery, 'automatic');
+  assert.deepEqual(service.store.bindingForNickname('Receiver'), saved.binding);
   assert.equal(submitted.length, 0);
 });
 

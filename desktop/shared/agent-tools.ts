@@ -123,7 +123,7 @@ export const agentTools = {
     {
       nodeId: z.uuid().optional(),
       nickname: nicknameSchema.optional(),
-      includeUnavailable: z.boolean().default(false),
+      includeUnavailable: z.boolean().default(true),
       cursor: z.string().max(512).optional(),
       limit: z.number().int().min(1).max(200).default(100),
     },

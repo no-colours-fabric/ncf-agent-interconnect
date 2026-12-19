@@ -64,6 +64,7 @@ type Catalog = {
 };
 const catalog = (service: NodeService, args: Parameters<NodeService['listAgents']>[0] = {}) =>
   service.listAgents(args) as Catalog;
+const online = (service: NodeService) => catalog(service, { includeUnavailable: false });
 const advertised = (service: NodeService, nodeId: string) =>
   service.agentDirectories().find((directory) => directory.nodeId === nodeId)!;
 
@@ -225,6 +226,41 @@ test('a late negative probe cannot overwrite newer evidence for either binding o
   presence.close('session');
 });
 
+test('agents_list finds bound names after restart without a sender lease and keeps the online filter explicit', async (t) => {
+  const service = await node(t);
+  for (const nickname of ['Лист', 'Маяк', 'Снят']) {
+    const result = service.connect({ nickname, client: 'MCP' });
+    if (result.status !== 'connected') assert.fail(result.status);
+    if (nickname === 'Снят') service.disconnect(result.binding.connectionId);
+  }
+  await service.stop();
+  await service.start();
+  const { mcp } = await client(t, service);
+  const list = async (args: Record<string, unknown>) => {
+    const result = await mcp.callTool({ name: 'agents_list', arguments: args });
+    assert.ok(!result.isError);
+    return result.structuredContent as unknown as Catalog;
+  };
+  const all = await list({});
+  assert.deepEqual(
+    all.agents.map((agent) => agent.nickname),
+    ['Лист', 'Маяк'],
+  );
+  assert.ok(all.agents.every((agent) => agent.availability === 'unknown'));
+  assert.deepEqual((await list({ includeUnavailable: false })).agents, []);
+  assert.equal((await list({ nickname: 'МАЯК' })).agents[0].nickname, 'Маяк');
+  const first = catalog(service, { limit: 1 });
+  assert.ok(first.nextCursor);
+  assert.equal(
+    (await list({ includeUnavailable: true, cursor: first.nextCursor })).agents[0].nickname,
+    'Маяк',
+  );
+  assert.throws(
+    () => catalog(service, { includeUnavailable: false, cursor: first.nextCursor! }),
+    /directory changed/,
+  );
+});
+
 test('readonly MCP requests renew existing shared associations and stale idle sessions release capacity', async (t) => {
   const service = await node(t, 100),
     active = await client(t, service);
@@ -233,15 +269,15 @@ test('readonly MCP requests renew existing shared associations and stale idle se
   active.mcp.setRequestHandler(PingRequestSchema, async () => {
     throw new Error('Reverse transport unavailable');
   });
-  await until(() => catalog(service).agents.length === 0);
+  await until(() => online(service).agents.length === 0);
   assert.ok(!(await active.mcp.callTool({ name: 'node_status', arguments: {} })).isError);
-  assert.equal(catalog(service).agents.length, 2);
-  await until(() => catalog(service).agents.length === 0);
+  assert.equal(online(service).agents.length, 2);
+  await until(() => online(service).agents.length === 0);
   assert.ok(!(await active.mcp.callTool({ name: 'agents_list', arguments: {} })).isError);
-  assert.equal(catalog(service).agents.length, 2);
+  assert.equal(online(service).agents.length, 2);
   const expiredSession = active.transport.sessionId;
   await active.mcp.close();
-  await until(() => catalog(service).agents.length === 0);
+  await until(() => online(service).agents.length === 0);
   await service.mcp.checkLiveness(50, 0);
   const late = await fetch(service.snapshot().mcpUrl, {
     method: 'POST',
@@ -264,7 +300,7 @@ test('readonly MCP requests renew existing shared associations and stale idle se
   assert.ok(!(await available.mcp.callTool({ name: 'node_status', arguments: {} })).isError);
   const resumed = await client(t, service);
   await connect(resumed.mcp, 'First', first.binding.connectionId);
-  assert.equal(catalog(service).agents.length, 1);
+  assert.equal(online(service).agents.length, 1);
   assert.equal(service.store.assertOwner(second.binding.connectionId).nickname, 'Second');
 });
 
@@ -276,15 +312,15 @@ test('MCP transport pings retain idle presence, detect lost clients and aggregat
     second = await client(t, b);
   const owner = await connect(first.mcp, 'Idle agent');
   await connect(second.mcp, 'Idle agent', owner.binding.connectionId);
-  await until(() => catalog(a).agents.length === 1);
+  await until(() => online(a).agents.length === 1);
   await b.mcp.checkLiveness(500);
-  assert.equal(catalog(b).agents.length, 1);
+  assert.equal(online(b).agents.length, 1);
   await first.transport.terminateSession();
-  assert.equal(catalog(b).agents.length, 1);
+  assert.equal(online(b).agents.length, 1);
   await second.mcp.close();
   await b.mcp.checkLiveness(100);
-  await until(() => catalog(a).agents.length === 0, 25000);
-  assert.equal(catalog(a, { includeUnavailable: true }).agents[0].availability, 'unknown');
+  await until(() => online(a).agents.length === 0, 25000);
+  assert.equal(catalog(a).agents[0].availability, 'unknown');
   assert.equal(b.store.assertOwner(owner.binding.connectionId).nickname, 'Idle agent');
 });
 
@@ -314,7 +350,7 @@ test('transfer and reconnect discard obsolete evidence and cached remote agents'
   assert.equal(moved.status, 'connected');
   await oldClient.transport.terminateSession();
   await b.mcp.checkLiveness(500);
-  assert.equal(catalog(b).agents.length, 1);
+  assert.equal(online(b).agents.length, 1);
   assert.ok(
     (
       await newClient.mcp.callTool({
@@ -329,8 +365,8 @@ test('transfer and reconnect discard obsolete evidence and cached remote agents'
   assert.equal(catalog(a).complete, false);
   await b.start();
   await until(() => advertised(a, b.settings.value.nodeId).state === 'ready');
-  assert.equal(catalog(a).agents.length, 0);
-  assert.equal(catalog(a, { includeUnavailable: true }).agents[0].availability, 'unknown');
+  assert.equal(online(a).agents.length, 0);
+  assert.equal(catalog(a).agents[0].availability, 'unknown');
   assert.equal(b.store.list().filter((agent) => agent.binding).length, 1);
 });
 
