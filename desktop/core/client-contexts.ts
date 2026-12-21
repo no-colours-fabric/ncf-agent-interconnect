@@ -1,3 +1,4 @@
+import { CursorBackground, cursorWatchRequest } from './cursor-background.js';
 import { nodeFailure } from '../integrations/claude-diagnostics.js';
 import { errorCode, toolEvent } from '../integrations/diagnostic-codes.js';
 import { nativeMessageId, sendInputHash } from '../integrations/send-hash.js';
@@ -78,6 +79,7 @@ export interface ClientContext {
 // Credentials and exact session IDs come from the installed host integration,
 // never from a user's settings form or from a model guessing a session.
 export class ClientContexts {
+  readonly background: CursorBackground;
   private tickets = new Map<
     string,
     { context: ClientContext; expires: number; rename?: ChatRename & { profile: AdapterProfile } }
@@ -198,7 +200,9 @@ export class ClientContexts {
     }
   }
   private setup: Promise<unknown> = Promise.resolve();
-  constructor(private readonly service: NodeService) {}
+  constructor(private readonly service: NodeService) {
+    this.background = new CursorBackground(service);
+  }
   /** A one-use ticket for context that the node has already verified itself. */
   issue(context: ClientContext, rename?: ChatRename & { profile: AdapterProfile }): string {
     const now = Date.now();
@@ -337,6 +341,8 @@ export class ClientContexts {
     return work;
   }
   async handleCursorHook(raw: unknown, signal: AbortSignal): Promise<Record<string, unknown>> {
+    const watch = cursorWatchRequest.safeParse(raw);
+    if (watch.success) return this.background.wait(watch.data, signal);
     if (!this.service.integrationsReady) return {};
     const input = cursorHook.parse(raw);
     const profile = this.service.settings.value.adapters.find(
@@ -586,6 +592,7 @@ export class ClientContexts {
     return { released: true };
   }
   clear(): void {
+    this.background.close();
     this.tickets.clear();
     this.sendTickets.clear();
     this.cursorCalls.clear();

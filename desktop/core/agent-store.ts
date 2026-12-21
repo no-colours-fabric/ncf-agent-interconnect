@@ -1212,6 +1212,22 @@ export class AgentStore {
       throw new Error('Invalid Cursor follow-up');
     return attempt;
   }
+  // A wake does not reserve a message or consume a retry.
+  cursorWakeSequence(key: string, connectionId: string, after: number): number | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT m.sequence,m.id,d.state FROM messages m
+       LEFT JOIN dispatches d ON d.message_id=m.id
+       WHERE m.local_key=? AND m.direction='in' AND m.state='ready' AND m.sequence>?
+       AND (d.state IS NULL OR d.state IN ('waiting','failed','uncertain'))
+       ORDER BY m.sequence DESC LIMIT 1`,
+      )
+      .get(key, after);
+    if (!row || this.claudeFenced(String(row.id))) return;
+    if (row.state === 'uncertain' && !this.cursorRetryCandidate(String(row.id), connectionId))
+      return;
+    return Number(row.sequence);
+  }
   cursorRetryCandidate(messageId: string, connectionId: string): DeliveryAttempt | undefined {
     const row = this.db
       .prepare(

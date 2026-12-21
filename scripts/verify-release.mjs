@@ -184,7 +184,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 const directory = path.resolve('../isolated-data'), service = new NodeService(directory), clients = [];
-let host, cursorService, v2Cleanup; const prompts = [];
+let host, cursorService, v2Cleanup, guard; const prompts = [];
 try {
   assert.ok(process.versions.electron, 'Use the runtime shipped in the package');
   await service.open();
@@ -326,6 +326,23 @@ try {
   assert.equal(cursorBinding.status, 'connected');
   assert.equal(cursorBinding.binding.chatId, conversationId);
   assert.equal(cursorBinding.delivery.automatic, false, 'A bound chat is not an armed reactive wait');
+  if (process.platform === 'darwin') {
+    const task = cursorBinding.backgroundTask;
+    assert.equal(task.block_until_ms, 0);
+    assert.equal(task.notify_on_output.pattern, '^NCF_INBOX_PENDING$');
+    const selector = task.command.match(/ --target ([a-f0-9]{64})$/)?.[1];
+    assert.ok(selector);
+    assert.ok(!task.command.includes(cursorBinding.binding.connectionId));
+    assert.ok(!task.command.includes(cursorService.settings.value.localToken));
+    const args = [cursorHook, '--node-file', cursorNodeFile, '--event', 'watch', '--target', selector];
+    guard = spawn(process.execPath, args, { cwd: directory, env: coldEnvironment, stdio: 'ignore' });
+    const guardDeadline = Date.now() + 5000;
+    while (!cursorService.contexts.background.active(cursorBinding.binding)) {
+      if (guard.exitCode !== null || Date.now() > guardDeadline) throw new Error('Packaged Cursor background watch did not attach');
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(cursorService.contexts.background.instruction(cursorBinding.binding), undefined);
+  }
   const cursorSender = cursorService.connect({ nickname: 'Cursor package sender', client: 'MCP' });
   assert.equal(cursorSender.status, 'connected');
   const waitingHook = invokeCursorHook('stop', { conversation_id: conversationId, status: 'completed' });
@@ -338,6 +355,12 @@ try {
   while (cursorService.store.get(cursorMessage.id, 'in')?.state !== 'processed') { if (Date.now() > cursorDeadline) throw new Error('Packaged Cursor admission was not recorded'); await new Promise(resolve => setTimeout(resolve, 10)); }
   assert.equal(cursorService.store.dispatchState(cursorMessage.id).state, 'admitted');
 
+  if (guard) {
+    assert.ok(cursorService.contexts.background.active(cursorBinding.binding));
+    guard.kill();
+    await new Promise(resolve => guard.once('close', resolve));
+    guard = undefined;
+  }
   // Cursor may relaunch before the persisted node after a computer restart.
   const previousCursorPid = cursorTransport.pid;
   assert.ok(Number.isInteger(previousCursorPid));
@@ -443,9 +466,10 @@ try {
   const v2Reply = await v2Client.callTool({ name: 'agent_send', arguments: { replyRef: v2ReplyRef, text: 'Packaged v2 reply' }, _meta: { 'ai.opencode/sessionID': v2Session } }); assert.ok(!v2Reply.isError);
   const codexPackage = await verifyCodexPackage();
   console.log(JSON.stringify({ ...codexPackage, electron: process.versions.electron, node: process.versions.node, installedPlugin: true, nicknameOnlyConnect: true, explicitRecipientNode: true, fullReplyAddress: true, compactReplyReference: true, exactLocalDelivery: true, directMessageBody: true, automaticReceipt: true, coldHostStartup: true, savedChatRestoredWithoutUi: true, originalBindingPreserved: true, packagedCursorBridge: true, packagedCursorHook: true, cursorExactContext: true, cursorCorrelatedAdmission: true, cursorReceiptAfterCallbackOnly: true, cursorPersistedRestartRecovery: true, cursorRecoveryWithoutConnectOrRead: true, cursorRecoveringUntilStop: true, cursorRestoredWaitDiscoverable: true, cursorEndedWaitUnavailable: true, cursorOwnAsar: true,
-    cursorSenderAfterRestartSynthetic: true,
+    cursorSenderAfterRestartSynthetic: true, cursorBackgroundWatch: process.platform === 'darwin',
     cursorLiveClientTested: false, openCodeV2OwnAsar: true, openCodeV2InstalledPlugin: true, openCodeV2CommittedProjectionSynthetic: true, openCodeV2PinnedContractFixture: '2.3.0', openCodeV2LiveClientTested: false, mcpToolCount: tools.tools.length, independentOfCheckout: true, liveAgentsContacted: false, nativeUiTested: false }));
 } finally {
+  guard?.kill();
   if (v2Cleanup) await v2Cleanup();
   if (host) await host.event({ event: { type: 'server.instance.disposed' } });
   for (const client of clients) await client.close(); await cursorService?.close(); await service.close();

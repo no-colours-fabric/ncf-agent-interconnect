@@ -367,13 +367,54 @@ export async function runCursorHook(
   return {};
 }
 
+// Signal only. The existing stop hook remains the sole content receiver.
+export async function watchCursorInbox(
+  nodeFile: string,
+  target: string,
+  write: (line: string) => void,
+) {
+  if (!/^[0-9a-f]{64}$/.test(target)) throw new Error('Invalid watch target');
+  let after = 0;
+  let delay = 250;
+  for (;;) {
+    const result = await post(nodeFile, '/integrations/cursor/hook', {
+      event: 'watch',
+      target,
+      after,
+    }).catch(() => ({ status: 'restart' }) as Record<string, unknown>);
+    if (result.status === 'restart') {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(delay * 2, 15000);
+      continue;
+    }
+    if (result.status === 'closed' || result.status === 'duplicate') return;
+    if (
+      result.status !== 'signal' ||
+      typeof result.after !== 'number' ||
+      !Number.isSafeInteger(result.after) ||
+      result.after <= after
+    )
+      throw new Error('Invalid watch response');
+    after = result.after;
+    delay = 250;
+    write('NCF_INBOX_PENDING\n');
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const nodeIndex = process.argv.indexOf('--node-file');
   const eventIndex = process.argv.indexOf('--event');
   const nodeFile = nodeIndex >= 0 ? process.argv[nodeIndex + 1] : undefined;
   const event = eventIndex >= 0 ? process.argv[eventIndex + 1] : undefined;
   if (!nodeFile || !event) process.stdout.write('{}');
-  else
+  else if (event === 'watch') {
+    const index = process.argv.indexOf('--target');
+    void watchCursorInbox(nodeFile, index >= 0 ? process.argv[index + 1] : '', (line) =>
+      process.stdout.write(line),
+    ).catch(() => {
+      process.exitCode = 1;
+    });
+  } else
     input()
       .then((raw) => runCursorHook(nodeFile, event, raw))
       .then((result) => process.stdout.write(JSON.stringify(result)))

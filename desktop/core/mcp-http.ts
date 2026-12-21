@@ -366,6 +366,10 @@ export function createAgentMcp(
       : await service.connectAutomatic(input, host);
     if (result.status === 'connected' && isActive()) {
       touch(result.binding.connectionId);
+      if (args.contextToken && host.client === 'Cursor' && result.binding.client === 'Cursor') {
+        const backgroundTask = service.contexts.background.instruction(result.binding);
+        if (backgroundTask) return { ...result, backgroundTask };
+      }
     }
     return result;
   });
