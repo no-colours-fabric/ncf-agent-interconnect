@@ -54,6 +54,7 @@ export type PinnedEventType =
   | 'session.status'
   | 'session.idle'
   | 'session.execution.started'
+  | 'session.step.started'
   | 'session.execution.succeeded'
   | 'session.execution.failed'
   | 'session.execution.interrupted'

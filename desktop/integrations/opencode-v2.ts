@@ -98,6 +98,7 @@ type HostEventType =
   | 'session.status'
   | 'session.idle'
   | 'session.execution.started'
+  | 'session.step.started'
   | 'session.execution.succeeded'
   | 'session.execution.failed'
   | 'session.execution.interrupted'
@@ -734,6 +735,8 @@ export async function startOpenCodeV2(
   // A model can bind from a turn whose execution.started event already arrived.
   // These location-local hints carry no authority and expire at the end of activity.
   const beforeBind = new Map<string, SessionActivity>();
+  // An out-of-order step must not undo a later retry or terminal event.
+  const stepBarriers = new Map<string, { created: number; seq?: number }>();
   // Uncancellable host waits remain here until actual settlement, even after revoke.
   const waits = new Map<string, Wait>();
   const attempts = new Map<string, Attempt>();
@@ -844,6 +847,7 @@ export async function startOpenCodeV2(
   };
   const revokeAll = (reason: string): void => {
     beforeBind.clear();
+    stepBarriers.clear();
     for (const proof of proofs.values()) proof.valid = false;
     for (const bound of [...sessions.values()]) revoke(bound, reason);
   };
@@ -1002,6 +1006,7 @@ export async function startOpenCodeV2(
       )
         return;
       beforeBind.delete(id);
+      stepBarriers.delete(id);
       for (const proof of proofs.values()) if (proof.sessionID === id) proof.valid = false;
       const bound = sessions.get(id);
       if (bound)
@@ -1039,13 +1044,34 @@ export async function startOpenCodeV2(
     const reverted = event.type === 'session.revert.committed';
     // Execution events drive current v2 hosts. Older hosts may report session.status instead.
     const status = event.type === 'session.status' ? object(event.data.status).type : undefined;
-    const busy = event.type === 'session.execution.started' || status === 'busy';
+    // Provider retries resume inside the same execution. The next step is
+    // positive evidence of activity even without a second execution.started.
+    const step = event.type === 'session.step.started';
+    const busy = step || event.type === 'session.execution.started' || status === 'busy';
     const idle =
       event.type === 'session.execution.succeeded' ||
       event.type === 'session.execution.failed' ||
       event.type === 'session.execution.interrupted' ||
       event.type === 'session.idle' ||
       status === 'idle';
+    const retry = event.type === 'session.retry.scheduled' || status === 'retry';
+    if (step || idle || retry) {
+      if (event.durable && event.durable.aggregateID !== id) return;
+      const seq = event.durable?.seq;
+      const barrier = stepBarriers.get(id);
+      if (
+        barrier &&
+        (barrier.seq !== undefined && seq !== undefined
+          ? seq <= barrier.seq
+          : event.created < barrier.created)
+      )
+        return;
+      if (!step) {
+        stepBarriers.delete(id);
+        stepBarriers.set(id, { created: event.created, seq });
+        if (stepBarriers.size > 256) stepBarriers.delete(stepBarriers.keys().next().value!);
+      }
+    }
     const compactStart = event.type === 'session.compaction.started';
     const compactEnd = event.type === 'session.compaction.ended';
     if (
@@ -1055,7 +1081,7 @@ export async function startOpenCodeV2(
       compactEnd ||
       reverted ||
       event.type === 'session.status' ||
-      event.type === 'session.retry.scheduled'
+      retry
     ) {
       const activity = bound ?? beforeBind.get(id) ?? {};
       if (busy && activity.busy) return;
@@ -1422,6 +1448,7 @@ export async function startOpenCodeV2(
         'session.status',
         'session.idle',
         'session.execution.started',
+        'session.step.started',
         'session.execution.succeeded',
         'session.execution.failed',
         'session.execution.interrupted',

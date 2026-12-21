@@ -1099,3 +1099,93 @@ test('revert invalidates unused receive grants without replaying a prompt awaiti
   assert.equal(host.prompts.length, 1);
   assert.equal(peer.evidence.filter((e) => e.kind === 'projected').length, 1);
 });
+
+function activity(host: OpenCodeV2HostFixture, sessionID: string) {
+  return (type: PinnedEvent['type'], seq: number, target = sessionID) =>
+    host.events.publish({
+      type,
+      id: 'evt_' + randomUUID(),
+      created: seq,
+      location: { directory: host.workspace },
+      durable: { aggregateID: target, seq, version: 1 },
+      data: { sessionID: target },
+    });
+}
+
+test('v2 resumes steer on the next provider step without another execution start', async (t) => {
+  const { host, peer } = await runtime(t);
+  const id = host.addSession(),
+    sibling = host.addSession(),
+    captured = owner(id),
+    emit = activity(host, id);
+  await bind(peer, captured);
+  await peer.wait('ready');
+  host.busy.add(id);
+  emit('session.execution.started', 1);
+  const first = await peer.wait('ready', (e) => e.delivery === 'steer');
+  emit('session.retry.scheduled', 3);
+  const revoked = await peer.wait('revoked', (e) => e.receiveRevision > first.receiveRevision);
+  emit('session.step.started', 2);
+  emit('session.step.started', 4, sibling);
+  emit('session.retry.scheduled', 5);
+  const retry = await peer.wait('revoked', (e) => e.receiveRevision > revoked.receiveRevision);
+  assert.equal(retry.receiveRevision, revoked.receiveRevision + 1);
+  assert.equal(
+    (await peer.command(submit(peer, captured, first.armId, 'obsolete', 'steer'))).value.kind,
+    'not-released',
+  );
+  assert.equal(host.prompts.length, 0);
+  emit('session.step.started', 6);
+  const restored = await peer.wait(
+    'ready',
+    (e) => e.delivery === 'steer' && e.receiveRevision > retry.receiveRevision,
+  );
+  for (let seq = 7; seq < 17; seq++) emit('session.step.started', seq);
+  const input = submit(peer, captured, restored.armId, 'One follow-up\nУточнение Ω', 'steer');
+  assert.equal((await peer.command(input)).value.kind, 'submitted');
+  await peer.wait('projected', (e) => e.attemptId === input.attemptId);
+  assert.deepEqual(host.prompts, [openCodeV2Prompt(id, input.hostMessageId, input.text, 'steer')]);
+  assert.equal(peer.evidence.filter((e) => e.kind === 'projected').length, 1);
+  host.busy.delete(id);
+  emit('session.execution.interrupted', 19);
+  const idle = await peer.wait(
+    'ready',
+    (e) => !e.delivery && e.receiveRevision > restored.receiveRevision,
+  );
+  emit('session.step.started', 18);
+  await tick();
+  const queued = submit(peer, captured, idle.armId, 'Exact idle wake');
+  assert.equal((await peer.command(queued)).value.kind, 'submitted');
+  await peer.wait('projected', (e) => e.attemptId === queued.attemptId);
+  assert.deepEqual(
+    host.prompts.map((p) => p.delivery),
+    ['steer', 'queue'],
+  );
+});
+
+test('v2 retry before bind and during compaction restores the exact chat only after compaction ends', async (t) => {
+  const { host, peer } = await runtime(t);
+  const id = host.addSession(),
+    captured = owner(id),
+    emit = activity(host, id);
+  host.busy.add(id);
+  emit('session.execution.started', 1);
+  emit('session.retry.scheduled', 2);
+  emit('session.step.started', 3);
+  await bind(peer, captured);
+  const before = await peer.wait('ready', (e) => e.delivery === 'steer');
+  emit('session.retry.scheduled', 4);
+  emit('session.compaction.started', 5);
+  emit('session.step.started', 6);
+  emit('session.compaction.ended', 7);
+  const after = await peer.wait('ready', (e) => e.receiveRevision > before.receiveRevision);
+  assert.equal(after.delivery, 'steer');
+  assert.equal(after.receiveRevision, before.receiveRevision + 4);
+  const command = submit(peer, captured, after.armId, 'After compaction', 'steer');
+  assert.equal((await peer.command(command)).value.kind, 'submitted');
+  await peer.wait('projected', (e) => e.attemptId === command.attemptId);
+  assert.deepEqual(
+    host.prompts.map((p) => [p.sessionID, p.delivery]),
+    [[id, 'steer']],
+  );
+});
