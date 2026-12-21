@@ -1084,7 +1084,9 @@ export async function startOpenCodeV2(
       retry
     ) {
       const activity = bound ?? beforeBind.get(id) ?? {};
-      if (busy && activity.busy) return;
+      // Keep an existing steer grant during backoff. The host may report the
+      // next step only after it has already sampled its inbox.
+      if ((busy || retry) && activity.busy) return;
       if (compactStart || compactEnd) activity.compacting = compactStart;
       else if (!reverted) activity.busy = busy;
       if (!bound) {

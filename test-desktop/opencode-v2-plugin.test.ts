@@ -308,7 +308,7 @@ test('preflight busy is proven not-released; no native prompt call', async (t) =
   assert.equal(host.prompts.length, 0);
 });
 
-test('busy exact session steers once, retry waits, and idle wakes with queue', async (t) => {
+test('busy exact session keeps steer across retry and wakes with queue on idle', async (t) => {
   const { host, peer } = await runtime(t);
   const id = host.addSession(),
     captured = owner(id);
@@ -324,21 +324,19 @@ test('busy exact session steers once, retry waits, and idle wakes with queue', a
     'steer',
   );
   assert.equal((await peer.command(command)).value.kind, 'submitted');
-  await peer.wait('projected', (e) => e.attemptId === command.attemptId);
+  const projected = await peer.wait('projected', (e) => e.attemptId === command.attemptId);
   assert.equal((await peer.command(command)).status, 409);
   assert.deepEqual(host.prompts, [
     openCodeV2Prompt(id, command.hostMessageId, command.text, 'steer'),
   ]);
   host.status(id, 'retry');
-  await tick();
-  const count = peer.evidence.filter((e) => e.kind === 'ready').length;
   await peer.command({ kind: 'arm', scope: peer.scope, owner: captured, nonce: randomUUID() });
-  await tick();
-  assert.equal(peer.evidence.filter((e) => e.kind === 'ready').length, count);
+  const again = await peer.wait('ready', (e) => e.delivery === 'steer' && e.armId !== busy.armId);
+  assert.equal(again.receiveRevision, projected.receiveRevision);
   host.status(id, 'idle');
   const idle = await peer.wait(
     'ready',
-    (e) => e.receiveRevision > busy.receiveRevision && !e.delivery,
+    (e) => e.receiveRevision > again.receiveRevision && !e.delivery,
   );
   const queued = submit(peer, captured, idle.armId, 'Next message');
   assert.equal((await peer.command(queued)).value.kind, 'submitted');
@@ -1112,10 +1110,9 @@ function activity(host: OpenCodeV2HostFixture, sessionID: string) {
     });
 }
 
-test('v2 resumes steer on the next provider step without another execution start', async (t) => {
+test('v2 preserves the active steer grant across repeated provider retries', async (t) => {
   const { host, peer } = await runtime(t);
   const id = host.addSession(),
-    sibling = host.addSession(),
     captured = owner(id),
     emit = activity(host, id);
   await bind(peer, captured);
@@ -1124,24 +1121,9 @@ test('v2 resumes steer on the next provider step without another execution start
   emit('session.execution.started', 1);
   const first = await peer.wait('ready', (e) => e.delivery === 'steer');
   emit('session.retry.scheduled', 3);
-  const revoked = await peer.wait('revoked', (e) => e.receiveRevision > first.receiveRevision);
-  emit('session.step.started', 2);
-  emit('session.step.started', 4, sibling);
   emit('session.retry.scheduled', 5);
-  const retry = await peer.wait('revoked', (e) => e.receiveRevision > revoked.receiveRevision);
-  assert.equal(retry.receiveRevision, revoked.receiveRevision + 1);
-  assert.equal(
-    (await peer.command(submit(peer, captured, first.armId, 'obsolete', 'steer'))).value.kind,
-    'not-released',
-  );
-  assert.equal(host.prompts.length, 0);
-  emit('session.step.started', 6);
-  const restored = await peer.wait(
-    'ready',
-    (e) => e.delivery === 'steer' && e.receiveRevision > retry.receiveRevision,
-  );
-  for (let seq = 7; seq < 17; seq++) emit('session.step.started', seq);
-  const input = submit(peer, captured, restored.armId, 'One follow-up\nУточнение Ω', 'steer');
+  await tick();
+  const input = submit(peer, captured, first.armId, 'One follow-up\nУточнение Ω', 'steer');
   assert.equal((await peer.command(input)).value.kind, 'submitted');
   await peer.wait('projected', (e) => e.attemptId === input.attemptId);
   assert.deepEqual(host.prompts, [openCodeV2Prompt(id, input.hostMessageId, input.text, 'steer')]);
@@ -1150,7 +1132,7 @@ test('v2 resumes steer on the next provider step without another execution start
   emit('session.execution.interrupted', 19);
   const idle = await peer.wait(
     'ready',
-    (e) => !e.delivery && e.receiveRevision > restored.receiveRevision,
+    (e) => !e.delivery && e.receiveRevision > first.receiveRevision,
   );
   emit('session.step.started', 18);
   await tick();
@@ -1171,7 +1153,6 @@ test('v2 retry before bind and during compaction restores the exact chat only af
   host.busy.add(id);
   emit('session.execution.started', 1);
   emit('session.retry.scheduled', 2);
-  emit('session.step.started', 3);
   await bind(peer, captured);
   const before = await peer.wait('ready', (e) => e.delivery === 'steer');
   emit('session.retry.scheduled', 4);
@@ -1180,7 +1161,7 @@ test('v2 retry before bind and during compaction restores the exact chat only af
   emit('session.compaction.ended', 7);
   const after = await peer.wait('ready', (e) => e.receiveRevision > before.receiveRevision);
   assert.equal(after.delivery, 'steer');
-  assert.equal(after.receiveRevision, before.receiveRevision + 4);
+  assert.equal(after.receiveRevision, before.receiveRevision + 2);
   const command = submit(peer, captured, after.armId, 'After compaction', 'steer');
   assert.equal((await peer.command(command)).value.kind, 'submitted');
   await peer.wait('projected', (e) => e.attemptId === command.attemptId);
@@ -1188,4 +1169,27 @@ test('v2 retry before bind and during compaction restores the exact chat only af
     host.prompts.map((p) => [p.sessionID, p.delivery]),
     [[id, 'steer']],
   );
+});
+
+test('v2 resumes a missed execution on a fresh provider step for the exact chat only', async (t) => {
+  const { host, peer } = await runtime(t);
+  const id = host.addSession(),
+    captured = owner(id),
+    emit = activity(host, id);
+  await bind(peer, captured);
+  const first = await peer.wait('ready');
+  host.busy.add(id);
+  emit('session.retry.scheduled', 3);
+  const revoked = await peer.wait('revoked', (e) => e.receiveRevision > first.receiveRevision);
+  emit('session.step.started', 2);
+  emit('session.step.started', 4, host.addSession());
+  emit('session.step.started', 6);
+  const restored = await peer.wait('ready', (e) => e.delivery === 'steer');
+  assert.equal(restored.receiveRevision, revoked.receiveRevision + 1);
+  for (let seq = 7; seq < 17; seq++) emit('session.step.started', seq);
+  await tick();
+  const input = submit(peer, captured, restored.armId, 'Next step', 'steer');
+  assert.equal((await peer.command(input)).value.kind, 'submitted');
+  await peer.wait('projected', (e) => e.attemptId === input.attemptId);
+  assert.deepEqual(host.prompts, [openCodeV2Prompt(id, input.hostMessageId, input.text, 'steer')]);
 });
