@@ -1,5 +1,6 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFile, lstat } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
+import { readFile, lstat, realpath } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 
 export const OPEN_CODE_V2_PROTOCOL = 2 as const;
@@ -1659,6 +1660,228 @@ export async function startOpenCodeV2(
   }
 }
 
+// The OpenCode process outlives individual directory plugins. Keep one
+// authenticated, content-free wake stream per server and installation.
+interface LocationWake {
+  ticket: string;
+  sessionID: string;
+  workspace: string;
+  fingerprint: string;
+  previousGeneration?: string;
+}
+type HostAPI = (route: string, move?: string) => Promise<unknown>;
+
+export async function wakeOpenCodeLocation(
+  input: LocationWake,
+  targetId: string,
+  generation: string,
+  api: HostAPI,
+  current: () => boolean,
+  authorizeMove: () => Promise<boolean>,
+): Promise<string> {
+  const id = session(input.sessionID);
+  const route = '/api/session/' + encodeURIComponent(id);
+  const read = async () => {
+    const info = object(object(await api(route)).data);
+    const location = object(info.location);
+    const directory = text(location.directory, 4000);
+    const project = text(info.projectID);
+    const created = integer(object(info.time).created);
+    const workspaceID = location.workspaceID === undefined ? undefined : text(location.workspaceID);
+    if (
+      info.id !== id ||
+      !isAbsolute(directory) ||
+      !current() ||
+      object(info.time).archived ||
+      ![generation, input.previousGeneration].some(
+        (salt) =>
+          salt &&
+          openCodeV2Fingerprint(
+            targetId,
+            salt,
+            input.workspace,
+            workspaceID,
+            project,
+            id,
+            created,
+          ) === input.fingerprint,
+      )
+    )
+      fail('V2_SESSION_MISMATCH');
+    return { directory, project, workspaceID, time: object(info.time) };
+  };
+  const info = await read();
+  const load = async (directory: string) => {
+    if (!current() || !isAbsolute(directory) || (await realpath(directory)) !== directory)
+      fail('V2_LOCATION_UNAVAILABLE');
+    const location = object(
+      await api('/api/location?location%5Bdirectory%5D=' + encodeURIComponent(directory)),
+    );
+    if (location.directory !== directory || object(location.project).id !== info.project)
+      fail('V2_SESSION_MISMATCH');
+  };
+  const exists = await lstat(info.directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  if (exists) {
+    if (!exists.isDirectory()) fail('V2_LOCATION_UNAVAILABLE');
+    await load(info.directory);
+    return info.directory;
+  }
+  // Only a missing local directory permits a move. Keep the original session
+  // and the host's verified project. Never infer a destination from a name.
+  if (info.workspaceID || info.project === 'global') fail('V2_LOCATION_UNAVAILABLE');
+  const projects = await api('/api/project');
+  if (!Array.isArray(projects)) fail('V2_LOCATION_UNAVAILABLE');
+  const matches = projects.filter((p) => p?.id === info.project && p.vcs === 'git');
+  if (matches.length !== 1) fail('V2_LOCATION_UNAVAILABLE');
+  const destination = text(matches[0].canonical, 4000);
+  await load(destination);
+  const latest = await read();
+  if (
+    latest.directory !== info.directory ||
+    Number(latest.time.busy ?? 0) > Number(latest.time.idle ?? 0) ||
+    (await lstat(latest.directory).then(
+      () => true,
+      (e: NodeJS.ErrnoException) => e.code !== 'ENOENT',
+    )) ||
+    !current()
+  )
+    fail('V2_SESSION_MISMATCH');
+  if (!(await authorizeMove()) || !current()) fail('V2_SCOPE_UNAVAILABLE');
+  await api(route + '/move', destination);
+  if ((await read()).directory !== destination) fail('V2_SESSION_MISMATCH');
+  return destination;
+}
+
+function attachHostWake(provision: OpenCodeV2Provision): void {
+  const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
+  const password = process.env.OPENCODE_PASSWORD || process.env.OPENCODE_SERVER_PASSWORD;
+  if (!password || !process.argv.includes('serve') || !port) return;
+  // Only contact this process's own loopback listener. No discovery or
+  // credentials in NCF, plugin settings, URLs or child processes.
+  const handles =
+    (process as NodeJS.Process & { _getActiveHandles?: () => unknown[] })._getActiveHandles?.() ??
+    [];
+  const server = handles.find((h): h is http.Server => {
+    if (!(h instanceof http.Server) || !h.listening) return false;
+    const a = h.address();
+    return !!a && typeof a !== 'string' && a.port === port && a.address === '127.0.0.1';
+  });
+  if (!server) return;
+  const key = Symbol.for('ncf.opencode.wake.' + provision.targetId);
+  if (Reflect.get(server, key) === provision.generation) return;
+  Reflect.set(server, key, provision.generation);
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const close = () => {
+    controller.abort();
+    if (Reflect.get(server, key) === provision.generation) Reflect.deleteProperty(server, key);
+  };
+  server.once('close', close);
+  const current = () =>
+    !signal.aborted && server.listening && Reflect.get(server, key) === provision.generation;
+  const post = (data: Record<string, unknown>, stream = false) =>
+    fetch(provision.nodeUrl + '/integrations/opencode-v2/register', {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        authorization: 'Bearer ' + provision.credential,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        nodeId: provision.nodeId,
+        targetId: provision.targetId,
+        generation: provision.generation,
+        ...data,
+      }),
+      signal: stream ? signal : AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    });
+  const api: HostAPI = async (route, move) => {
+    if (!current()) fail('V2_SCOPE_UNAVAILABLE');
+    const url = new URL(route, 'http://127.0.0.1:' + port);
+    if (url.origin !== 'http://127.0.0.1:' + port) fail('V2_SCOPE_UNAVAILABLE');
+    const res = await fetch(url, {
+      redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+      headers: {
+        authorization: 'Basic ' + Buffer.from('opencode:' + password).toString('base64'),
+        'content-type': 'application/json',
+      },
+      ...(move ? { method: 'POST', body: JSON.stringify({ directory: move }) } : {}),
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      fail('V2_LOCATION_UNAVAILABLE');
+    }
+    return res.status === 204 ? undefined : res.json();
+  };
+  const run = async () => {
+    let backoff = 250;
+    while (current()) {
+      try {
+        const response = await post({ kind: 'wake-stream' }, true);
+        if (!response.ok || !response.body) {
+          await response.body?.cancel();
+          if (response.status === 401 || response.status === 403) break;
+          throw Error('V2_NODE_UNAVAILABLE');
+        }
+        backoff = 250;
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        try {
+          let buffer = '';
+          while (current()) {
+            const part = await reader.read();
+            if (part.done) break;
+            buffer += part.value;
+            for (let end = buffer.indexOf('\n'); end !== -1; end = buffer.indexOf('\n')) {
+              const line = buffer.slice(0, end);
+              buffer = buffer.slice(end + 1);
+              if (!line) continue;
+              const request = JSON.parse(line) as LocationWake;
+              try {
+                const directory = await wakeOpenCodeLocation(
+                  request,
+                  provision.targetId,
+                  provision.generation,
+                  api,
+                  current,
+                  async () => {
+                    const decision = await post({ kind: 'wake-check', ticket: request.ticket });
+                    await decision.body?.cancel();
+                    return decision.ok;
+                  },
+                );
+                if (current())
+                  await (
+                    await post({ kind: 'wake-result', ticket: request.ticket, directory })
+                  ).body?.cancel();
+              } catch {
+                if (current())
+                  await (
+                    await post({ kind: 'wake-result', ticket: request.ticket })
+                  ).body?.cancel();
+              }
+            }
+            if (buffer.length > 32768) break;
+          }
+        } finally {
+          await reader.cancel();
+        }
+      } catch {
+        /* Retry only the transport, never a prompt. */
+      }
+      if (current()) await new Promise<void>((r) => setTimeout(r, backoff).unref());
+      backoff = Math.min(backoff * 2, 30000);
+    }
+  };
+  void run().finally(() => {
+    server.off('close', close);
+    close();
+  });
+}
+
 export function createOpenCodeV2Plugin(dependencies: OpenCodeV2Dependencies = {}) {
   return {
     id: 'ncf-agent-interconnect-opencode-v2',
@@ -1670,6 +1893,7 @@ export function createOpenCodeV2Plugin(dependencies: OpenCodeV2Dependencies = {}
         fail('V2_PROVISION_UNAVAILABLE');
       }
       const handle = await startOpenCodeV2(context, provision, dependencies);
+      if (!dependencies.register) attachHostWake(parseOpenCodeV2Provision(provision));
       // The pinned Promise adapter accepts a cleanup function, not a {dispose} object.
       return () => handle.dispose();
     },

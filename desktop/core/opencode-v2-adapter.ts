@@ -1,5 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises';
-import { get, type IncomingMessage } from 'node:http';
+import { get, type IncomingMessage, type ServerResponse } from 'node:http';
 import { EventEmitter } from 'node:events';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
@@ -115,10 +115,123 @@ export class OpenCodeV2Bridges {
       admissionId: string,
       adapterId?: string,
     ) => void,
+    private readonly wakePending?: () => void,
+    private readonly wakeCurrent?: (id: string, connection: string, head: string) => boolean,
   ) {}
+  private readonly wakeStreams = new Map<
+    ServerResponse,
+    {
+      targetId: string;
+      generation: string;
+      previousGeneration?: string;
+      requests: Map<string, { ticket: string; head: string; connection: string }>;
+    }
+  >();
+  async locationStream(raw: unknown, credential: string, response: ServerResponse): Promise<void> {
+    const input = z
+      .object({
+        kind: z.enum(['wake-stream', 'wake-result', 'wake-check']),
+        nodeId: z.uuid(),
+        targetId: z.uuid(),
+        generation: z.uuid(),
+        ticket: z.uuid().optional(),
+        directory: z.string().min(1).max(4000).optional(),
+      })
+      .strict()
+      .parse(raw);
+    const node = this.node();
+    if (!node.ready || input.nodeId !== node.id) throw Error('V2_NODE_UNAVAILABLE');
+    const target = await this.auth.authenticate(input.targetId, input.generation, credential);
+    if (!this.node().ready || this.node().epoch !== node.epoch || response.destroyed)
+      throw Error('V2_NODE_UNAVAILABLE');
+    if (input.kind !== 'wake-stream') {
+      if (!input.ticket) throw Error('V2_INVALID_TICKET');
+      const streams = this.activeStreams(input.targetId);
+      for (const [, stream] of streams) {
+        if (streams.length !== 1 || stream.generation !== input.generation) continue;
+        for (const [id, request] of stream.requests) {
+          if (request.ticket !== input.ticket) continue;
+          if (input.kind === 'wake-check') {
+            response.writeHead(
+              this.wakeCurrent?.(id, request.connection, request.head) ? 204 : 409,
+            );
+            response.end();
+            return;
+          }
+          request.ticket = '';
+          const directory = input.directory;
+          if (directory)
+            for (const bridge of this.bridges.values()) {
+              if (
+                bridge.receiverReady &&
+                this.current(bridge) &&
+                bridge.scope.targetId === input.targetId &&
+                bridge.scope.generation === input.generation &&
+                bridge.registration.workspace === directory &&
+                this.soleAtLocation(bridge.scope, directory)
+              )
+                this.restoreReceivers?.(bridge.scope, directory, bridge.admissionId, id);
+            }
+        }
+      }
+      response.writeHead(input.kind === 'wake-result' ? 204 : 409);
+      response.end();
+      return;
+    }
+    if (this.wakeStreams.size >= 128) throw Error('V2_BRIDGE_CAPACITY');
+    this.wakeStreams.set(response, {
+      targetId: input.targetId,
+      generation: input.generation,
+      previousGeneration: target.previousAssetGeneration,
+      requests: new Map(),
+    });
+    response.once('close', () => {
+      this.wakeStreams.delete(response);
+      this.wakePending?.();
+    });
+    response.writeHead(200, {
+      'content-type': 'application/x-ndjson',
+      'cache-control': 'no-store',
+    });
+    response.write('\n');
+    this.wakePending?.();
+  }
+  // A later arrival can retry a failed location lookup without polling
+  // or reissuing an in-flight request for the same mailbox.
+  locationMessageReady(id: string): void {
+    for (const stream of this.wakeStreams.values()) {
+      if (stream.requests.get(id)?.ticket === '') stream.requests.delete(id);
+    }
+  }
+  private activeStreams(targetId?: string) {
+    return [...this.wakeStreams].filter(
+      ([r, s]) => !r.destroyed && !r.writableEnded && s.targetId === targetId,
+    );
+  }
+  requestLocation(profile: AdapterProfile, head: string, connection: string): void {
+    if (!profile.workspace || !profile.sessionId || !profile.openCodeV2ChatFingerprint) return;
+    const streams = this.activeStreams(profile.setupTargetId);
+    if (streams.length !== 1) return;
+    const [response, stream] = streams[0];
+    const existing = stream.requests.get(profile.id);
+    if (existing?.head === head && existing.connection === connection) return;
+    const ticket = randomUUID();
+    stream.requests.set(profile.id, { head, connection, ticket });
+    response.write(
+      JSON.stringify({
+        ticket,
+        sessionID: profile.sessionId,
+        workspace: profile.workspace,
+        fingerprint: profile.openCodeV2ChatFingerprint,
+        previousGeneration: stream.previousGeneration,
+      }) + '\n',
+    );
+  }
+
   start(): void {
     this.unobserve?.();
     this.unobserve = this.auth.observe((id) => {
+      for (const [response, stream] of this.wakeStreams) if (stream.targetId === id) response.end();
       if (this.unsupported.delete(id)) this.changed?.();
       this.legacyBlocked.delete(id);
       for (const bridge of this.bridges.values())
@@ -596,6 +709,8 @@ export class OpenCodeV2Bridges {
   close(): void {
     this.unobserve?.();
     this.unobserve = undefined;
+    for (const response of this.wakeStreams.keys()) response.end();
+    this.wakeStreams.clear();
     for (const bridge of [...this.bridges.values()]) this.retire(bridge);
     this.legacyBlocked.clear();
     this.unsupported.clear();

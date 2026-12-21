@@ -647,6 +647,12 @@ export class McpEndpoint {
         const input = JSON.parse(
           new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)),
         );
+        if (['wake-stream', 'wake-result', 'wake-check'].includes(input?.kind)) {
+          await this.service.opencodeV2.locationStream(input, credential, res);
+          if (input.kind === 'wake-result' && !input.directory)
+            nodeFailure(this.service.directory, 'opencode-v2.wake.location-unavailable');
+          return;
+        }
         const result =
           input?.kind === 'unsupported-host'
             ? await this.service.opencodeV2.reportUnsupported(input, credential)

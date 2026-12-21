@@ -337,6 +337,19 @@ export class NodeService extends EventEmitter {
         this.jobs.add(job);
         void job.finally(() => this.jobs.delete(job));
       },
+      () => this.drainAdapters(true),
+      (id, connection, head) => {
+        try {
+          const owner = this.store.assertOwner(connection);
+          return (
+            this.integrationsReady &&
+            owner.binding.adapterId === id &&
+            this.store.history(owner.key, 0, 1, true, true).messages[0]?.envelope.id === head
+          );
+        } catch {
+          return false;
+        }
+      },
     );
     this.adapters = new AdapterRegistry(
       this.aionui,
@@ -3498,6 +3511,8 @@ export class NodeService extends EventEmitter {
         }
         const adapter = this.adapters.get(binding.adapterId);
         if (adapter instanceof ClaudeCodeAdapter) adapter.messageReady(binding.connectionId);
+        if (adapter instanceof OpenCodeV2Adapter)
+          this.opencodeV2.locationMessageReady(binding.adapterId);
       }
     }
     this.mcp.notify({
@@ -3716,6 +3731,16 @@ export class NodeService extends EventEmitter {
       }
       const status = adapter.status();
       if (!status.capabilities.wakeIdle) {
+        if (
+          this.integrationsReady &&
+          identity.unread &&
+          adapter instanceof OpenCodeV2Adapter &&
+          (status.state === 'error' || status.released) &&
+          adapter.profile.sessionId === binding.chatId
+        ) {
+          const head = this.store.history(identity.key, 0, 1, true, true).messages[0]?.envelope.id;
+          if (head) this.opencodeV2.requestLocation(adapter.profile, head, binding.connectionId);
+        }
         // An old Desktop binding may still point at the retired IPC endpoint.
         // Probe the same saved chat on demand, with all transfer/receipt guards.
         if (
