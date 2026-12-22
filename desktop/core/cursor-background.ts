@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import type { Binding } from '../shared/contracts.js';
 import { CursorHookAdapter } from './adapters.js';
-import { quote } from './cursor-integration.js';
+import { quote, type CursorIntegrationOptions } from './cursor-integration.js';
 import type { NodeService } from './service.js';
 
 export const cursorWatchRequest = z
@@ -32,6 +32,47 @@ export function cursorTarget(binding: Binding) {
     .digest('hex');
 }
 
+// Shell runs in the local chat. Keep the executable, hook and arguments
+// identical across hosts and limit the environment change to this task.
+export function cursorWatchCommand(
+  { platform, executable, hook, nodeFile }: Omit<CursorIntegrationOptions, 'bridge'>,
+  home: string,
+  target: string,
+) {
+  if (!/^[a-f0-9]{64}$/.test(target)) throw new Error('Invalid Cursor watch target');
+  const windows = platform === 'win32';
+  const paths = windows ? path.win32 : path.posix;
+  const arg = (value: string) => {
+    const local = home && value.startsWith(home + paths.sep);
+    const part = local ? value.slice(home.length) : value;
+    if (!windows) return (local ? '"$HOME"' : '') + quote(part, platform);
+    // PowerShell also treats typographic apostrophes as quote delimiters.
+    const literal = quote(part, platform).replace(
+      /[\u2018-\u201b]/g,
+      (c) => "' + [char]" + c.charCodeAt(0) + " + '",
+    );
+    return '(' + (local ? '$HOME + ' : '') + literal + ')';
+  };
+  const invocation = [
+    arg(executable),
+    arg(hook),
+    '--node-file',
+    arg(nodeFile),
+    '--event',
+    'watch',
+    '--target',
+    target,
+  ].join(' ');
+  if (!windows) return 'ELECTRON_RUN_AS_NODE=1 ' + invocation;
+  // Piping the GUI executable keeps PowerShell attached to its output stream.
+  return [
+    '& { $previous = $env:ELECTRON_RUN_AS_NODE; try {',
+    "$env:ELECTRON_RUN_AS_NODE = '1'; &",
+    invocation,
+    '| ForEach-Object { $_ } } finally { $env:ELECTRON_RUN_AS_NODE = $previous } }',
+  ].join(' ');
+}
+
 type Response =
   { status: 'closed' | 'restart' | 'duplicate' } | { status: 'signal'; after: number };
 type Watch = {
@@ -52,30 +93,24 @@ export class CursorBackground {
     return this.watchers.has(cursorTarget(binding));
   }
   instruction(binding: Binding) {
-    if (process.platform !== 'darwin' || !process.versions.electron || binding.client !== 'Cursor')
-      return;
+    if (!process.versions.electron || binding.client !== 'Cursor') return;
     const target = cursorTarget(binding);
     if (this.active(binding)) return;
-    const script = fileURLToPath(new URL('../integrations/cursor-hook.js', import.meta.url));
-    const nodeFile = path.join(this.service.directory, 'Integrations', 'node.json');
-    const arg = (s: string) =>
-      s.startsWith(homedir() + path.sep)
-        ? '"$HOME"/' + quote(s.slice(homedir().length + 1), 'darwin')
-        : quote(s, 'darwin');
-    const command = [
-      'ELECTRON_RUN_AS_NODE=1',
-      arg(process.execPath),
-      arg(script),
-      '--node-file',
-      arg(nodeFile),
-      '--event',
-      'watch',
-      '--target',
+    const command = cursorWatchCommand(
+      {
+        platform: process.platform,
+        executable: process.execPath,
+        hook: fileURLToPath(new URL('../integrations/cursor-hook.js', import.meta.url)),
+        nodeFile: path.join(this.service.directory, 'Integrations', 'node.json'),
+      },
+      homedir(),
       target,
-    ].join(' ');
+    );
     return {
       instruction:
-        'In local Grok Build with notify_on_output, explain that this background task keeps NCF listening until stopped. Start it once with Shell using the supplied arguments. Explain any approval prompt. Respect denial. On NCF_INBOX_PENDING alone, end the turn.',
+        'In local Grok Build with notify_on_output, explain that this background task keeps NCF listening until stopped. Start it once with Shell using the supplied arguments.' +
+        (process.platform === 'win32' ? ' Use PowerShell.' : '') +
+        ' Explain any approval prompt. Respect denial. On NCF_INBOX_PENDING alone, end the turn.',
       command,
       block_until_ms: 0,
       notify_on_output: { pattern: '^NCF_INBOX_PENDING$', reason: 'Incoming NCF message' },

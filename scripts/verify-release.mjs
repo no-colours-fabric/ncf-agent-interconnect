@@ -326,11 +326,12 @@ try {
   assert.equal(cursorBinding.status, 'connected');
   assert.equal(cursorBinding.binding.chatId, conversationId);
   assert.equal(cursorBinding.delivery.automatic, false, 'A bound chat is not an armed reactive wait');
-  if (process.platform === 'darwin') {
+  {
     const task = cursorBinding.backgroundTask;
+    assert.ok(task, 'Packaged Cursor must return an idle wake task');
     assert.equal(task.block_until_ms, 0);
     assert.equal(task.notify_on_output.pattern, '^NCF_INBOX_PENDING$');
-    const selector = task.command.match(/ --target ([a-f0-9]{64})$/)?.[1];
+    const selector = task.command.match(/ --target ([a-f0-9]{64})(?: |$)/)?.[1];
     assert.ok(selector);
     assert.ok(!task.command.includes(cursorBinding.binding.connectionId));
     assert.ok(!task.command.includes(cursorService.settings.value.localToken));
@@ -466,7 +467,7 @@ try {
   const v2Reply = await v2Client.callTool({ name: 'agent_send', arguments: { replyRef: v2ReplyRef, text: 'Packaged v2 reply' }, _meta: { 'ai.opencode/sessionID': v2Session } }); assert.ok(!v2Reply.isError);
   const codexPackage = await verifyCodexPackage();
   console.log(JSON.stringify({ ...codexPackage, electron: process.versions.electron, node: process.versions.node, installedPlugin: true, nicknameOnlyConnect: true, explicitRecipientNode: true, fullReplyAddress: true, compactReplyReference: true, exactLocalDelivery: true, directMessageBody: true, automaticReceipt: true, coldHostStartup: true, savedChatRestoredWithoutUi: true, originalBindingPreserved: true, packagedCursorBridge: true, packagedCursorHook: true, cursorExactContext: true, cursorCorrelatedAdmission: true, cursorReceiptAfterCallbackOnly: true, cursorPersistedRestartRecovery: true, cursorRecoveryWithoutConnectOrRead: true, cursorRecoveringUntilStop: true, cursorRestoredWaitDiscoverable: true, cursorEndedWaitUnavailable: true, cursorOwnAsar: true,
-    cursorSenderAfterRestartSynthetic: true, cursorBackgroundWatch: process.platform === 'darwin',
+    cursorSenderAfterRestartSynthetic: true, cursorBackgroundWatch: true,
     cursorLiveClientTested: false, openCodeV2OwnAsar: true, openCodeV2InstalledPlugin: true, openCodeV2CommittedProjectionSynthetic: true, openCodeV2PinnedContractFixture: '2.3.0', openCodeV2LiveClientTested: false, mcpToolCount: tools.tools.length, independentOfCheckout: true, liveAgentsContacted: false, nativeUiTested: false }));
 } finally {
   guard?.kill();

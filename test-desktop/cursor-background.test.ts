@@ -1,10 +1,15 @@
-import { cursorTarget, CursorBackground } from '../desktop/core/cursor-background.js';
+import { spawnSync } from 'node:child_process';
+import {
+  cursorTarget,
+  CursorBackground,
+  cursorWatchCommand,
+} from '../desktop/core/cursor-background.js';
 import { watchCursorInbox } from '../desktop/integrations/cursor-hook.js';
 import { setTimeout as pause } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { contentHash } from '../desktop/core/delivery-attempt.js';
@@ -12,6 +17,86 @@ import { NodeService } from '../desktop/core/service.js';
 import { SettingsFile } from '../desktop/core/settings.js';
 import { cursorRetryExhausted, cursorRetryPending } from '../desktop/shared/contracts.js';
 import { until } from './aionui-fixture.js';
+
+const target = '0123456789abcdef'.repeat(4);
+
+for (const platform of ['darwin', 'linux', 'win32'] as const) {
+  test('Cursor wake command for ' + platform + ' targets the same packaged hook', () => {
+    const win = platform === 'win32';
+    const home = win ? 'C:\\Users\\Example' : '/home/example';
+    const join = (win ? path.win32 : path.posix).join;
+    const executable = join(home, "NCF's app", win ? 'NCF.exe' : 'NCF');
+    const hook = join(home, 'app.asar', 'cursor-hook.js');
+    const nodeFile = join(home, 'Тест & $name', 'node.json');
+    const options = { platform, executable, hook, nodeFile };
+    const command = cursorWatchCommand(options, home, target);
+    assert.ok(!command.includes(home));
+    assert.ok(command.includes('cursor-hook.js'));
+    assert.ok(command.includes('Тест & $name'));
+    assert.ok(command.includes('--event watch --target ' + target));
+    assert.equal(command.includes('$env:ELECTRON_RUN_AS_NODE'), win);
+    assert.equal(command.startsWith('ELECTRON_RUN_AS_NODE=1 '), !win);
+    if (win) {
+      assert.ok(command.includes("NCF''s app"));
+      assert.match(command, /finally .*\$env:ELECTRON_RUN_AS_NODE = \$previous/);
+    }
+    assert.throws(() => cursorWatchCommand(options, home, target + '; invalid'));
+  });
+}
+
+test('native Shell delivers the exact Cursor watch arguments and restores its environment', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ncf shell-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const hook = path.join(root, "O'Brien’s $agent & (test).cjs");
+  const nodeFile = path.join(root, "Данные O'Brien & $agent", 'node.json');
+  await writeFile(
+    hook,
+    'console.log(JSON.stringify([process.env.ELECTRON_RUN_AS_NODE, ...process.argv.slice(2)]))',
+  );
+  const command = cursorWatchCommand(
+    {
+      platform: process.platform,
+      executable: process.execPath,
+      hook,
+      nodeFile,
+    },
+    os.homedir(),
+    target,
+  );
+  const win = process.platform === 'win32';
+  const check = win ? '; Write-Output $env:ELECTRON_RUN_AS_NODE' : '; echo "$ELECTRON_RUN_AS_NODE"';
+  const result = spawnSync(
+    win ? 'powershell.exe' : '/bin/sh',
+    win
+      ? [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); ' + command + check,
+        ]
+      : ['-c', command + check],
+    {
+      cwd: root,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: 'previous' },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 10000,
+    },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const [line, previous] = result.stdout.trim().split(/\r?\n/);
+  assert.deepEqual(JSON.parse(line!), [
+    '1',
+    '--node-file',
+    nodeFile,
+    '--event',
+    'watch',
+    '--target',
+    target,
+  ]);
+  assert.equal(previous, 'previous');
+});
 
 const text = 'One task ё / Ω\nSecond line';
 async function fixture(t: test.TestContext) {

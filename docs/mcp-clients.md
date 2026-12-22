@@ -16,6 +16,8 @@ Restart Cursor once after the first Connect or Apply. Open the intended chat and
 
 After a restart, send one ordinary message in the same previously connected Cursor chat and let that turn finish. Keep that chat open while you work. Queued messages can then resume. See [AionUi with Cursor Agent setup](aionui-setup.md) if you also use Cursor Agent in AionUi. Earlier platform checks and their limits are recorded in the [changelog](../CHANGELOG.md).
 
+In local Grok Build chats with Shell output notifications, connecting an agent can start a background task that wakes the chat for incoming messages. Review the request if Grok Build asks for approval. After quitting Grok Build, reopen the same chat and ask the agent to reconnect under its existing name to restart the task.
+
 ## OpenCode and its frontends
 
 At startup, NCF Agent Interconnect offers setup for the detected OpenCode major version. If it cannot determine the version, choose v1 or v2. You can also open **Applications → OpenCode** and choose the setup for the version you use. If the v1 setup is hidden, turn on the **OpenCode v1** switch. If automatic setup is unavailable, choose **Manual setup** and select the configuration file your OpenCode installation loads.

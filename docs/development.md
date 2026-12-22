@@ -7,6 +7,20 @@ This is the entry point for engineers working on the application. The primary
 covers installation, client configuration and optional pairing from the owner's
 point of view. Product operation does not require the source workflow below.
 
+## Platform parity
+
+Deliver the same user-visible capabilities on macOS, Windows and Linux. Keep
+decisions about who receives a feature in shared code. Isolate differences in
+shell syntax, paths, permissions and native APIs in the platform implementation.
+Use the actual client capability when deciding whether an action is available.
+A successful build on one system does not establish support on another.
+
+For each change, check the equivalent workflow on every supported system.
+Cover platform branches in shared tests and exercise the same behavior in each
+native package verifier. A missing host capability must be documented with the
+observed limitation and test evidence. Never silently skip a platform or count
+an untested workflow as a pass.
+
 ## Engineering documentation map
 
 | Area                           | References                                                                                                                                   |
