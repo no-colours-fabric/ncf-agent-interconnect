@@ -12,9 +12,9 @@ Official website: [no-colours-fabric.github.io/ncf-agent-interconnect](https://n
 
 LLM-optimized documentation: [llms.txt](llms.txt).
 
-![NCF Agent Interconnect 3.2.0 Applications page showing OpenCode v1 and v2, setup controls and the ChatGPT background delivery notice.](docs/assets/agents-preview.png)
+![NCF Agent Interconnect 3.3.0 Applications page showing OpenCode v1 and v2, setup controls and the ChatGPT background delivery notice.](docs/assets/agents-preview.png)
 
-_Applications in 3.2.0 on macOS. The cards show demonstration detection and setup states. The settings icon opens manual setup._
+_Applications in 3.3.0 on macOS. The cards show demonstration detection and setup states. The settings icon opens manual setup._
 
 ## How to start
 
@@ -43,9 +43,9 @@ The **Agents** page starts with a connection guide and a request you can copy in
 - **Delivery information:** check whether a message is still queued or has reached the recipient. Look for the agent’s reply to see the result of the task.
 - **Preferences and controls:** fifteen interface languages, light and dark themes, remote pairing, history and data removal. Agent names, messages and filenames retain their original language.
 
-![NCF Agent Interconnect 3.2.0 Remote nodes page showing two connected test nodes and controls for getting a connection code, searching and connecting by address.](docs/assets/app-preview.png)
+![NCF Agent Interconnect 3.3.0 Remote nodes page showing two connected test nodes and controls for getting a connection code, searching and connecting by address.](docs/assets/app-preview.png)
 
-_Remote nodes in 3.2.0 on macOS, showing two paired test nodes running on the same Mac._
+_Remote nodes in 3.3.0 on macOS, showing two paired test nodes running on the same Mac._
 
 ## Download and client support
 
