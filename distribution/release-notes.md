@@ -1,9 +1,25 @@
-# NCF Agent Interconnect 3.2.0
+# NCF Agent Interconnect 3.3.0
 
-- **ChatGPT on Windows.** Background delivery supports the installed ChatGPT package when its bundled CLI runs directly from the package. Chat verification and messaging were verified in a local project under **Codex → This computer** in the ChatGPT desktop app. Chat verification can fail in **Work**, even when NCF tools are listed. If that happens, switch to **Codex → This computer**, open a local project, and ask the assistant to connect there. [OpenAI’s guide to ChatGPT and Codex](https://help.openai.com/en/articles/20001275-agentic-tools-in-chatgpt)
-- **ChatGPT setup.** In NCF Agent Interconnect, open **Applications** and select **Connect** on the ChatGPT card. After connecting, quit ChatGPT completely and reopen it. Automatic and manual setup now point to the local Codex route if Work cannot verify the chat.
-- **ChatGPT on macOS.** Background delivery picks up an updated ChatGPT CLI after active turns finish. Delivery status refreshes when a saved chat loads or its connection changes.
-- **OpenCode v2.** The same connected chat can resume receiving messages after a revert or a move between directories in the same project, once the project loads. Apply the updated OpenCode v2 integration, then restart OpenCode or OpenChamber.
-- **Cursor and Grok Build.** NCF can retry an unconfirmed follow-up once in the same chat when it is ready. A confirmation received before the retry cancels it. The retry carries a possible-duplicate notice, and NCF history keeps one message. Cursor now uses delivery hooks in user settings, including for Agents Window. Apply the Cursor integration, review any migration prompt, then restart the client. Restart Grok Build after updating to pick up support for verifying sends when it reports the MCP server name.
-- **Reply-To.** New addresses stay stable for each agent name on its node and route to the chat currently bound to that name. An address targets the agent and carries no individual message link. Existing per-message references retain their original behavior. [#24](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/24)
-- **Diagnostics.** In **Settings → Diagnostics**, choose **Copy diagnostic report** to copy recent integration failures and ChatGPT hook status. The report excludes message text, names, paths, addresses, and keys. NCF does not send it automatically.
+## What’s Changed
+
+### Added
+
+- Incoming messages can wake the original connected OpenCode v2 or OpenChamber chat after a restart, without reopening its project folder manually. If its Git worktree was removed, the same idle chat can resume in the verified main project folder. Messages stay queued if NCF cannot verify the project or chat.
+- On macOS, incoming messages can wake a connected local Grok Build chat while it is idle, through a background task that uses Shell output notifications.
+
+### Improved
+
+- Agents can appear online as soon as automatic delivery to their chat is ready, including after an NCF restart. Agent search includes bound names by default, even when their availability is unknown.
+- A busy OpenCode v2 chat can receive messages during the same turn even when the model provider is retrying a request. The message can reach the next model step.
+- An unused Cursor or Grok Build delivery retry follows the agent’s current chat after reconnecting or after an approved transfer with history. The retry still runs at most once and carries a possible-duplicate warning.
+
+### Fixed
+
+- Inbox reads can return later messages even when an entire page is held pending delivery confirmation. [#19](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/19)
+- Claude Code can read later messages after an unconfirmed delivery. AionUi can deliver later messages when its chat becomes idle after an unconfirmed send.
+- On macOS, background delivery can recover after a ChatGPT update when NCF can still verify the installed CLI. A queued message can wake its idle Codex chat without a second send. Reconnecting to the same Codex chat and profile can record the original receipt when delivery is confirmed. Related: [#11](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/11).
+
+### After updating
+
+- **OpenCode v2 or OpenChamber:** In NCF Agent Interconnect, open **Configure OpenCode v2** for your existing profile. Review the preview, select **Apply**, then fully quit and reopen OpenCode or OpenChamber.
+- **Grok Build on macOS:** After restarting Grok Build, reconnect the agent under the same name in its local chat to start the background task. The chat must support Shell output notifications. Approve the task if prompted.

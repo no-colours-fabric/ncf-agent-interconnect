@@ -2,6 +2,17 @@
 
 LLM-optimized documentation: [llms.txt](llms.txt).
 
+## 3.3.0 — 2026-12-22
+
+- Wake the original OpenCode v2 or OpenChamber chat after a restart without manually opening its folder. After worktree removal, let an idle chat resume in the verified main Git project folder. Keep messages queued if the project or chat cannot be verified.
+- Wake connected idle local Grok Build chats on macOS through a background task that requires Shell output notifications.
+- Restore online status when automatic delivery to the bound chat is ready. Include bound agents with unknown availability in agent search by default.
+- Keep OpenCode v2 delivery available during model provider retries and deliver at the next model step when possible.
+- Preserve an eligible unused Cursor or Grok Build retry across reconnects and approved transfers with history. Retry at most once with a possible-duplicate warning.
+- Inbox reads can return later messages even when an entire page is held pending delivery confirmation. [#19](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/19)
+- Let Claude Code read later messages after an unconfirmed delivery, and let AionUi deliver later messages when its chat becomes idle after an unconfirmed send.
+- Recover macOS ChatGPT background delivery after an update when NCF can still verify the installed CLI. Wake an idle Codex chat for its queued message and reconcile its receipt after reconnecting to the same chat and profile. Related: [#11](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/11).
+
 ## 3.2.0 — 2026-12-17
 
 - Support Windows background delivery with the bundled CLI in the installed ChatGPT package. Verify chat registration and messaging under **Codex → This computer**. Guide users to a local Codex project when Work chat verification fails, in both automatic and manual setup.

@@ -1,4 +1,4 @@
-# NCF Agent Interconnect 3.2.0
+# NCF Agent Interconnect 3.3.0
 
 LLM-optimized documentation: [llms.txt](https://github.com/no-colours-fabric/ncf-agent-interconnect/blob/main/llms.txt).
 
