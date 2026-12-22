@@ -134,6 +134,9 @@ test('do not substitute a remote workspace, ambiguous repository or redirected p
 });
 
 import { until } from './aionui-fixture.js';
+import { agentRows } from '../desktop/renderer/agents-table-model.js';
+import { applicationStatus } from '../desktop/renderer/application-status.js';
+import { registeredOpenCodeV2 } from '../desktop/renderer/i18n/opencode-runtime.js';
 import { openCodeV2ProductFixture } from './fixtures/opencode-v2-host.js';
 
 test('a late plugin gets a content-free notification, never a receipt or a move after disconnect', async (t) => {
@@ -179,13 +182,26 @@ test('a late plugin gets a content-free notification, never a receipt or a move 
       assert.equal(value.sessionID, chat);
       return value.ticket as string;
     };
+    const entry = () =>
+      f.service
+        .agentDirectories()
+        .find((d) => d.local)!
+        .agents.find((a) => a.nickname === 'Receiver')!;
     const ticket = await next();
+    assert.equal(entry().delivery, 'automatic');
     assert.equal((await post('wake-check', ticket)).status, 204);
     assert.equal((await post('wake-result', ticket)).status, 204);
+    assert.equal(entry().availability, 'unknown');
+    assert.equal(entry().delivery, 'unknown');
     assert.equal((await post('wake-check', ticket)).status, 409);
     await send();
     const other = await next();
     assert.notEqual(other, ticket);
+    assert.equal(entry().availability, 'unknown');
+    assert.equal(
+      f.service.snapshot().adapters.find((a) => a.id === binding.adapterId)?.capabilities.wakeIdle,
+      false,
+    );
     assert.equal(f.service.store.get(sent.id, 'in')?.state, 'ready');
     f.service.disconnect(binding.connectionId);
     assert.equal((await post('wake-check', other)).status, 409);
@@ -193,4 +209,92 @@ test('a late plugin gets a content-free notification, never a receipt or a move 
   } finally {
     await reader.cancel();
   }
+});
+
+test('OpenCode presence follows the sole authenticated wake stream without a ping or a live location', async (t) => {
+  const f = await openCodeV2ProductFixture(t, { timeoutMs: 10000 });
+  const chat = f.host.addSession('ses_sleeping');
+  await f.call(chat, 'agent_connect', { nickname: 'Sleeping' });
+  const binding = f.service.store.bindingForNickname('Sleeping')!;
+  const raw = () => f.service.adapters.get(binding.adapterId).status();
+  await until(() => raw().state === 'ready');
+  const snapshot = () => f.service.snapshot({ lanDiscovery: true });
+  const check = (live: boolean) => {
+    const s = snapshot();
+    const entry = s.directories
+      .find((d) => d.local)!
+      .agents.find((a) => a.nickname === 'Sleeping')!;
+    assert.equal(entry.availability, live ? 'online' : 'unknown');
+    assert.equal(entry.delivery, live ? 'automatic' : 'unknown');
+    assert.equal(agentRows(s).find((a) => a.nickname === 'Sleeping')!.online, live);
+    assert.equal(applicationStatus('opencode-v2', s).summary, live ? 'connected' : 'notConfirmed');
+    const ad = s.adapters.find((a) => a.id === binding.adapterId)!;
+    assert.equal(ad.capabilities.wakeIdle, live);
+    assert.equal(ad.state, live ? 'ready' : 'error');
+    assert.equal(ad.error === null, live);
+    assert.equal(registeredOpenCodeV2(s), live);
+  };
+  check(true);
+  const { nodeUrl, nodeId, targetId, generation, credential } = f.provision;
+  const open = (secret = credential) =>
+    fetch(nodeUrl + '/integrations/opencode-v2/register', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
+      body: JSON.stringify({ nodeId, targetId, generation, kind: 'wake-stream' }),
+      signal: AbortSignal.timeout(15000),
+    });
+  const denied = await open('0'.repeat(64));
+  assert.equal(denied.status, 401);
+  await denied.body?.cancel();
+  const first = await open();
+  assert.equal(first.status, 200);
+  try {
+    await f.handle.dispose();
+    await until(() => raw().state === 'error');
+    check(true);
+    const profile = f.service.settings.value.adapters.find((p) => p.id === binding.adapterId)!;
+    assert.equal(
+      f.service.opencodeV2.canWakeLocation(
+        { ...profile, setupTargetId: 'foreign' },
+        binding.connectionId,
+      ),
+      false,
+    );
+    assert.equal(
+      f.service.opencodeV2.canWakeLocation({ ...profile, released: true }, binding.connectionId),
+      false,
+    );
+    assert.equal(
+      f.service.opencodeV2.canWakeLocation(
+        { ...profile, openCodeV2ChatFingerprint: undefined },
+        binding.connectionId,
+      ),
+      false,
+    );
+    // Public snapshots must not turn a wake route into an armed delivery target.
+    assert.equal(raw().capabilities.wakeIdle, false);
+    assert.equal(
+      snapshot().adapters.find((a) => a.id === binding.adapterId)!.capabilities.receiveActive,
+      false,
+    );
+    const second = await open();
+    try {
+      assert.equal(second.status, 200);
+      check(false);
+    } finally {
+      await second.body?.cancel();
+    }
+    await until(() => registeredOpenCodeV2(snapshot()));
+    check(true);
+    assert.equal(f.host.prompts.length, 0);
+    assert.equal(
+      f.service.store.bindingForNickname('Sleeping')!.connectionId,
+      binding.connectionId,
+    );
+  } finally {
+    await first.body?.cancel();
+  }
+  await until(() => !registeredOpenCodeV2(snapshot()));
+  check(false);
+  assert.equal(f.host.prompts.length, 0);
 });

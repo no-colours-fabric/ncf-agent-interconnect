@@ -125,6 +125,7 @@ export class OpenCodeV2Bridges {
       generation: string;
       previousGeneration?: string;
       requests: Map<string, { ticket: string; head: string; connection: string }>;
+      failed: Map<string, string>;
     }
   >();
   async locationStream(raw: unknown, credential: string, response: ServerResponse): Promise<void> {
@@ -160,6 +161,8 @@ export class OpenCodeV2Bridges {
           }
           request.ticket = '';
           const directory = input.directory;
+          if (!directory) stream.failed.set(id, request.connection);
+          this.changed?.();
           if (directory)
             for (const bridge of this.bridges.values()) {
               if (
@@ -184,9 +187,11 @@ export class OpenCodeV2Bridges {
       generation: input.generation,
       previousGeneration: target.previousAssetGeneration,
       requests: new Map(),
+      failed: new Map(),
     });
     response.once('close', () => {
-      this.wakeStreams.delete(response);
+      if (!this.wakeStreams.delete(response)) return;
+      this.changed?.();
       this.wakePending?.();
     });
     response.writeHead(200, {
@@ -194,6 +199,7 @@ export class OpenCodeV2Bridges {
       'cache-control': 'no-store',
     });
     response.write('\n');
+    this.changed?.();
     this.wakePending?.();
   }
   // A later arrival can retry a failed location lookup without polling
@@ -208,11 +214,31 @@ export class OpenCodeV2Bridges {
       ([r, s]) => !r.destroyed && !r.writableEnded && s.targetId === targetId,
     );
   }
-  requestLocation(profile: AdapterProfile, head: string, connection: string): void {
-    if (!profile.workspace || !profile.sessionId || !profile.openCodeV2ChatFingerprint) return;
+  private locationRoute(profile: AdapterProfile) {
+    if (
+      !this.node().ready ||
+      !profile.setupTargetId ||
+      !profile.workspace ||
+      !profile.sessionId ||
+      !profile.openCodeV2ChatFingerprint
+    )
+      return;
     const streams = this.activeStreams(profile.setupTargetId);
-    if (streams.length !== 1) return;
-    const [response, stream] = streams[0];
+    return streams.length === 1 ? streams[0] : undefined;
+  }
+  canWakeLocation(profile: AdapterProfile, connection: string): boolean {
+    const route = this.locationRoute(profile);
+    if (!route || profile.released) return false;
+    return route[1].failed.get(profile.id) !== connection;
+  }
+  // A retry is not evidence of recovery. Only the exact receiver can clear a failure.
+  locationReady(id: string): void {
+    for (const stream of this.wakeStreams.values()) stream.failed.delete(id);
+  }
+  requestLocation(profile: AdapterProfile, head: string, connection: string): void {
+    const route = this.locationRoute(profile);
+    if (!route) return;
+    const [response, stream] = route;
     const existing = stream.requests.get(profile.id);
     if (existing?.head === head && existing.connection === connection) return;
     const ticket = randomUUID();
@@ -231,8 +257,14 @@ export class OpenCodeV2Bridges {
   start(): void {
     this.unobserve?.();
     this.unobserve = this.auth.observe((id) => {
-      for (const [response, stream] of this.wakeStreams) if (stream.targetId === id) response.end();
-      if (this.unsupported.delete(id)) this.changed?.();
+      let changed = this.unsupported.delete(id);
+      for (const [response, stream] of this.wakeStreams) {
+        if (stream.targetId !== id) continue;
+        this.wakeStreams.delete(response);
+        response.end();
+        changed = true;
+      }
+      if (changed) this.changed?.();
       this.legacyBlocked.delete(id);
       for (const bridge of this.bridges.values())
         if (bridge.scope.targetId === id) this.retire(bridge);
@@ -323,6 +355,20 @@ export class OpenCodeV2Bridges {
         state: 'registered',
         version: bridge.registration.appVersion,
       });
+    }
+    return entries;
+  }
+  // The server can keep its registered plugin alive after evicting every directory.
+  reportedRuntime(): OpenCodeV2Runtime[] {
+    const entries = this.runtime();
+    if (this.node().ready) {
+      for (const { targetId, generation } of this.wakeStreams.values()) {
+        if (
+          !entries.some((e) => e.targetId === targetId && e.generation === generation) &&
+          this.activeStreams(targetId).length === 1
+        )
+          entries.push({ targetId, generation, state: 'registered' });
+      }
     }
     return entries;
   }
@@ -882,6 +928,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
     }
     if (event.kind === 'ready') {
       this.arm = event;
+      this.bridges.locationReady(this.profile.id);
       this.state.state = 'ready';
       this.state.error = null;
       this.state.capabilities.wakeIdle = true;

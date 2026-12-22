@@ -331,7 +331,10 @@ export class NodeService extends EventEmitter {
         this.jobs.add(save);
         void save.finally(() => this.jobs.delete(save));
       },
-      () => this.emit('change'),
+      () => {
+        this.refreshPresence();
+        this.emit('change');
+      },
       (scope, workspace, admissionId, adapterId) => {
         const job = this.restoreOpenCodeV2Receivers(scope, workspace, admissionId, adapterId);
         this.jobs.add(job);
@@ -764,6 +767,7 @@ export class NodeService extends EventEmitter {
     this.emit('change');
   }
   snapshot(options: { lanDiscovery?: boolean } = {}): Snapshot {
+    const agents = this.store.list();
     const endpoints = this.network?.endpoints ?? [];
     const preferred =
       endpoints.find(
@@ -775,7 +779,7 @@ export class NodeService extends EventEmitter {
     const peerUrls = endpoints.map(({ address, port }) => `wss://${address}:${port}/peer`);
     return {
       running: this.running,
-      ...(options.lanDiscovery ? { openCodeV2Runtime: this.opencodeV2.runtime() } : {}),
+      ...(options.lanDiscovery ? { openCodeV2Runtime: this.opencodeV2.reportedRuntime() } : {}),
       nodeId: this.settings.value.nodeId,
       nodeLabel: this.settings.value.nodeLabel,
       mcpUrl: `http://127.0.0.1:${this.settings.value.mcpPort}/mcp`,
@@ -803,7 +807,7 @@ export class NodeService extends EventEmitter {
         connected: this.running && !!this.network.states().find((s) => s.id === p.id)?.connected,
         error: this.network?.states().find((s) => s.id === p.id)?.error ?? null,
       })),
-      agents: this.store.list().map((agent) => {
+      agents: agents.map((agent) => {
         const kind = this.settings.value.adapters.find(
           (a) => a.id === agent.binding?.adapterId,
         )?.kind;
@@ -814,7 +818,7 @@ export class NodeService extends EventEmitter {
         };
       }),
       directories: this.agentDirectories(),
-      adapters: this.adapters.states(),
+      adapters: this.reportedAdapters(agents),
       exportRoots: this.settings.value.exportRoots,
       attachmentLimitMiB: this.settings.attachmentLimitMiB,
       errors: [...this.errors],
@@ -939,12 +943,37 @@ export class NodeService extends EventEmitter {
     this.emit('change');
     return { disconnected: true };
   }
+  // Report the ability to wake a saved chat separately from its live delivery arm.
+  // The dispatcher still needs the raw state to open the location before sending.
+  private reportedAdapters(agents: readonly { binding: Binding | null }[]) {
+    const states = this.adapters.states();
+    if (!this.integrationsReady) return states;
+    const owners = new Map(agents.map(({ binding }) => [binding?.adapterId, binding]));
+    for (const state of states) {
+      if (state.kind !== 'opencode-v2' || state.state !== 'error' || state.released) continue;
+      const owner = owners.get(state.id);
+      const adapter = this.adapters.get(state.id);
+      if (!(adapter instanceof OpenCodeV2Adapter)) continue;
+      const profile = adapter.profile;
+      if (
+        !owner ||
+        owner.chatId !== profile.sessionId ||
+        !this.opencodeV2.canWakeLocation(profile, owner.connectionId)
+      )
+        continue;
+      state.state = 'ready';
+      state.error = null;
+      state.capabilities.wakeIdle = true;
+    }
+    return states;
+  }
   private refreshPresence(): void {
     if (!this.store || !this.network) return;
-    const adapters = new Map(this.adapters.states().map((state) => [state.id, state]));
+    const mailboxes = this.store.boundMailboxes();
+    const adapters = new Map(this.reportedAdapters(mailboxes).map((state) => [state.id, state]));
     const profiles = new Map(this.settings.value.adapters.map((profile) => [profile.id, profile]));
     const changed = this.presence.update(
-      this.store.boundMailboxes().map((agent) => {
+      mailboxes.map((agent) => {
         const adapter = adapters.get(agent.binding.adapterId);
         const application = agentApplicationSchema.safeParse(adapter?.kind).data;
         const profile = profiles.get(agent.binding.adapterId);
@@ -961,8 +990,14 @@ export class NodeService extends EventEmitter {
           !profile.released &&
           chatId === agent.binding.chatId &&
           (!cursor || (cursor instanceof CursorHookAdapter && cursor.hasActiveWait()));
+        // A closed OpenCode location invalidates its exact MCP route immediately,
+        // even when the last transport ping has not expired yet.
+        const usableSession =
+          adapter?.kind !== 'opencode-v2' ||
+          (!adapter.released && !profile?.released && adapter.state !== 'error');
         const online =
-          this.running && (automatic || this.presence.isOnline(agent.binding.connectionId));
+          this.running &&
+          (automatic || (usableSession && this.presence.isOnline(agent.binding.connectionId)));
         return {
           nickname: agent.nickname,
           ...(application ? { application } : {}),
