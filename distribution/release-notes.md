@@ -5,7 +5,7 @@
 ### Added
 
 - Incoming messages can wake the original connected OpenCode v2 or OpenChamber chat after a restart, without reopening its project folder manually. If its Git worktree was removed, the same idle chat can resume in the verified main project folder. Messages stay queued if NCF cannot verify the project or chat.
-- On macOS, incoming messages can wake a connected local Grok Build chat while it is idle, through a background task that uses Shell output notifications.
+- On macOS, Windows and Linux, incoming messages can wake a connected idle local Grok Build chat through a background task that requires Shell output notifications. On Windows, the task uses PowerShell.
 
 ### Improved
 
@@ -22,4 +22,4 @@
 ### After updating
 
 - **OpenCode v2 or OpenChamber:** In NCF Agent Interconnect, open **Configure OpenCode v2** for your existing profile. Review the preview, select **Apply**, then fully quit and reopen OpenCode or OpenChamber.
-- **Grok Build on macOS:** After restarting Grok Build, reconnect the agent under the same name in its local chat to start the background task. The chat must support Shell output notifications. Approve the task if prompted.
+- **Grok Build:** After restarting Grok Build, reconnect the agent under the same name in the same local chat to start the background task again. The chat must support Shell output notifications. On Windows, use PowerShell. Approve the task if prompted.

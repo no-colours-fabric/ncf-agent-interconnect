@@ -5,7 +5,7 @@ LLM-optimized documentation: [llms.txt](llms.txt).
 ## 3.3.0 — 2026-12-22
 
 - Wake the original OpenCode v2 or OpenChamber chat after a restart without manually opening its folder. After worktree removal, let an idle chat resume in the verified main Git project folder. Keep messages queued if the project or chat cannot be verified.
-- Wake connected idle local Grok Build chats on macOS through a background task that requires Shell output notifications.
+- Wake connected idle local Grok Build chats on macOS, Windows and Linux through a background task that requires Shell output notifications. On Windows, the task uses PowerShell. After a Grok Build restart, reconnect the agent in the same chat under its existing name.
 - Restore online status when automatic delivery to the bound chat is ready. Include bound agents with unknown availability in agent search by default.
 - Keep OpenCode v2 delivery available during model provider retries and deliver at the next model step when possible.
 - Preserve an eligible unused Cursor or Grok Build retry across reconnects and approved transfers with history. Retry at most once with a possible-duplicate warning.
