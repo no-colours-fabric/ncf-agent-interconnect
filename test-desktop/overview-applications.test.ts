@@ -392,3 +392,47 @@ test('v2 live plugin is visible independently of bindings, v1 and installation d
     }
   }
 });
+
+test('Overview keeps an OpenChamber profile visible before registration even when its settings require review', () => {
+  const setup = setupFixture(detected('opencode'));
+  const target = {
+    major: 2,
+    installationId: null,
+    installationPath: null,
+    profilePath: '/fixture/v2',
+    configurationPath: '/fixture/v2/opencode.json',
+  } as const;
+  for (const state of ['needs-update', 'configured'] as const) {
+    const states = {
+      ...setup.states,
+      'opencode-v2': {
+        ...setup.states['opencode-v2'],
+        availability: 'available' as const,
+        checking: false,
+        target,
+        status: {
+          target,
+          client: 'opencode-v2' as const,
+          state,
+          remembered: true,
+          targetId: 'v2',
+          generation: 'current',
+          files: [],
+          setupAvailability: { state: 'available' as const },
+        },
+      },
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(OverviewApplications, {
+        ...setup,
+        states,
+        snapshot: { agents: [], adapters: [], openCodeV2Runtime: [] },
+      }),
+    );
+    assert.match(html, /overview-application-opencode-v2"/);
+    assert.match(html, /overview-application-opencode"/);
+    assert.match(html, /Waiting for plugin registration/);
+    assert.doesNotMatch(html, /data-connected="true"/);
+    assert.equal(html.includes('Connect — OpenCode v2'), state === 'needs-update');
+  }
+});

@@ -340,6 +340,10 @@ export class OpenCodeV2Auth {
     return path.join(this.root, z.uuid().parse(row.targetId), z.uuid().parse(row.generation));
   }
   /** Nonsecret selection only; this is not authentication or runtime readiness. */
+  async rememberedTargets(): Promise<OpenCodeV2SetupTarget[]> {
+    const { value } = await this.registry();
+    return value.targets.map(({ selected }) => structuredClone(selected));
+  }
   async remembered(configurationPath: string): Promise<OpenCodeV2SetupTarget | undefined> {
     const { value } = await this.registry();
     const row = value.targets.find(

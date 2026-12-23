@@ -15,6 +15,7 @@ const outcomes = new Set(
   ),
 );
 const clientEvents = [
+  /^setup\.upgrade\.(?:codex|opencode|opencode-v2|cursor|aionui|claude|marker)\.(?:failed|conflict)$/,
   /^opencode-v2\.refresh\.(?:failed|skipped)$/,
   /^cursor\.(?:before|after)\.(?:server|command|remote|output|marker|witness|arguments|bridge-missing|pending-missing|key|descriptor|response|http-[1-5]\d\d|timeout|refused|reset|failed|prepared|accepted|rejected)$/,
   /^codex\.(?:profile|desktop_owner|app_server|chat|queue|history|transcript|turn)\.(?:missing|ambiguous|different|ephemeral|unavailable|failed)$/,

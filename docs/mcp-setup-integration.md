@@ -80,10 +80,14 @@ a user-operated setup dialog and Apply instead of manual-only configuration.
   in `mcp-setup-paths.json` inside `stateDirectory`. No credentials, configuration
   contents or technical plan are persisted there. A failed operation never changes
   the remembered path. A path-saving failure is reported separately after success.
-- Creating the main handler checks all four setup clients once, read-only, at startup.
-  The visible tab checks again on mount and after Apply. There is no polling,
-  automatic repair or configuration write on startup. The status is Settings are
-  present, Not configured, Settings need updating or Could not check settings.
+- After an installation change, the desktop app upgrades matching saved settings
+  for Cursor / Grok Build, Cursor Agent in AionUi, Claude Code, ChatGPT and both
+  OpenCode versions. This runs after asset publication and before setup checks.
+  A discovered location alone never authorizes changes. The upgrade preserves
+  the selected configuration, skips conflicting replacements and uses the same
+  guarded file transaction as Apply. Each OpenCode v2 target retains its identity.
+- Creating the main handler checks the clients once, read-only. The visible tab
+  checks again on mount and after Apply. Status checks never change settings.
 - The open-file icon calls `mcpSetupOpen` with a client identifier only. Main
   resolves that client's saved path (or known default) and uses the supplied
   `openPath`, which must delegate to `shell.openPath`. It accepts no arbitrary

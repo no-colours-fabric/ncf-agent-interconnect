@@ -6,11 +6,12 @@ import { atomicJson } from '../core/settings.js';
 
 type ArchiveStat = (filename: string, options: { bigint: true }) => Promise<BigIntStats>;
 
-/** Remember the installation only after its notice has been dismissed. */
+/** Settings migration and notice dismissal track the same installation independently. */
 export async function pendingInstallationRestartNotice(
   userData: string,
   archive: string,
   statArchive: ArchiveStat = stat,
+  purpose: 'restart-notice' | 'client-upgrade' = 'restart-notice',
 ): Promise<(() => Promise<void>) | null> {
   const info = await statArchive(archive, { bigint: true });
   if (!info.isFile()) return null;
@@ -22,7 +23,7 @@ export async function pendingInstallationRestartNotice(
         .join('\0'),
     )
     .digest('hex');
-  const marker = path.join(userData, 'installation-restart-notice.json');
+  const marker = path.join(userData, 'installation-' + purpose + '.json');
   const stored = await readFile(marker, 'utf8').catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return null;
     throw error;

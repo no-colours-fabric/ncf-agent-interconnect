@@ -6,10 +6,9 @@ export type McpSetupApplication = McpSetupClient;
 export type McpSetupFormat = 'jsonc' | 'toml';
 
 /** Routine NCF tools; clearing history requires separate owner authorization. */
-export const openCodeAllowedTools = [
+const connectionTools = [
   'agent_connect',
   'agent_read',
-  'agent_compact',
   'agent_send',
   'agent_history',
   'agents_list',
@@ -19,6 +18,9 @@ export const openCodeAllowedTools = [
   'node_status',
   'agent_disconnect',
 ].map((tool) => 'ncf_agent_interconnect_' + tool);
+// Explicit restrictions on optional actions must not disable basic messaging.
+export const openCodeOptionalGrants = ['ncf_agent_interconnect_agent_compact'];
+export const openCodeAllowedTools = [...connectionTools, ...openCodeOptionalGrants];
 
 export interface McpSetupTarget {
   id: string;

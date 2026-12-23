@@ -211,6 +211,7 @@ test('explicit owner config-drift repair creates a new generation without startu
   await writeFile(target.configurationPath, source);
   const drift = await setup.v2Status(target);
   assert.equal(drift.state, 'unavailable');
+  assert.equal(drift.remembered, true);
   assert.equal(drift.setupAvailability.state, 'available');
   assert.equal(await readFile(target.configurationPath, 'utf8'), source);
   const repair = await setup.v2Preview('window', target);
@@ -383,4 +384,45 @@ test('selected managed config changed after write cannot become the activated ve
   await assert.rejects(lstat(path.join(state, 'Integrations', 'opencode-v2', 'targets.json')), {
     code: 'ENOENT',
   });
+});
+
+test('upgrade all verified v2 profiles, preserving selection, credentials, policies and unrelated settings', async (t) => {
+  const { root, state, target, setup } = await fixture(t);
+  const tool = 'ncf_agent_interconnect_agent_compact';
+  const targets = [
+    target,
+    ...['second', 'blocked', 'changed', 'last'].map((name) => ({
+      ...target,
+      configurationPath: path.join(root, name + '.json'),
+    })),
+  ];
+  const expected = [];
+  for (const [i, selection] of targets.entries()) {
+    const plan = await setup.v2Preview('window', selection);
+    assert.equal((await setup.v2Apply('window', plan.planId, selection, false)).status, 'applied');
+    const raw = await readFile(selection.configurationPath, 'utf8');
+    const config = JSON.parse(raw.slice(raw.indexOf('{')));
+    config.permissions = config.permissions.filter((p: { action: string }) => p.action !== tool);
+    if (i === 2) config.permissions.push({ action: tool, effect: 'deny', resource: '*' });
+    if (i === 3) config.mcp.servers.ncf_agent_interconnect.url = 'https://example.invalid';
+    await writeFile(selection.configurationPath, JSON.stringify(config));
+    if (i !== 2 && i !== 3)
+      config.permissions.push({ action: tool, resource: '*', effect: 'allow' });
+    expected.push(config);
+  }
+  const registry = path.join(state, 'Integrations', 'opencode-v2', 'targets.json');
+  const before = await readFile(registry, 'utf8');
+  const statuses: string[] = [];
+  await setup.upgradeTargets((s) => statuses.push(s));
+  assert.deepEqual(statuses, ['applied', 'applied', 'unchanged', 'conflict', 'applied']);
+  assert.equal(await readFile(registry, 'utf8'), before);
+  assert.equal(
+    await new McpSetupPaths(state, 2).get('opencode'),
+    targets.at(-1)!.configurationPath,
+  );
+  for (const [i, selection] of targets.entries()) {
+    assert.deepEqual(JSON.parse(await readFile(selection.configurationPath, 'utf8')), expected[i]);
+    if (i !== 3) assert.equal((await setup.v2Status(selection)).state, 'configured');
+  }
+  await setup.upgradeTargets((s) => assert.ok(s === 'unchanged' || s === 'conflict'));
 });

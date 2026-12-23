@@ -57,3 +57,20 @@ test('reinstalling the same package and updating the package each trigger a new 
   await acknowledgeUpdate();
   assert.equal(await check(), null);
 });
+
+test('each installation upgrades saved settings once independently of restart notice dismissal', async (t) => {
+  const { data, archive, check } = await fixture(t);
+  const upgrade = () =>
+    pendingInstallationRestartNotice(data, archive, undefined, 'client-upgrade');
+  assert.equal(await upgrade(), null);
+  await writeFile(path.join(data, 'settings.json'), '{}');
+  assert.equal(await upgrade(), null);
+  await writeFile(archive, 'installed update');
+  const complete = await upgrade();
+  assert.ok(complete);
+  await complete();
+  assert.ok(await check());
+  assert.equal(await upgrade(), null);
+  await writeFile(archive, 'another installed update');
+  assert.ok(await upgrade());
+});

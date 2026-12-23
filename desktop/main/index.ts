@@ -35,6 +35,7 @@ import {
 import { StartupLifecycle } from './startup-lifecycle.js';
 import { PairingApprovalWindow } from './pairing-approval-window.js';
 import { LanSearchLifecycle } from './lan-search-lifecycle.js';
+import { upgradeClientSettings } from '../core/mcp-setup.js';
 import { createMcpSetupHandler } from './mcp-setup-ipc.js';
 import {
   createApplicationDiscoveryHandler,
@@ -168,12 +169,22 @@ else {
       if (quitting) return;
       const data = app.getPath('userData');
       await mkdir(data, { recursive: true, mode: 0o700 });
+      let recordUpgrade: (() => Promise<void>) | null = null;
       if (app.isPackaged) {
         acknowledgeInstallationRestart = await Promise.resolve()
-          .then(() => {
+          .then(async () => {
             const originalFs = createRequire(import.meta.url)(
               'original-fs',
             ) as typeof import('node:fs');
+            recordUpgrade = await pendingInstallationRestartNotice(
+              data,
+              app.getAppPath(),
+              originalFs.promises.stat,
+              'client-upgrade',
+            ).catch((error) => {
+              nodeFailure(data, 'setup.upgrade.marker.failed', errorCode(error));
+              return null;
+            });
             return pendingInstallationRestartNotice(
               data,
               app.getAppPath(),
@@ -241,7 +252,26 @@ else {
         });
       });
       await startup.start(
-        () => (opening = service!.open()),
+        () =>
+          (opening = service!.open().then(async () => {
+            if (quitting || !recordUpgrade || !service?.running) return;
+            const node = service;
+            try {
+              await upgradeClientSettings(
+                {
+                  stateDirectory: data,
+                  instructions: (client) => node.clientInstructions(client),
+                },
+                (client, status, error) => {
+                  if (status === 'failed' || status === 'conflict')
+                    nodeFailure(data, 'setup.upgrade.' + client + '.' + status, errorCode(error));
+                },
+              );
+              await recordUpgrade();
+            } catch (error) {
+              nodeFailure(data, 'setup.upgrade.marker.failed', errorCode(error));
+            }
+          })),
         () => {
           updateTray();
           setupIpc();

@@ -105,7 +105,11 @@ export function OverviewApplications({
       showRestartNotice: client === 'codex' && discovery.snapshot?.platform === 'darwin',
     });
   const connected = connectedOverviewApplications(snapshot);
-  const openCodeV2Target = states['opencode-v2'].target;
+  const { target: openCodeV2Target, status: openCodeV2Status } = states['opencode-v2'];
+  const openCodeInstances =
+    discovery.snapshot?.applications.find(
+      (item) => item.client === 'opencode' && item.status === 'detected',
+    )?.instances ?? [];
   const detected = new Set(
     discovery.snapshot?.applications
       .filter((item) => item.status === 'detected')
@@ -113,11 +117,23 @@ export function OverviewApplications({
   );
   const visible = applications.filter(({ client }) => {
     if (connected.some((item) => item.client === client)) return true;
+    if (client === 'opencode') {
+      const status = statuses.statuses.opencode;
+      return (
+        status?.remembered ||
+        status?.openCodeV1Configuration ||
+        (detected.has(client) &&
+          (!openCodeInstances.length || openCodeInstances.some((i) => i.openCodeMajor !== 2)))
+      );
+    }
     if (client !== 'opencode-v2') return detected.has(client);
-    // The generic OpenCode installation probe does not establish the major version.
+    // OpenChamber can supply a saved v2 profile without a standalone installation.
     return (
       !!(openCodeV2Target?.installationId && openCodeV2Target.installationPath) ||
-      states['opencode-v2'].status?.state === 'configured'
+      openCodeInstances.some((i) => i.openCodeMajor === 2) ||
+      openCodeV2Status?.remembered ||
+      openCodeV2Status?.state === 'configured' ||
+      openCodeV2Status?.state === 'needs-update'
     );
   });
   if (!visible.length) return null;

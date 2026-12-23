@@ -110,7 +110,7 @@ export function openCodeRuntimeText(
   status?: OpenCodeV2SetupStatus,
   snapshot?: OpenCodeRuntimeSnapshot,
 ): string {
-  if (status?.state !== 'configured') return '';
+  if (status?.state !== 'configured' && status?.state !== 'needs-update') return '';
   const [waiting, registered, unsupported, stopped] = messages[locale];
   if (snapshot?.running === false) return stopped;
   const entries =

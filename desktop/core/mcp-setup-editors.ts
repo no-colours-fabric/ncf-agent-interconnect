@@ -10,6 +10,7 @@ import { parse as parseToml, patch as patchToml } from '@decimalturn/toml-patch'
 import { claudeToolPrefix } from '../integrations/claude-code.js';
 import {
   openCodeAllowedTools,
+  openCodeOptionalGrants,
   type McpSetupClient,
   type McpSetupFilePreview,
 } from '../shared/mcp-setup.js';
@@ -209,14 +210,28 @@ function openCodePermissionChanges(
         matchesOpenCodePermission(tool, rule.action) &&
         matchesOpenCodePermission('*', rule.resource),
     );
-    const effect = matches.at(-1)?.effect;
-    if (effect === 'ask' || effect === 'deny')
-      throw new Error(
-        `Existing OpenCode ${effect} rule applies to ${tool}. Review the selected configuration before connecting.`,
-      );
     const exact = matches.some(
       (rule) => rule.action === tool && rule.resource === '*' && rule.effect === 'allow',
     );
+    const effect = matches.at(-1)?.effect;
+    // Appending a rule for all resources must not shadow a narrower restriction.
+    const restriction =
+      effect === 'ask' || effect === 'deny'
+        ? effect
+        : !exact &&
+          rules.find(
+            (rule) =>
+              rule.resource !== '*' &&
+              matchesOpenCodePermission(tool, rule.action) &&
+              rule.effect !== 'allow',
+          )?.effect;
+    if (restriction) {
+      if (openCodeOptionalGrants.includes(tool))
+        return { scope: field + '.' + tool, action: 'unchanged' };
+      throw new Error(
+        `Existing OpenCode ${restriction} rule applies to ${tool}. Review the selected configuration before connecting.`,
+      );
+    }
     return { scope: field + '.' + tool, action: exact ? 'unchanged' : 'add' };
   });
 }
@@ -245,7 +260,11 @@ function editOpenCodeV1Permissions(content: string, root: Record<string, unknown
   const changes = openCodePermissionChanges([...legacy.values()].flat(), 'permission');
   if (isEffect(raw)) content = applyEdits(content, modify(content, ['permission'], configured, {}));
   for (const [index, tool] of openCodeAllowedTools.entries()) {
-    if (explicit.has(tool)) continue;
+    if (
+      explicit.has(tool) ||
+      (openCodeOptionalGrants.includes(tool) && changes[index].action === 'unchanged')
+    )
+      continue;
     changes[index].action = 'add';
     const target = object(own(configured, tool)) ? ['permission', tool, '*'] : ['permission', tool];
     content = applyEdits(content, modify(content, target, 'allow', {}));
@@ -274,6 +293,37 @@ export function hasOpenCodeV2ToolPermissions(source: string): boolean {
   return openCodeV2PermissionChanges(json(source.replace(/^\uFEFF/, ''))).every(
     (change) => change.action === 'unchanged',
   );
+}
+
+/** Inspect the very same source bytes that the setup transaction will revalidate. */
+export function canUpgradeConfiguration(
+  client: McpSetupClient | 'opencode-v2',
+  source: string,
+  changes: McpSetupEdit['changes'],
+): boolean {
+  // Only extend a matching installation. Never recreate a removed server, plugin or marketplace.
+  if (changes[0]?.action !== 'unchanged') return false;
+  if (client === 'claude')
+    return changes.every(
+      ({ scope, action }) => action === 'unchanged' || scope.startsWith('permissions.allow '),
+    );
+  if (
+    changes.some(
+      ({ scope, action }) => (scope === 'plugin' || scope === 'plugins') && action !== 'unchanged',
+    )
+  )
+    return false;
+  const text = source.replace(/^\uFEFF/, '');
+  const root = client === 'codex' ? parseToml(text) : json(text);
+  const servers =
+    client === 'opencode-v2'
+      ? table(table(root, 'mcp'), 'servers')
+      : table(
+          root,
+          client === 'codex' ? 'mcp_servers' : client === 'opencode' ? 'mcp' : 'mcpServers',
+        );
+  const entry = own(servers, serverName);
+  return object(entry) && entry.enabled !== false && entry.disabled !== true;
 }
 
 /**
@@ -612,7 +662,32 @@ export function editMcpConfiguration(
     const eol = source.includes('\r\n') ? '\r\n' : '\n';
     // Formatting an affected line would also rewrite unrelated siblings on that line.
     const options = {};
-    if (!equal) content = applyEdits(content, modify(content, [parent, serverName], next, options));
+    // The adaptive bridge can gain additional environment placeholders. Add only
+    // missing keys when the executable, arguments and existing values still match.
+    const env = object(previous) && previous.env;
+    if (
+      !equal &&
+      (client === 'cursor' || client === 'aionui') &&
+      object(env) &&
+      object(next.env) &&
+      typeof next.command === 'string' &&
+      Array.isArray(next.args) &&
+      containsSettings(previous, { ...next, env: { ELECTRON_RUN_AS_NODE: '1' } }) &&
+      Object.entries(next.env).every(
+        ([name, value]) => !Object.hasOwn(env, name) || env[name] === value,
+      )
+    ) {
+      changes[0].action = 'unchanged';
+      for (const [key, value] of Object.entries(next.env)) {
+        if (Object.hasOwn(env, key)) continue;
+        content = applyEdits(
+          content,
+          modify(content, [parent, serverName, 'env', key], value, options),
+        );
+        changes.push({ scope: parent + '.' + serverName + '.env.' + key, action: 'add' });
+      }
+    } else if (!equal)
+      content = applyEdits(content, modify(content, [parent, serverName], next, options));
     if (client === 'opencode') {
       const plugins = own(root, 'plugin') ?? [];
       const required = desired.plugin;

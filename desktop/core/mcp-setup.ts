@@ -29,6 +29,7 @@ import {
 } from './mcp-setup-editors.js';
 import {
   editOpenCodeV2Configuration,
+  canUpgradeConfiguration,
   hasOpenCodeV2ToolPermissions,
   isOpenCodeV1Configuration,
   openCodeV2ConfigurationHash,
@@ -591,10 +592,50 @@ export class McpSetupService {
     if (plan?.owner === owner && !plan.applying) this.plans.delete(planId);
   }
 
-  async apply(
+  /** Upgrade a saved selection only. Discovery and default paths confer no write authority. */
+  async upgradeSelected(client: McpSetupClient) {
+    const filename = await this.paths.get(client);
+    if (!filename) return 'absent';
+    const owner = randomUUID();
+    const preview = await this.preview(owner, client, [{ id: 'configuration', path: filename }]);
+    try {
+      return await this.upgradePlan(owner, preview.planId, filename);
+    } finally {
+      this.discard(owner, preview.planId);
+    }
+  }
+
+  protected async upgradePlan(owner: string, planId: string, filename: string) {
+    const plan = this.plans.get(planId);
+    if (!plan || plan.owner !== owner) throw new SetupError('Missing upgrade plan');
+    const primary = plan.files[0];
+    if (
+      primary.path !== filename ||
+      !primary.source.exists ||
+      plan.preview.requiresReplacement ||
+      !canUpgradeConfiguration(
+        this.options.transaction ? 'opencode-v2' : plan.client,
+        primary.source.content,
+        plan.preview.files[0].changes,
+      ) ||
+      plan.preview.files
+        .slice(1)
+        .some((file) => file.changes.some((change) => change.action === 'replace'))
+    )
+      return 'conflict';
+    if (plan.preview.files.every((file) => file.action === 'unchanged')) return 'unchanged';
+    return (await this.commitPlan(owner, planId, false, false)).status;
+  }
+
+  async apply(owner: string, planId: string, confirmReplace: boolean) {
+    return this.commitPlan(owner, planId, confirmReplace, true);
+  }
+
+  private async commitPlan(
     owner: string,
     planId: string,
     confirmReplace: boolean,
+    rememberSelection: boolean,
   ): Promise<McpSetupApplyResult> {
     this.prune();
     const plan = this.plans.get(planId);
@@ -642,7 +683,7 @@ export class McpSetupService {
       }
       if (result.files.every((file) => file.status === 'unchanged')) result.status = 'unchanged';
       try {
-        await this.paths.remember(plan.client, plan.files[0].path);
+        if (rememberSelection) await this.paths.remember(plan.client, plan.files[0].path);
       } catch {
         if (plan.client === 'codex')
           throw new SetupError('The selected ChatGPT configuration file path could not be saved');
@@ -1093,6 +1134,31 @@ export class OpenCodeV2SetupService extends McpSetupService {
       },
     };
   }
+  async upgradeTargets(report: (status: UpgradeStatus, error?: unknown) => void) {
+    for (const target of await this.auth.rememberedTargets()) {
+      try {
+        await this.exclusive(async () => {
+          const canonical = await this.canonicalTarget(target);
+          const plan = await this.planFor(canonical);
+          // prepare() only returns existing for a verified, unchanged target on this node.
+          if (!plan.draft.existing) return report('conflict');
+          this.select(plan);
+          const owner = randomUUID();
+          const preview = await this.preview(owner, 'opencode', [
+            { id: 'configuration', path: target.configurationPath },
+          ]);
+          try {
+            report(await this.upgradePlan(owner, preview.planId, target.configurationPath));
+          } finally {
+            this.discard(owner, preview.planId);
+          }
+        });
+      } catch (error) {
+        report('failed', error);
+      }
+    }
+  }
+
   async v2Preview(owner: string, raw: OpenCodeV2SetupTarget): Promise<OpenCodeV2SetupPreview> {
     return this.exclusive(async () => {
       for (const [id, plan] of this.selections)
@@ -1132,6 +1198,9 @@ export class OpenCodeV2SetupService extends McpSetupService {
     this.selections.delete(planId);
   }
   async v2Status(raw?: OpenCodeV2SetupTarget): Promise<OpenCodeV2SetupStatus> {
+    const saved = await new McpSetupPaths(this.v2Options.stateDirectory, 2)
+      .get('opencode')
+      .catch(() => undefined);
     let target: OpenCodeV2SetupTarget;
     try {
       target = raw ? await this.canonicalTarget(raw) : (await this.v2Defaults()).target;
@@ -1142,7 +1211,7 @@ export class OpenCodeV2SetupService extends McpSetupService {
         client: 'opencode-v2',
         target,
         state: 'unavailable',
-        remembered: false,
+        remembered: saved === target.configurationPath,
         setupAvailability: { state: 'unavailable', reason: 'target-unresolved' },
         files: [{ id: 'configuration', path: target.configurationPath, state: 'unavailable' }],
       };
@@ -1156,7 +1225,7 @@ export class OpenCodeV2SetupService extends McpSetupService {
             client: 'opencode-v2',
             target,
             setupAvailability,
-            remembered: false,
+            remembered: saved === target.configurationPath,
             state: 'missing',
             files: [{ id: 'configuration', path: target.configurationPath, state: 'missing' }],
           };
@@ -1166,7 +1235,7 @@ export class OpenCodeV2SetupService extends McpSetupService {
             client: 'opencode-v2',
             target,
             setupAvailability,
-            remembered: false,
+            remembered: saved === target.configurationPath,
             state: 'not-configured',
             files: [
               { id: 'configuration', path: target.configurationPath, state: 'not-configured' },
@@ -1192,7 +1261,7 @@ export class OpenCodeV2SetupService extends McpSetupService {
           client: 'opencode-v2',
           target,
           setupAvailability,
-          remembered: false,
+          remembered: saved === target.configurationPath,
           state: 'unavailable',
           files: [
             {
@@ -1212,5 +1281,30 @@ export class OpenCodeV2SetupService extends McpSetupService {
     if (!(await this.readSource(target.configurationPath)).exists)
       throw new SetupError('The configuration file does not exist');
     return target.configurationPath;
+  }
+}
+
+type UpgradeStatus = McpSetupApplyResult['status'] | 'absent' | 'conflict';
+
+/** Run after the node has published its assets and before the first setup status check. */
+export async function upgradeClientSettings(
+  options: McpSetupOptions,
+  report: (client: McpSetupClient | 'opencode-v2', status: UpgradeStatus, error?: unknown) => void,
+) {
+  const setup = new McpSetupService(options);
+  // Cursor and AionUi may share a file. Each preview must see the previous commit.
+  for (const client of mcpSetupClients) {
+    try {
+      report(client, await setup.upgradeSelected(client));
+    } catch (error) {
+      report(client, 'failed', error);
+    }
+  }
+  try {
+    await new OpenCodeV2SetupService(options).upgradeTargets((status, error) =>
+      report('opencode-v2', status, error),
+    );
+  } catch (error) {
+    report('opencode-v2', 'failed', error);
   }
 }

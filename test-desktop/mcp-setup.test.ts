@@ -21,7 +21,7 @@ import {
   codexMcpConfigurationMatches,
   editMcpConfiguration,
 } from '../desktop/core/mcp-setup-editors.js';
-import { McpSetupService } from '../desktop/core/mcp-setup.js';
+import { McpSetupService, upgradeClientSettings } from '../desktop/core/mcp-setup.js';
 import { createMcpSetupHandler } from '../desktop/main/mcp-setup-ipc.js';
 import { codexShortcutLocales } from '../desktop/shared/codex-shortcut-messages.js';
 import { codexSendHookLabel } from '../desktop/shared/codex-send-hook-label.js';
@@ -1389,3 +1389,157 @@ for (const platform of ['win32', 'darwin'] as const) {
     },
   );
 }
+
+test('installation upgrades exact v1 grants without overriding policy or restoring disabled integrations', async (t) => {
+  const { service, directory } = await fixture(t);
+  const filename = path.join(directory, 'v1.json');
+  assert.equal(await service.upgradeSelected('opencode'), 'absent');
+  const initial = await service.preview(owner, 'opencode', [
+    { id: 'configuration', path: filename },
+  ]);
+  await service.apply(owner, initial.planId, false);
+  const config = JSON.parse(await readFile(filename, 'utf8'));
+  const tool = 'ncf_agent_interconnect_agent_compact';
+  config.personal = 'owner';
+  for (const effect of ['ask', 'deny', { sensitive: 'deny' }, undefined]) {
+    config.permission[tool] = effect;
+    const source = JSON.stringify(config);
+    await writeFile(filename, source);
+    assert.equal((await service.status('opencode')).state, effect ? 'configured' : 'needs-update');
+    assert.equal(await service.upgradeSelected('opencode'), effect ? 'unchanged' : 'applied');
+    if (effect) assert.equal(await readFile(filename, 'utf8'), source);
+    else {
+      config.permission[tool] = 'allow';
+      assert.deepEqual(JSON.parse(await readFile(filename, 'utf8')), config);
+      assert.equal((await service.status('opencode')).state, 'configured');
+    }
+  }
+  const before = await stat(filename);
+  assert.equal(await service.upgradeSelected('opencode'), 'unchanged');
+  assert.equal((await stat(filename)).ino, before.ino);
+  delete config.permission[tool];
+  for (const patch of [
+    { disabled: true },
+    { enabled: false },
+    { url: 'https://example.invalid' },
+  ]) {
+    const source = JSON.stringify({
+      ...config,
+      mcp: { ncf_agent_interconnect: { ...config.mcp.ncf_agent_interconnect, ...patch } },
+    });
+    await writeFile(filename, source);
+    assert.equal(await service.upgradeSelected('opencode'), 'conflict');
+    assert.equal(await readFile(filename, 'utf8'), source);
+  }
+  await writeFile(filename, '{}');
+  assert.equal(await service.upgradeSelected('opencode'), 'conflict');
+  assert.equal(await readFile(filename, 'utf8'), '{}');
+  await rm(filename);
+  assert.equal(await service.upgradeSelected('opencode'), 'conflict');
+  await assert.rejects(stat(filename), { code: 'ENOENT' });
+});
+
+test('installation updates saved Cursor, AionUi, Claude and ChatGPT profiles independently', async (t) => {
+  const generated = (client: McpSetupClient) => {
+    if (client === 'codex')
+      return mcpInstructions(
+        url,
+        token,
+        client,
+        plugin,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'fixture-transport',
+      );
+    if (client === 'cursor' || client === 'aionui') {
+      const bridge = cursorIntegration({
+        executable: '/fixture/app',
+        bridge: '/fixture/bridge',
+        hook: '/fixture/hook',
+        nodeFile: '/fixture/node',
+        platform: 'darwin',
+      });
+      const config = JSON.parse(bridge.configuration);
+      config.mcpServers.ncf_agent_interconnect.env.AIONUI_BASE_URL = 'placeholder';
+      return {
+        ...instructions(client),
+        configuration: JSON.stringify(config),
+        managedFiles: client === 'cursor' ? bridge.managedFiles : undefined,
+      };
+    }
+    return instructions(client);
+  };
+  const { directory, service } = await fixture(t, { instructions: generated });
+  const files = {
+    cursor: 'cursor.json',
+    aionui: 'aion.json',
+    claude: 'settings.json',
+    codex: 'config.toml',
+    opencode: 'invalid.json',
+  };
+  const filename = (client: McpSetupClient) => path.join(directory, files[client]);
+  for (const client of Object.keys(files) as McpSetupClient[]) {
+    const plan = await service.preview(owner, client, [
+      { id: 'configuration', path: filename(client) },
+    ]);
+    assert.equal((await service.apply(owner, plan.planId, false)).status, 'applied');
+  }
+  const permissions = path.join(directory, '.cursor', 'permissions.json');
+  await writeFile(permissions, '{"mcpAllowlist":["owner:tool"]}');
+  const hooks = path.join(directory, '.cursor', 'hooks.json');
+  const previous = JSON.parse(await readFile(hooks, 'utf8'));
+  delete previous.hooks.stop;
+  previous.hooks.custom = [{ command: 'fixture' }];
+  await writeFile(hooks, JSON.stringify(previous));
+  const aion = JSON.parse(await readFile(filename('aionui'), 'utf8'));
+  const env = aion.mcpServers.ncf_agent_interconnect.env;
+  delete env.AIONUI_BASE_URL;
+  env.OTHER = 'untouched';
+  await writeFile(filename('aionui'), JSON.stringify(aion));
+  const claude = JSON.parse(await readFile(filename('claude'), 'utf8'));
+  const rule = claude.permissions.allow.pop();
+  claude.permissions.allow.push('Read');
+  await writeFile(filename('claude'), JSON.stringify(claude));
+  await writeFile(filename('codex'), instructions('codex').configuration);
+  await writeFile(filename('opencode'), '{broken');
+  const events: Record<string, string> = {};
+  await upgradeClientSettings(
+    {
+      stateDirectory: path.join(directory, '.app-state'),
+      home: directory,
+      env: {},
+      instructions: generated,
+    },
+    (client, status) => {
+      events[client] = status;
+    },
+  );
+  assert.deepEqual(events, {
+    cursor: 'applied',
+    opencode: 'failed',
+    aionui: 'applied',
+    claude: 'applied',
+    codex: 'applied',
+  });
+  assert.deepEqual(JSON.parse(await readFile(permissions, 'utf8')).mcpAllowlist, [
+    'owner:tool',
+    'ncf_agent_interconnect:agent_send',
+  ]);
+  const updatedHooks = JSON.parse(await readFile(hooks, 'utf8')).hooks;
+  assert.deepEqual(updatedHooks.custom, previous.hooks.custom);
+  assert.equal(updatedHooks.stop.length, 1);
+  assert.deepEqual(
+    JSON.parse(await readFile(filename('aionui'), 'utf8')).mcpServers.ncf_agent_interconnect.env,
+    { ...env, AIONUI_BASE_URL: 'placeholder' },
+  );
+  assert.deepEqual(JSON.parse(await readFile(filename('claude'), 'utf8')).permissions.allow, [
+    ...claude.permissions.allow,
+    rule,
+  ]);
+  assert.match(await readFile(filename('codex'), 'utf8'), /X-NCF-Codex-Transport/);
+  assert.equal(await readFile(filename('opencode'), 'utf8'), '{broken');
+  for (const client of ['cursor', 'aionui', 'claude', 'codex'] as const)
+    assert.equal(await service.upgradeSelected(client), 'unchanged');
+});
