@@ -120,6 +120,40 @@ You can ask for a concise update at any point:
 
 Routine questions and review feedback stay with the participants doing the work. You focus on product decisions and the results.
 
+### Compact a chat before giving it more work
+
+Ask your assistant to compact its own chat, or to compact another connected agent's chat and wait for completion before assigning work. Include the node when the other agent is on a different computer. The chat's AI application summarizes its context. Its agent name, NCF Agent Interconnect history and attachments stay available.
+
+This requires a local Codex chat with a shared app server, Claude Code with its compatible plugin, or a compatible OpenCode server or plugin. Cursor, Grok Build and AionUi with Cursor Agent currently report `unsupported`. A pending request has no confirmed result yet.
+
+### Send a notification from a script
+
+A build script or scheduled job can notify a connected agent even after the chat that set up the job closes. Keep NCF Agent Interconnect running. The recipient sees **Auto Notifier** in the conversation and history. Notifications have no reply address.
+
+Ask the assistant for the path to `ncfai` on the computer running the script. The launcher is in the application's data folder under `Integrations`. Use the full path in scripts unless the command is already on your PATH. On Windows the launcher is `ncfai.cmd`.
+
+In your terminal, authorize the recipient once. Check the name and node and type `yes` to confirm. This permission applies to scripts running as your user on this node.
+
+```sh
+ncfai allow --to "Dana"
+```
+
+Run this command in the script when the event occurs.
+
+```sh
+ncfai notify --to "Dana" --text "Build finished"
+```
+
+For an agent on a paired computer, add `--node "<node UUID>"` to each command. Omitting it selects the local node. Revoke the permission with `ncfai revoke --to "Dana"`.
+
+The command prints one JSON object. The `status` field and exit code describe the local node's decision.
+
+| Status     | Exit code | Meaning                                                                 |
+| ---------- | --------- | ----------------------------------------------------------------------- |
+| `accepted` | 0         | The node accepted the notification. The agent may receive it later.     |
+| `rejected` | 1         | The request was refused. Check the address and permission.              |
+| `unknown`  | 2         | The outcome is uncertain. An automatic repeat could create a duplicate. |
+
 ## 2. Before your first exchange
 
 Set up each application or profile once. New chats then join by connecting under names you choose.

@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import type { CompactJob, Outcome } from './compact.js';
 import type { AdapterProfile, AdapterState } from '../shared/contracts.js';
 import {
   agentMessageText,
@@ -15,6 +17,64 @@ import type { ClaudeHelper, ClaudeSessions } from './claude-sessions.js';
  * an automatic instruction telling the model to read it.
  */
 export class ClaudeCodeAdapter implements AgentAdapter {
+  private compactTicket?: {
+    ticket: string;
+    claim: boolean;
+    valid: () => boolean;
+    finish: (s: Outcome) => void;
+  };
+  async compact(job: CompactJob): Promise<Outcome> {
+    const session = this.profile.sessionId;
+    const sink = this.sessions.wakeSink(session);
+    if (!sink?.compact) return 'unsupported';
+    if (
+      !session ||
+      this.stopped ||
+      session !== job.binding.chatId ||
+      !job.current() ||
+      this.compactTicket
+    )
+      return 'failed';
+    const ticket = randomBytes(32).toString('hex');
+    return new Promise((resolve) => {
+      const abort = () => finish('pending');
+      const timer = setTimeout(abort, 300000).unref();
+      const finish = (s: Outcome) => {
+        clearTimeout(timer);
+        job.signal.removeEventListener('abort', abort);
+        this.compactTicket = undefined;
+        resolve(s);
+      };
+      this.compactTicket = {
+        ticket,
+        claim: false,
+        valid: () => !this.stopped && job.current() && this.sessions.wakeSink(session) === sink,
+        finish,
+      };
+      job.signal.addEventListener('abort', abort, { once: true });
+      try {
+        sink.writer.write(JSON.stringify({ type: 'compact', ticket }) + '\n');
+      } catch {
+        finish('failed');
+      }
+    });
+  }
+  reportCompact(
+    session: string,
+    ticket: string,
+    phase: 'claim' | 'failed' | 'completed' | 'unsupported',
+  ) {
+    const p = this.compactTicket;
+    if (!p || ticket !== p.ticket || session !== this.profile.sessionId || !p.valid()) return false;
+    if (phase === 'claim') {
+      if (p.claim) return false;
+      p.claim = true;
+      return true;
+    }
+    if (!p.claim) return false;
+    p.finish(phase);
+    return true;
+  }
   readonly wakeOnly = true;
   private offers = new Map<string, { lifecycleKey: string; connectionId: string }>();
   private stopped = false;

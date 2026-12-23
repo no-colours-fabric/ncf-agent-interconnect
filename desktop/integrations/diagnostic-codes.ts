@@ -5,7 +5,7 @@ const chatEvents = [
   /^desktop\.refresh-(?:requested|failed)$/,
 ];
 const tools = new Set(
-  'agent_connect agent_send agent_read agent_history agent_clear_history agent_disconnect agent_rename agents_list connection_events node_status node_peers attachment_stage attachment_receive'.split(
+  'agent_connect agent_compact agent_send agent_read agent_history agent_clear_history agent_disconnect agent_rename agents_list connection_events node_status node_peers attachment_stage attachment_receive'.split(
     ' ',
   ),
 );

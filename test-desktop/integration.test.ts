@@ -134,11 +134,16 @@ test('real Streamable HTTP MCP exposes agent tools and never leaks another activ
   const instructions = firstClient.getInstructions()!;
   assert.match(instructions, /Incoming NCF Agent Interconnect/);
   assert.match(instructions, /Reply-To/);
+  assert.match(
+    instructions,
+    /Use ncfai notify in scripts or scheduled tasks.*recipient’s name.*message text.*command path and syntax from node_status/,
+  );
   assert.match(instructions, /accepted: true, end the turn immediately/);
   assert.doesNotMatch(instructions, /codex/i);
   const catalog = await firstClient.listTools();
   assert.deepEqual(catalog.tools.map(({ name }) => name).sort(), [
     'agent_clear_history',
+    'agent_compact',
     'agent_connect',
     'agent_disconnect',
     'agent_history',
@@ -255,6 +260,21 @@ test('real Streamable HTTP MCP exposes agent tools and never leaks another activ
   );
   const status = await secondClient.callTool({ name: 'node_status', arguments: {} });
   assert.ok(!JSON.stringify(status).includes(first.binding.connectionId));
+  const cli = (
+    status.structuredContent as { cli: { path: string; usage: string; permission: string } }
+  ).cli;
+  assert.equal(
+    cli.path,
+    path.join(
+      service.directory,
+      'Integrations',
+      process.platform === 'win32' ? 'ncfai.cmd' : 'ncfai',
+    ),
+  );
+  assert.match(cli.usage, /ncfai notify .*--node .*--to .*--text/);
+  assert.match(cli.permission, /owner/);
+  assert.ok((await readFile(cli.path)).length > 0);
+  assert.ok(!JSON.stringify(cli).includes(service.settings.value.localToken));
   const confirmed = await secondClient.callTool({
     name: 'agent_connect',
     arguments: {

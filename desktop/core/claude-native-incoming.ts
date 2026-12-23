@@ -298,6 +298,7 @@ export class ClaudeNativeIncoming {
         ({ message, files, replyRef }) =>
           (store.isTransferredRetry(message.envelope.id) ? automaticRetryNotice : '') +
           formatAgentMessagePresentation({
+            notification: message.envelope.notification,
             fromNickname: message.envelope.fromNickname,
             sentAt: message.envelope.createdAt,
             deliveredAt,

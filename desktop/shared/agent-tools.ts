@@ -9,11 +9,12 @@ const renameAction =
 const sendAction =
   'Call agent_send to send a message. If the task is only to send a message and it returns accepted: true, end the turn immediately.';
 const replyAction =
-  'To reply to Incoming NCF Agent Interconnect, use replyRef from Reply-To and text.';
+  'For Incoming NCF Agent Interconnect with Reply-To, reply using replyRef and text.';
 
 export const agentInstructions = [
   sendAction,
   replyAction,
+  'Use ncfai notify in scripts or scheduled tasks to notify an agent about an event. Specify the recipient’s name and the message text. Get the command path and syntax from node_status.',
   connectAction,
   renameAction,
   'Use agent_disconnect when the user asks to disconnect. Obtain explicit user approval to transfer a name, reset a binding, or delete history.',
@@ -43,7 +44,7 @@ function tool<T extends z.ZodRawShape>(
 
 /** Discovery is independent of node availability. Execution remains on the authenticated node. */
 export const agentTools = {
-  node_status: tool('Show the status of this node.', {}, true),
+  node_status: tool('Show node status and the path and syntax for ncfai notify.', {}, true),
   node_peers: tool('List this node and its configured peers.', {}, true),
   agent_connect: tool(
     connectAction +
@@ -108,6 +109,17 @@ export const agentTools = {
   agent_history: tool(
     'Read the history of this chat. Use nextCursor as after for the next page.',
     read,
+    false,
+  ),
+  agent_compact: tool(
+    'Compact this chat or a named agent. For a pending request, use operationId with the same node. End your turn after requesting your own compaction.',
+    {
+      agent: nicknameSchema.optional(),
+      node: z.uuid().optional(),
+      operationId: z.uuid().optional(),
+      waitMs: z.number().int().min(0).max(25000).optional(),
+      connectionId: z.uuid().optional(),
+    },
     false,
   ),
   agent_send: tool(

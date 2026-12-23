@@ -51,6 +51,7 @@ test('bundled stdio bridge injects current context, hides it from the model and 
     stderr += chunk.toString();
   });
   assert.ok(client.getInstructions()?.includes('Reply-To'));
+  assert.ok(client.getInstructions()?.includes('ncfai notify'));
   assert.ok(client.getInstructions()?.includes('accepted: true, end the turn immediately'));
   const tools = await client.listTools();
   const connect = tools.tools.find((tool) => tool.name === 'agent_connect')!;

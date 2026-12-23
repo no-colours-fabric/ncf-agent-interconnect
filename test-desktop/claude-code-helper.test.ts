@@ -129,6 +129,7 @@ test('Generated plugin files use exec form on POSIX, quoted literals on Windows 
           "/Applications/NCF O'Brien $HOME.app/Contents/MacOS/NCF",
           '/Applications/NCF.app/Contents/Resources/app.asar/build/integrations/claude-code.js',
           '--wake-stream',
+          '--compact',
           '--native-incoming',
           '--node-file',
           '/Users/Пользователь 漢字/Library/Application Support/NCF/Integrations/node.json',

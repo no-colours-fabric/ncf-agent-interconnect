@@ -103,6 +103,8 @@ export class AgentStore {
         this.db.exec(`
       CREATE TABLE IF NOT EXISTS agents (key TEXT PRIMARY KEY, nickname TEXT NOT NULL, binding TEXT, generation INTEGER NOT NULL DEFAULT 0, incarnation TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS manual_send_grants (key TEXT PRIMARY KEY, revision TEXT NOT NULL, public_key TEXT NOT NULL, external_chat TEXT NOT NULL, binding TEXT NOT NULL UNIQUE, generation INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS compactions(id TEXT PRIMARY KEY,caller TEXT NOT NULL,binding TEXT NOT NULL,status TEXT NOT NULL,updated INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS compact_binding ON compactions(binding,status,updated);
       CREATE TABLE IF NOT EXISTS transfers (id TEXT PRIMARY KEY, key TEXT NOT NULL, generation INTEGER NOT NULL, requester TEXT NOT NULL, details TEXT NOT NULL, expires INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'transfer');
       CREATE TABLE IF NOT EXISTS messages (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, local_key TEXT NOT NULL, direction TEXT NOT NULL, envelope TEXT NOT NULL, state TEXT NOT NULL, error TEXT, UNIQUE(id,direction));
       -- Stable addresses do not retain names after the last mailbox is cleared.
@@ -779,7 +781,9 @@ export class AgentStore {
     }
     const key =
       (direction === 'in' ? (this.replyOwnerKey(envelope) ?? recipientKey) : undefined) ??
-      this.ensure(direction === 'in' ? envelope.toNickname : envelope.fromNickname);
+      (direction === 'out' && envelope.notification
+        ? '\x01notify'
+        : this.ensure(direction === 'in' ? envelope.toNickname : envelope.fromNickname));
     this.db
       .prepare('INSERT INTO messages(id,local_key,direction,envelope,state) VALUES(?,?,?,?,?)')
       .run(envelope.id, key, direction, encoded, direction === 'in' ? 'received' : 'queued');
@@ -831,6 +835,7 @@ export class AgentStore {
   // Called only for a verified incoming row at presentation. Keep address allocation
   // separate from each mailbox's permission to use it, including across transfers.
   replyReference(key: string, envelope: Envelope): string {
+    if (envelope.notification) return '';
     const node = envelope.fromNode.toLowerCase();
     const digest = createHash('sha256')
       .update(JSON.stringify([node, nicknameKey(envelope.fromNickname)]))
@@ -883,7 +888,7 @@ export class AgentStore {
         throw new Error('Invalid replyRef');
       if (sequence <= Number(this.db.prepare('SELECT last FROM legacy_reply_limit').get()?.last)) {
         const original = this.incomingBySequence(key, sequence)?.envelope;
-        if (original?.toNode === localNode)
+        if (original?.toNode === localNode && !original.notification)
           return {
             recipientNode: original.fromNode,
             recipientNickname: original.fromNickname,

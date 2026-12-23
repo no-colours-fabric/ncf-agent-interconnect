@@ -1,3 +1,5 @@
+import { notifierInfo } from './notifier.js';
+import { ClaudeCodeAdapter } from './claude-adapter.js';
 import { nodeFailure } from '../integrations/claude-diagnostics.js';
 import { errorCode, toolEvent } from '../integrations/diagnostic-codes.js';
 import { CodexConnectFailure } from './codex-queue.js';
@@ -125,6 +127,8 @@ export function createAgentMcp(
           );
         let nativeIdentity: OpenCodeV2Identity | undefined;
         if (openCodeV2) {
+          if (name === 'agent_compact' && (!openCodeV2.bootId || !openCodeV2.admissionId))
+            throw changed();
           if (name === 'agent_send' && (!openCodeV2.bootId || !openCodeV2.admissionId))
             throw new SendChatRequired(
               'send_chat_unverified',
@@ -156,7 +160,7 @@ export function createAgentMcp(
             sessionID,
             openCodeV2.bootId,
             openCodeV2.admissionId,
-            name === 'agent_connect' || name === 'agent_send',
+            name === 'agent_connect' || name === 'agent_send' || name === 'agent_compact',
           );
           if (handoff) {
             const detach = nativeIdentity.onRevoke(() => handoff.controller.abort());
@@ -304,6 +308,7 @@ export function createAgentMcp(
     const snapshot = service.snapshot();
     return {
       ...snapshot,
+      cli: notifierInfo(service.directory),
       agents: snapshot.agents.map((c) => ({
         ...c,
         binding: c.binding
@@ -431,6 +436,33 @@ export function createAgentMcp(
       extra.claudePermit,
     );
     return new ClaudeRelease(released.result, released.delivery);
+  });
+  register('agent_compact', (args, extra) => {
+    let binding: Binding | undefined;
+    const thread = codexThreadId(
+      { client: mcp.server.getClientVersion()?.name ?? '', meta: extra._meta },
+      extra.handoff?.codexTransport === true,
+    );
+    if (extra.openCodeV2Identity)
+      binding = service.openCodeV2SendOwner(extra.openCodeV2Identity).binding;
+    else if (extra.claudePermit)
+      binding = service.store.bindingForChat(
+        'Claude Code',
+        service.claude.callScope(extra.claudePermit).lease.session,
+      );
+    else if (thread && extra.handoff?.codexTransport)
+      binding = service.store.bindingForChat('Codex', thread);
+    else if (args.connectionId && !extra.handoff?.codexTransport) {
+      const candidate = service.store.assertOwner(args.connectionId).binding;
+      const kind = service.adapters.find(candidate.adapterId)?.status().kind;
+      if (kind && !['codex-desktop', 'claude-code', 'opencode-v2'].includes(kind))
+        binding = candidate;
+    }
+    if (!binding || (args.connectionId && binding.connectionId !== args.connectionId))
+      return { status: 'failed' };
+    extra.assertCurrent();
+    touch(binding.connectionId);
+    return service.compactions.request(binding, args);
   });
   register('agent_send', async (args, extra) => {
     const host = { client: mcp.server.getClientVersion()?.name ?? '', meta: extra._meta };
@@ -613,6 +645,36 @@ export class McpEndpoint {
       res.end(JSON.stringify({ error }));
     };
     const host = req.headers.host?.split(':')[0];
+    if (req.url === '/integrations/notify' && req.method === 'POST') {
+      if (
+        host !== '127.0.0.1' ||
+        Object.hasOwn(req.headers, 'origin') ||
+        !/^Bearer [a-f0-9]{64}$/.test(req.headers.authorization ?? '')
+      ) {
+        reject(401, 'Unauthorized');
+        return;
+      }
+      let size = 0;
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 512 * 1024) {
+          reject(413, 'Request too large');
+          return;
+        }
+        chunks.push(chunk);
+      }
+      const result = await this.service.notifyAutomation(
+        JSON.parse(Buffer.concat(chunks).toString()),
+        req.headers.authorization,
+      );
+      res.writeHead(result.status === 'rejected' ? 403 : 200, {
+        'content-type': 'application/json',
+        'cache-control': 'no-store',
+      });
+      res.end(JSON.stringify(result));
+      return;
+    }
     const v2Match =
       /^\/integrations\/opencode-v2\/([a-f0-9-]{36})\/([a-f0-9-]{36})(?:\/([a-f0-9-]{36}))?\/mcp$/.exec(
         req.url ?? '',
@@ -728,6 +790,7 @@ export class McpEndpoint {
     }
     if (
       [
+        '/integrations/claude/compact',
         '/integrations/claude/hook',
         '/integrations/claude/call',
         '/integrations/claude/call/validate',
@@ -765,6 +828,23 @@ export class McpEndpoint {
         chunks.push(Buffer.from(chunk));
       }
       const body: unknown = JSON.parse(Buffer.concat(chunks).toString());
+      if (req.url === '/integrations/claude/compact') {
+        const { sessionId, ticket, phase } = z
+          .object({
+            sessionId: z.uuid(),
+            ticket: z.string().regex(/^[a-f0-9]{64}$/),
+            phase: z.enum(['claim', 'failed', 'completed', 'unsupported']),
+          })
+          .strict()
+          .parse(body);
+        const binding = this.service.store.bindingForChat('Claude Code', sessionId);
+        const adapter = binding && this.service.adapters.get(binding.adapterId);
+        const ok =
+          adapter instanceof ClaudeCodeAdapter && adapter.reportCompact(sessionId, ticket, phase);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok }));
+        return;
+      }
       if (req.url === '/integrations/codex/send' || req.url === '/integrations/codex/connect') {
         if (!secretMatches(req.headers['x-ncf-codex-hook'], this.service.codexHookSecret)) {
           reject(403, 'The installed ChatGPT hook is required.');
@@ -976,7 +1056,9 @@ export class McpEndpoint {
       ) {
         const scope = this.responses.begin(session.transport, session.key, call.id, res);
         if (
-          (call.params?.name === 'agent_send' || call.params?.name === 'agent_connect') &&
+          (call.params?.name === 'agent_compact' ||
+            call.params?.name === 'agent_send' ||
+            call.params?.name === 'agent_connect') &&
           !v2Target &&
           this.service.settings.value.codexTransportToken
         ) {

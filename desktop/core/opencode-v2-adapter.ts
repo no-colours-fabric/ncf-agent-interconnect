@@ -910,6 +910,46 @@ export class OpenCodeV2Adapter implements AgentAdapter {
     if (!('kind' in result) || result.kind !== 'arming' || !same(result.owner, owner))
       throw new Error('V2_BIND_UNAVAILABLE');
   }
+  private compactWait?: { nonce: string; finish: (status: import('./compact.js').Outcome) => void };
+  async compact(job: import('./compact.js').CompactJob): Promise<import('./compact.js').Outcome> {
+    const { identity, owner } = this;
+    if (
+      !identity ||
+      !owner ||
+      this.compactWait ||
+      owner.connectionId !== job.binding.connectionId ||
+      owner.chatId !== job.binding.chatId ||
+      !job.current()
+    )
+      return 'failed';
+    return new Promise((resolve) => {
+      const abort = () => finish('pending');
+      const timer = setTimeout(abort, 300000).unref();
+      const finish = (status: import('./compact.js').Outcome) => {
+        if (this.compactWait?.nonce !== job.id) return;
+        clearTimeout(timer);
+        job.signal.removeEventListener('abort', abort);
+        this.compactWait = undefined;
+        resolve(status);
+      };
+      let submitted = false;
+      this.compactWait = { nonce: job.id, finish };
+      job.signal.addEventListener('abort', abort, { once: true });
+      void this.bridges
+        .command(identity, { kind: 'compact', scope: identity.scope, nonce: job.id, owner }, () => {
+          if (!job.current() || this.owner !== owner || this.identity !== identity)
+            throw new Error('V2_OWNER_UNAVAILABLE');
+          submitted = true;
+        })
+        .then((result) => {
+          if ('kind' in result && result.kind === 'compact') this.evidence(result);
+        })
+        .catch(() => {
+          // A lost command response can still be followed by durable session evidence.
+          if (!submitted) finish('failed');
+        });
+    });
+  }
   private evidence(event: OpenCodeV2Evidence): void {
     if (
       this.stopped ||
@@ -924,6 +964,11 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       this.identity.assertCurrent();
     } catch {
       this.unavailable();
+      return;
+    }
+    if (event.kind === 'compact') {
+      if (this.compactWait?.nonce === event.nonce && event.status !== 'pending')
+        this.compactWait.finish(event.status);
       return;
     }
     if (event.kind === 'ready') {

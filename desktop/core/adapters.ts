@@ -1,3 +1,4 @@
+import type { CompactJob, Outcome } from './compact.js';
 import { agentReplyInstruction } from './agent-reply-instruction.js';
 import { EventEmitter } from 'node:events';
 import {
@@ -89,12 +90,15 @@ export function agentMessageText(input: EventInput, repeated?: (text: string) =>
         })
         .join('\n')
     : '';
+  if (input.replyRef === '' && fromNickname === 'Auto Notifier')
+    return `**Incoming NCF Agent Interconnect**\nFrom: Auto Notifier\n\n${text}`;
   const sender = markdownName(JSON.stringify(fromNickname));
   return `**Incoming NCF Agent Interconnect**\nFrom: ${sender}\n\n${text}${attachments}\n\nReply-To: ${input.replyRef}\n${agentReplyInstruction(input.replyRef)}`;
 }
 // An adapter admits an event to an exact existing session. It does not execute
 // arbitrary CLI commands and does not infer permission from peer text.
 export interface AgentAdapter {
+  compact?(job: CompactJob): Promise<Outcome>;
   status(): AdapterState;
   start(): Promise<void>;
   deliver(input: EventInput): Promise<Admission>;
@@ -375,7 +379,9 @@ export class OpenCodeAdapter implements AgentAdapter {
       throw new Error('Invalid OpenCode API address');
     if (url.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
       throw new Error('Unencrypted HTTP is only allowed for local OpenCode');
-    url.pathname = url.pathname.replace(/\/$/, '') + route;
+    const [pathname, query] = route.split('?', 2);
+    url.pathname = url.pathname.replace(/\/$/, '') + pathname;
+    if (query) url.search = query;
     return url;
   }
   private headers(): Record<string, string> {
@@ -392,12 +398,83 @@ export class OpenCodeAdapter implements AgentAdapter {
         : {}),
     };
   }
+  async compact(job: CompactJob): Promise<Outcome> {
+    const session = this.profile.sessionId;
+    if (!session || job.binding.chatId !== session || this.profile.released) return 'failed';
+    let issued = false;
+    try {
+      const route = '/session/' + encodeURIComponent(session);
+      const deadline = Date.now() + 300000;
+      while (job.current() && Date.now() < deadline) {
+        const states = await this.request('/session/status');
+        if (!states.ok) return states.status === 404 ? 'unsupported' : 'failed';
+        const status = ((await states.json()) as Record<string, { type: string }>)[session]?.type;
+        if (!status || status === 'idle') break;
+        await new Promise<void>((resolve) => setTimeout(resolve, 500).unref());
+      }
+      const exact = await this.request(route);
+      if (!exact.ok || ((await exact.json()) as { id: string }).id !== session) return 'failed';
+      const page = await this.request(route + '/message?limit=20');
+      if (!page.ok) return page.status === 404 ? 'unsupported' : 'failed';
+      const rows = (await page.json()) as {
+        info: {
+          role: string;
+          sessionID: string;
+          id: string;
+          model?: { providerID: string; modelID: string };
+        };
+      }[];
+      const model = rows.findLast((r) => r.info.role === 'user' && r.info.sessionID === session)
+        ?.info.model;
+      if (!model?.providerID || !model.modelID) return 'unsupported';
+      if (!job.current() || Date.now() >= deadline) return 'failed';
+      issued = true;
+      const result = await this.request(route + '/summarize', {
+        method: 'POST',
+        body: JSON.stringify({ providerID: model.providerID, modelID: model.modelID, auto: false }),
+        signal: AbortSignal.timeout(300000),
+      });
+      if (!result.ok) return result.status === 404 ? 'unsupported' : 'failed';
+      if ((await result.json()) !== true) return 'failed';
+      const after = await this.request(route + '/message?limit=20');
+      if (!after.ok) return 'pending';
+      const messages = (await after.json()) as {
+        info: {
+          sessionID: string;
+          id: string;
+          role: string;
+          summary?: boolean;
+          error?: unknown;
+          finish?: string;
+          parentID?: string;
+        };
+        parts?: { type: string; auto?: boolean }[];
+      }[];
+      const manual = messages.filter(
+        (m) =>
+          m.info.sessionID === session &&
+          !rows.some((r) => r.info.id === m.info.id) &&
+          m.parts?.some((p) => p.type === 'compaction' && p.auto === false),
+      );
+      if (manual.length !== 1) return 'pending';
+      const answer = messages.find(
+        (m) =>
+          m.info.sessionID === session &&
+          m.info.role === 'assistant' &&
+          m.info.summary &&
+          m.info.parentID === manual[0].info.id,
+      );
+      return answer?.info.error ? 'failed' : answer?.info.finish ? 'completed' : 'pending';
+    } catch {
+      return issued ? 'pending' : 'failed';
+    }
+  }
   private async request(route: string, init: RequestInit = {}): Promise<Response> {
     return fetch(this.url(route), {
       ...init,
       headers: this.headers(),
       redirect: 'error',
-      signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(10000)]),
+      signal: AbortSignal.any([this.controller.signal, init.signal ?? AbortSignal.timeout(10000)]),
     });
   }
   start(): Promise<void> {
@@ -637,6 +714,12 @@ export class AdapterRegistry extends EventEmitter {
     const adapter = this.adapters.get(id);
     this.adapters.delete(id);
     await adapter?.stop();
+  }
+  find(id: string) {
+    return this.adapters.get(id);
+  }
+  matches(id: string, adapter: AgentAdapter) {
+    return this.adapters.get(id) === adapter;
   }
   get(id: string): AgentAdapter {
     const adapter = this.adapters.get(id);

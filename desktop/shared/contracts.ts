@@ -91,6 +91,7 @@ export const envelopeSchema = z
     id: z.uuid(),
     fromNode: z.uuid(),
     toNode: z.uuid(),
+    notification: z.literal(true).optional(),
     fromNickname: nicknameSchema,
     toNickname: nicknameSchema,
     createdAt: z.iso.datetime(),
@@ -98,7 +99,12 @@ export const envelopeSchema = z
     replyTo: z.uuid().nullable(),
     attachments: z.array(attachmentSchema).max(16),
   })
-  .strict();
+  .strict()
+  .refine(
+    (e) =>
+      !e.notification ||
+      (e.fromNickname === 'Auto Notifier' && !e.replyTo && !e.attachments.length),
+  );
 export type Envelope = z.infer<typeof envelopeSchema>;
 export type MessageState = 'queued' | 'received' | 'ready' | 'processed';
 export type DeliveryStatus = 'queued' | 'accepted_by_node' | 'received_by_agent';

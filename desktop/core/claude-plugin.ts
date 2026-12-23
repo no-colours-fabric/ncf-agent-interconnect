@@ -60,6 +60,7 @@ function wakeModule(runtime: ClaudePluginRuntime): string {
     ...runtime.runtimeArgs,
     runtime.script,
     '--wake-stream',
+    '--compact',
     '--native-incoming',
     '--node-file',
     runtime.nodeFile,
@@ -92,6 +93,16 @@ export function register(on) {
     // Not awaited: the stream lives as long as this session's lifecycle.
     run($, own).catch(() => {});
     return next(e);
+  });
+  on('turn.start',($,e,next)=>{if(scope&&!e.agentId)scope.active=true;return next(e)});
+  on('turn.complete',async($,e,next)=>{
+    const own=scope;
+    const result=await next(e);
+    if(own&&current(own)&&!e.agentId){
+      own.active=false;
+      if(own.compact) own.compact().catch(()=>{});
+    }
+    return result;
   });
   on('session.end', ($, e, next) => {
     // /clear, /resume, /branch and exit end the stream; nothing is resubmitted.
@@ -127,6 +138,28 @@ async function run($, own) {
         wake = JSON.parse(line);
       } catch {
         continue;
+      }
+      if(wake && wake.type==='compact' && typeof wake.ticket==='string' && !own.compact){
+        const send = async phase=>{
+          const response=await $.http.fetch(new URL('/integrations/claude/compact',descriptor.url).href,{
+            method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+descriptor.token},
+            body:JSON.stringify({ticket:wake.ticket,sessionId,phase})
+          });
+          return response.ok && JSON.parse(response.text).ok===true;
+        };
+        own.compact=async()=>{
+          if(!current(own)||own.active||!own.compact)return;
+          own.compact=null;
+          await $.clock.sleep(50);
+          if(!current(own)||await $.session.id()!==sessionId||!await send('claim'))return;
+          if(!current(own)||own.active)return send('failed');
+          if(typeof $.session.compact!=='function')return send('unsupported');
+          let result;
+          try{result=await $.session.compact()}catch{return send('failed')}
+          if(current(own)&&await $.session.id()===sessionId)
+            return send(Array.isArray(result?.messages)&&!result.skip?'completed':'failed');
+        };
+        if(!own.active)own.compact().catch(()=>{});
       }
       if (wake && wake.type === 'wake') submitNative($, own, descriptor, sessionId, wake).catch(() => {});
     }

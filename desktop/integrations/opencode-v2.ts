@@ -108,6 +108,7 @@ type HostEventType =
   | 'session.moved'
   | 'session.revert.committed'
   | 'session.compaction.started'
+  | 'session.compaction.failed'
   | 'session.compaction.ended'
   | `rpc.${string}`;
 export interface OpenCodeV2Context {
@@ -122,6 +123,7 @@ export interface OpenCodeV2Context {
   session: {
     get(input: { sessionID: string }): Promise<SessionInfo>;
     wait(input: { sessionID: string }): Promise<void>;
+    compact?(input: { sessionID: string; id: string; delivery: 'queue' }): Promise<unknown>;
     prompt(input: OpenCodeV2Prompt): Promise<InboxUser>;
   };
   event: {
@@ -154,7 +156,7 @@ export interface OpenCodeV2McpEditor {
 type Scoped = { scope: OpenCodeV2Scope; nonce: string };
 export type OpenCodeV2Command =
   | (Scoped & { kind: 'identity'; sessionID: string; expiresAt: number })
-  | (Scoped & { kind: 'bind' | 'arm' | 'revoke'; owner: OpenCodeV2Owner })
+  | (Scoped & { kind: 'bind' | 'arm' | 'revoke' | 'compact'; owner: OpenCodeV2Owner })
   | (Scoped & {
       kind: 'submit';
       owner: OpenCodeV2Owner;
@@ -172,6 +174,12 @@ interface EvidenceBase {
   receiveRevision: number;
 }
 export type OpenCodeV2Evidence =
+  | (EvidenceBase & {
+      kind: 'compact';
+      owner: OpenCodeV2Owner;
+      nonce: string;
+      status: 'pending' | 'failed' | 'completed' | 'unsupported';
+    })
   | (EvidenceBase & {
       kind: 'identity';
       nonce: string;
@@ -427,7 +435,12 @@ export function parseOpenCodeV2Command(value: unknown): OpenCodeV2Command {
       expiresAt: integer(raw.expiresAt),
     };
   }
-  if (raw.kind === 'bind' || raw.kind === 'arm' || raw.kind === 'revoke') {
+  if (
+    raw.kind === 'compact' ||
+    raw.kind === 'bind' ||
+    raw.kind === 'arm' ||
+    raw.kind === 'revoke'
+  ) {
     keys(raw, ['kind', 'scope', 'nonce', 'owner']);
     return { ...common, kind: raw.kind, owner: owner(raw.owner) };
   }
@@ -503,6 +516,18 @@ export function parseOpenCodeV2Evidence(value: unknown): OpenCodeV2Evidence {
     };
   }
   const capturedOwner = owner(raw.owner);
+  if (raw.kind === 'compact') {
+    keys(raw, [...baseKeys, 'owner', 'nonce', 'status']);
+    const status = raw.status;
+    if (
+      status !== 'pending' &&
+      status !== 'completed' &&
+      status !== 'failed' &&
+      status !== 'unsupported'
+    )
+      fail('V2_INVALID_COMPACT');
+    return { ...base, kind: 'compact', owner: capturedOwner, nonce: uuid(raw.nonce), status };
+  }
   if (raw.kind === 'arming') {
     keys(raw, [...baseKeys, 'owner', 'nonce']);
     return { ...base, kind: 'arming', owner: capturedOwner, nonce: uuid(raw.nonce) };
@@ -565,6 +590,7 @@ interface SessionActivity {
   compacting?: boolean;
 }
 interface BoundSession extends SessionActivity {
+  compact?: { nonce: string; start?: number; expires: number };
   owner: OpenCodeV2Owner;
   projectID: string;
   created: number;
@@ -1074,7 +1100,37 @@ export async function startOpenCodeV2(
       }
     }
     const compactStart = event.type === 'session.compaction.started';
-    const compactEnd = event.type === 'session.compaction.ended';
+    const compactEnd =
+      event.type === 'session.compaction.ended' || event.type === 'session.compaction.failed';
+    const compact = bound?.compact;
+    if (
+      bound &&
+      compact &&
+      active(bound) &&
+      event.durable?.aggregateID === id &&
+      Number.isSafeInteger(event.durable.seq)
+    ) {
+      if (compactStart)
+        compact.start =
+          event.data.reason === 'manual' && event.data.inputID === 'msg_' + compact.nonce
+            ? event.durable.seq
+            : undefined;
+      if (
+        compactEnd &&
+        event.data.reason === 'manual' &&
+        compact.start !== undefined &&
+        event.durable.seq > compact.start
+      ) {
+        bound.compact = undefined;
+        publish({
+          ...base(bound),
+          kind: 'compact',
+          owner: bound.owner,
+          nonce: compact.nonce,
+          status: event.type === 'session.compaction.ended' ? 'completed' : 'failed',
+        });
+      }
+    }
     if (
       busy ||
       idle ||
@@ -1249,6 +1305,28 @@ export async function startOpenCodeV2(
     }
     const bound = sessions.get(command.owner.chatId);
     if (!bound || !active(bound) || !same(command.owner, bound.owner)) fail('V2_OWNER_UNAVAILABLE');
+    if (command.kind === 'compact') {
+      const result = (status: 'failed' | 'pending' | 'unsupported'): OpenCodeV2Evidence => ({
+        ...base(bound),
+        kind: 'compact',
+        owner: bound.owner,
+        nonce: command.nonce,
+        status,
+      });
+      if (!context.session.compact) return result('unsupported');
+      const sessionID = command.owner.chatId;
+      const info = await snapshot(sessionID);
+      if (
+        !active(bound) ||
+        (bound.compact && bound.compact.expires > Date.now()) ||
+        bound.created !== info.time.created ||
+        bound.projectID !== info.projectID
+      )
+        return result('failed');
+      bound.compact = { nonce: command.nonce, expires: Date.now() + 300000 };
+      await context.session.compact({ sessionID, id: 'msg_' + command.nonce, delivery: 'queue' });
+      return result('pending');
+    }
     if (command.kind === 'revoke') {
       revoke(bound, 'V2_OWNER_REVOKED');
       return { revoked: true };
@@ -1460,6 +1538,7 @@ export async function startOpenCodeV2(
         'session.moved',
         'session.revert.committed',
         'session.compaction.started',
+        'session.compaction.failed',
         'session.compaction.ended',
       ],
       signal: abort.signal,

@@ -156,7 +156,9 @@ test('Actual generated wake entry imports relative assets and registers presenta
   assert.equal(entries.filter((e) => e.name === 'session.start').length, 1);
   assert.equal(entries.filter((e) => e.name === 'session.end').length, 1);
   assert.equal(entries.filter((e) => e.name === 'session.append').length, 1);
-  assert.equal(entries.length, 7);
+  assert.equal(entries.filter((e) => e.name === 'turn.start').length, 1);
+  assert.equal(entries.filter((e) => e.name === 'turn.complete').length, 1);
+  assert.equal(entries.length, 9);
 });
 
 test(

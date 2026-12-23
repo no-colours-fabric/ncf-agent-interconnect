@@ -9,6 +9,7 @@ export type McpSetupFormat = 'jsonc' | 'toml';
 export const openCodeAllowedTools = [
   'agent_connect',
   'agent_read',
+  'agent_compact',
   'agent_send',
   'agent_history',
   'agents_list',

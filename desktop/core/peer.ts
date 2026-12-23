@@ -67,6 +67,8 @@ const messageFrame = z
       (new Set(temporaryFileIds).size === temporaryFileIds.length &&
         temporaryFileIds.every((id) => envelope.attachments.some((file) => file.id === id))),
   );
+import { compactFrame, compactReply } from './compact.js';
+const automationHeader = 'x-ncf-automation';
 const temporaryFilesHeader = 'x-ncf-temporary-attachments';
 const attachmentLimitHeader = 'x-ncf-attachment-limit-mib';
 // Older peers already interpret this value as accepting any valid file size.
@@ -86,6 +88,8 @@ const nodeLabelHeader = 'x-ncf-node-label';
 const nodeLabelSchema = z.string().min(1).max(120);
 const frameSchema = z.discriminatedUnion('type', [
   messageFrame,
+  compactFrame,
+  compactReply,
   z.object({ type: z.literal('attachment/limit'), limitMiB: attachmentLimitSchema }).strict(),
   z.object({ type: z.literal('directory'), snapshot: directorySnapshotSchema }).strict(),
   z.object({ type: z.literal('identity'), label: nodeLabelSchema }).strict(),
@@ -126,6 +130,7 @@ interface Link {
   directorySupported: boolean;
   directoryApplicationSupported: boolean;
   identitySupported: boolean;
+  automation?: boolean;
   temporaryFilesSupported: boolean;
   attachmentLimitMiB: AttachmentLimit | undefined;
   generation: number;
@@ -352,6 +357,7 @@ export class PeerNetwork extends EventEmitter {
         if (req.headers[directoryApplicationHeader] === directoryApplicationVersion)
           headers.push(directoryApplicationHeader + ': ' + directoryApplicationVersion);
       }
+      if (req.headers[automationHeader] === '1') headers.push(automationHeader + ': 1');
       if (req.headers[temporaryFilesHeader] === '1') headers.push(temporaryFilesHeader + ': 1');
       if (headerAttachmentLimit(req.headers[attachmentLimitHeader]) !== undefined)
         headers.push(attachmentLimitHeader + ': ' + receiveAttachmentLimit);
@@ -436,6 +442,7 @@ export class PeerNetwork extends EventEmitter {
           req.headers[directoryApplicationHeader] === directoryApplicationVersion,
           req.headers[temporaryFilesHeader] === '1',
           headerAttachmentLimit(req.headers[attachmentLimitHeader]),
+          req.headers[automationHeader] === '1',
         ),
       );
     });
@@ -654,6 +661,7 @@ export class PeerNetwork extends EventEmitter {
           'x-node-id': this.settings.value.nodeId,
           'x-ncf-features': directoryFeature,
           [directoryApplicationHeader]: directoryApplicationVersion,
+          [automationHeader]: '1',
           [temporaryFilesHeader]: '1',
           [attachmentLimitHeader]: receiveAttachmentLimit,
           [nodeLabelHeader]: encodedNodeLabel(this.settings.value.nodeLabel),
@@ -681,6 +689,7 @@ export class PeerNetwork extends EventEmitter {
     directoryApplicationSupported = false,
     temporaryFilesSupported = false,
     attachmentLimitMiB?: AttachmentLimit,
+    automation = false,
   ): void {
     this.socketPeers.set(ws, peer.id);
     this.sockets.add(ws);
@@ -699,6 +708,7 @@ export class PeerNetwork extends EventEmitter {
         directoryApplicationSupported =
           response.headers[directoryApplicationHeader] === directoryApplicationVersion;
         remoteLabel = decodedNodeLabel(response.headers[nodeLabelHeader]);
+        automation = response.headers[automationHeader] === '1';
         temporaryFilesSupported = response.headers[temporaryFilesHeader] === '1';
         attachmentLimitMiB = headerAttachmentLimit(response.headers[attachmentLimitHeader]);
       });
@@ -750,6 +760,7 @@ export class PeerNetwork extends EventEmitter {
           link.directorySupported = directorySupported;
           link.directoryApplicationSupported = directorySupported && directoryApplicationSupported;
           link.identitySupported = remoteLabel !== undefined;
+          link.automation = automation;
           link.temporaryFilesSupported = temporaryFilesSupported;
           link.attachmentLimitMiB = attachmentLimitMiB;
           link.connecting = false;
@@ -788,6 +799,8 @@ export class PeerNetwork extends EventEmitter {
           )
         )
           throw new Error('Large attachments were not negotiated');
+        if (frame.type === 'message' && frame.envelope.notification && !automation)
+          throw new Error('Notifications were not negotiated');
         if (frame.type === 'message' && frame.temporaryFileIds && !temporaryFilesSupported)
           throw new Error('Temporary attachments were not negotiated');
         if (frame.type === 'directory' && !directorySupported)
@@ -808,6 +821,8 @@ export class PeerNetwork extends EventEmitter {
           }
           return;
         }
+        if ((frame.type === 'compact' || frame.type === 'compact/result') && !automation)
+          throw new Error('Compact was not negotiated');
         await this.onFrame(peer.id, frame);
       })().catch((e) => {
         if (link.generation !== generation) return;
@@ -891,6 +906,10 @@ export class PeerNetwork extends EventEmitter {
       ws.send(JSON.stringify(frame), (error) => (error ? reject(error) : resolve()));
     });
   }
+  canAutomate(peerId: string) {
+    const link = this.link(peerId);
+    return Boolean(link.socket && link.automation);
+  }
   send(peerId: string, frame: Frame): Promise<void> {
     const ws = this.link(peerId).socket;
     return ws
@@ -965,6 +984,8 @@ export class PeerNetwork extends EventEmitter {
   }
   message(envelope: Envelope, temporaryFileIds: string[] = []): Promise<void> {
     const link = this.link(envelope.toNode);
+    if (envelope.notification && !link.automation)
+      return Promise.reject(new Error('Peer does not support notifications'));
     if (
       link.socket &&
       envelope.attachments.some(({ size }) =>

@@ -27,6 +27,7 @@ export const wakeSinkHelloSchema = z
   .object({
     sessionId,
     nativeLeaseNonce: z.uuid(),
+    compact: z.literal(1).optional(),
     nativeIncoming: z.literal(1).optional(),
   })
   .strict();
@@ -105,6 +106,7 @@ export interface WakeSink {
   writer: HelperWriter;
   /** The gate started a notice of this stream: the mod and gate run in order. */
   verified: boolean;
+  compact?: 1;
   nativeIncoming?: 1;
 }
 export interface IssuedWake {
@@ -603,6 +605,7 @@ export class ClaudeSessions extends EventEmitter {
       nativeLeaseNonce: hello.nativeLeaseNonce,
       writer,
       verified: false,
+      ...(hello.compact ? { compact: hello.compact } : {}),
       ...(hello.nativeIncoming ? { nativeIncoming: hello.nativeIncoming } : {}),
     };
     this.sinks.set(sink.session, sink);

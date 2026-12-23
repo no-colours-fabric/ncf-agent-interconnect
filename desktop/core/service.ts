@@ -1,3 +1,5 @@
+import { Compactions } from './compact.js';
+import { publishNotifier, notificationInput, authorized } from './notifier.js';
 import { nodeFailure } from '../integrations/claude-diagnostics.js';
 import { errorCode } from '../integrations/diagnostic-codes.js';
 import { ManualChatChannels } from './manual-chat-channel.js';
@@ -178,6 +180,7 @@ export function codexThreadId(host: McpHost, verifiedTransport = false): string 
 }
 
 export class NodeService extends EventEmitter {
+  readonly compactions = new Compactions(this);
   store!: AgentStore;
   files!: FileStore;
   network!: PeerNetwork;
@@ -457,6 +460,7 @@ export class NodeService extends EventEmitter {
       (this.store.isTransferredRetry(envelope.id) ? automaticRetryNotice : '') +
       formatAgentMessagePresentation(
         {
+          notification: envelope.notification,
           fromNickname: envelope.fromNickname,
           sentAt: envelope.createdAt,
           deliveredAt,
@@ -543,6 +547,11 @@ export class NodeService extends EventEmitter {
   }
   private async publishIntegration(): Promise<void> {
     await mkdir(path.dirname(this.openCodePlugin), { recursive: true, mode: 0o700 });
+    await atomicJson(path.join(this.directory, 'Integrations', 'notify.json'), {
+      nodeId: this.settings.value.nodeId,
+      url: this.snapshot().mcpUrl,
+    });
+    await publishNotifier(path.dirname(this.openCodePlugin));
     for (const name of ['send-hash', 'opencode']) {
       const file = name + '.' + this.integrationExtension;
       const source = await readFile(new URL('../integrations/' + file, import.meta.url));
@@ -684,6 +693,7 @@ export class NodeService extends EventEmitter {
     } catch (e) {
       this.running = false;
       this.acceptingIntegrations = false;
+      this.compactions.close();
       if (this.lanSearch) await this.stopLanDiscovery();
       await this.adapters.close();
       await this.network.close();
@@ -2797,9 +2807,9 @@ export class NodeService extends EventEmitter {
                 : undefined;
             return {
               ...message,
-              ...(replyRef
+              ...(replyRef !== undefined
                 ? {
-                    replyRef,
+                    ...(replyRef && { replyRef }),
                     presentation: this.formatMessagePresentation(
                       message.envelope,
                       message.files,
@@ -2949,9 +2959,9 @@ export class NodeService extends EventEmitter {
               : undefined;
           return {
             ...message,
-            ...(replyRef
+            ...(replyRef !== undefined
               ? {
-                  replyRef,
+                  ...(replyRef && { replyRef }),
                   presentation: this.formatMessagePresentation(
                     message.envelope,
                     message.files,
@@ -3186,6 +3196,52 @@ export class NodeService extends EventEmitter {
       replyTo: address.replyTo,
     };
   }
+  async notifyAutomation(raw: unknown, auth: string | undefined) {
+    const input = notificationInput.safeParse(raw);
+    if (!input.success) return { status: 'rejected' };
+    const { node, to, id, text } = input.data;
+    const local = node === this.settings.value.nodeId;
+    if (
+      !(await authorized(this.directory, node, to, auth)) ||
+      !this.integrationsReady ||
+      (local
+        ? this.store.keyForNickname(to) === undefined
+        : !this.settings.value.peers.some((p) => p.id === node) ||
+          (this.network.states().some((p) => p.id === node && p.connected) &&
+            !this.network.canAutomate(node)))
+    )
+      return { status: 'rejected', id };
+    const envelope = envelopeSchema.parse({
+      protocol: 2,
+      id,
+      fromNode: this.settings.value.nodeId,
+      toNode: node,
+      notification: true,
+      fromNickname: 'Auto Notifier',
+      toNickname: to,
+      createdAt: new Date().toISOString(),
+      text,
+      replyTo: null,
+      attachments: [],
+    });
+    if (
+      this.store.get(id) ||
+      this.store.clearedState(id, 'out') ||
+      this.store.clearedState(id, 'in')
+    )
+      return { status: 'unknown', id };
+    if (local) {
+      this.store.insertLocal(envelope, true);
+      this.messageReady(envelope);
+    } else {
+      this.store.insert(envelope, 'out');
+      void this.network.message(envelope).catch(() => {
+        /* Replayed by the durable outbox. */
+      });
+    }
+    this.emit('change');
+    return { status: 'accepted', id };
+  }
   async send(
     args: SendInput & { connectionId: string },
     current?: () => void,
@@ -3221,6 +3277,7 @@ export class NodeService extends EventEmitter {
         const original = this.store.get(replyTo, 'in')?.envelope;
         if (
           !original ||
+          original.notification ||
           original.toNode !== this.settings.value.nodeId ||
           this.store.messageOwnerKey(replyTo, 'in') !== sourceKey ||
           original.fromNode !== recipientNode ||
@@ -3401,6 +3458,22 @@ export class NodeService extends EventEmitter {
     });
   }
   private async receive(peerId: string, frame: Frame): Promise<void> {
+    if (frame.type === 'compact/result') return this.compactions.result(peerId, frame);
+    if (frame.type === 'compact') {
+      const status = await this.compactions
+        .local('peer:' + peerId, frame.operationId, frame.agent, frame.waitMs)
+        .catch(() => 'pending' as const);
+      if (this.network.canAutomate(peerId))
+        await this.network
+          .send(peerId, {
+            type: 'compact/result',
+            requestId: frame.requestId,
+            operationId: frame.operationId,
+            status,
+          })
+          .catch(() => {});
+      return;
+    }
     if (frame.type === 'directory') {
       const link = this.network.states().find((state) => state.id === peerId);
       if (!link?.connected || !link.directorySupported)
@@ -3462,6 +3535,7 @@ export class NodeService extends EventEmitter {
   private async flush(peerId: string): Promise<void> {
     for (const row of this.store.pending('out'))
       if (row.envelope.toNode === peerId && this.store.get(row.envelope.id, 'out')) {
+        if (row.envelope.notification && !this.network.canAutomate(peerId)) continue;
         try {
           await this.network.message(
             row.envelope,
@@ -4508,6 +4582,7 @@ export class NodeService extends EventEmitter {
     clearTimeout(this.directoryPublish);
     this.directoryPublish = undefined;
     this.acceptingIntegrations = false;
+    this.compactions.close();
     this.opencodeV2.close();
     this.contexts.clear();
     this.codexSends.clear();

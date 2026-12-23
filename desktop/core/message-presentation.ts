@@ -15,6 +15,7 @@ export interface AgentMessagePresentationInput extends MessageDisplayContext {
   deliveredAt: number;
   text: string;
   files: readonly MessagePresentationFile[];
+  notification?: boolean;
   replyRef: string;
 }
 
@@ -91,7 +92,12 @@ export function formatAgentMessagePresentation(
     throw new Error('Invalid message text');
   if (!Number.isSafeInteger(input.deliveredAt) || input.deliveredAt < 0)
     throw new Error('Invalid message timestamp');
-  if (!replyReference.test(input.replyRef)) throw new Error('Invalid reply reference');
+  if (
+    input.notification
+      ? input.replyRef !== '' || fromNickname !== 'Auto Notifier'
+      : !replyReference.test(input.replyRef)
+  )
+    throw new Error('Invalid reply reference');
   if (!Array.isArray(input.files) || input.files.length > 16)
     throw new Error('Invalid message attachments');
 
@@ -114,7 +120,9 @@ export function formatAgentMessagePresentation(
     : '';
   const sender = markdownName(JSON.stringify(fromNickname));
   const render = (deliveryTime: string) =>
-    `**Incoming NCF Agent Interconnect**\nFrom: ${sender}\nSent: ${sent}\nDelivered: ${deliveryTime}\n\n${input.text}${attachments}\n\nReply-To ${sender}: ${input.replyRef}\n${agentReplyInstruction(input.replyRef)}`;
+    input.notification
+      ? `**Incoming NCF Agent Interconnect**\nFrom: Auto Notifier\nSent: ${sent}\nDelivered: ${deliveryTime}\n\n${input.text}`
+      : `**Incoming NCF Agent Interconnect**\nFrom: ${sender}\nSent: ${sent}\nDelivered: ${deliveryTime}\n\n${input.text}${attachments}\n\nReply-To ${sender}: ${input.replyRef}\n${agentReplyInstruction(input.replyRef)}`;
   const text = render(delivered);
   if (!repeated?.(text)) return text;
   return render(

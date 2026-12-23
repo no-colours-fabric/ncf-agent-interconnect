@@ -2,6 +2,8 @@ import { mkdir, writeFile, copyFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
+await mkdir('build/integrations', { recursive: true });
+await copyFile('desktop/integrations/ncfai.mjs', 'build/integrations/ncfai.mjs');
 const table = Array.from({ length: 256 }, (_, i) => {
   let n = i;
   for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;

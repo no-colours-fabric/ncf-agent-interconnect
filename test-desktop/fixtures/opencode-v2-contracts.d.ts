@@ -63,6 +63,7 @@ export type PinnedEventType =
   | 'session.moved'
   | 'session.revert.committed'
   | 'session.compaction.started'
+  | 'session.compaction.failed'
   | 'session.compaction.ended'
   | `rpc.${string}`;
 

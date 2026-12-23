@@ -18,9 +18,11 @@ if (
   !binary ||
   !path.isAbsolute(binary) ||
   !['direct', 'default'].includes(mode) ||
-  !['standard', 'deep'].includes(scenario)
+  !['standard', 'deep', 'compact'].includes(scenario)
 )
-  throw Error('Usage: native-opencode.mjs /absolute/path/to/opencode default|direct [deep]');
+  throw Error(
+    'Usage: native-opencode.mjs /absolute/path/to/opencode default|direct [deep|compact]',
+  );
 const exe = binary;
 const deep = scenario === 'deep';
 const dir = await mkdtemp(path.join(tmpdir(), 'opra-native-')),
@@ -163,6 +165,10 @@ const mock = createServer(async (req, res) => {
     kind: tool ?? 'text',
     incoming: last?.role === 'user' && current.includes('QA exact session message'),
   });
+  const content =
+    scenario === 'compact'
+      ? '## Objective\nVerify isolated compaction.\n\n## Work State\n### Completed\n- Test message recorded.\n\n## Next Move\n- Verify the exact session.'
+      : 'QA complete';
   const id = 'chatcmpl-qa' + requests.length;
   const fn = tool ? { name: tool, arguments: JSON.stringify(args) } : undefined;
   if (!input.stream) {
@@ -175,7 +181,7 @@ const mock = createServer(async (req, res) => {
         choices: [
           {
             index: 0,
-            message: { role: 'assistant', content: 'QA complete' },
+            message: { role: 'assistant', content },
             finish_reason: 'stop',
           },
         ],
@@ -202,7 +208,7 @@ const mock = createServer(async (req, res) => {
           role: 'assistant',
           tool_calls: [{ index: 0, id: 'call_' + randomUUID(), type: 'function', function: fn }],
         }
-      : { role: 'assistant', content: 'QA complete' },
+      : { role: 'assistant', content },
   );
   send({}, tool ? 'tool_calls' : 'stop');
   res.end('data: [DONE]\n\n');
@@ -385,6 +391,35 @@ try {
         .digest('hex'),
       digest,
     );
+  }
+  if (scenario === 'compact') {
+    const result = await service.compactions.request(a, { agent: 'QA SECOND', waitMs: 20000 });
+    console.log('Compact other', version, result.status);
+    assert.equal(result.status, 'completed');
+    const own = await service.compactions.request(a, {});
+    assert.equal(own.status, 'pending');
+    const done = await service.compactions.request(a, {
+      operationId: own.operationId,
+      waitMs: 20000,
+    });
+    console.log('Compact self', done.status);
+    assert.equal(done.status, 'completed');
+    for (const [n, c] of [
+      ['FIRST', a],
+      ['SECOND', b],
+      ['SIBLING', sibling],
+    ])
+      assert.deepEqual(service.store.bindingForNickname('QA ' + n), c);
+    assert.equal(service.store.get(sent.id, 'in')?.state, 'processed');
+    for (const { digest } of files) {
+      const copy = await service.receiveFile(b.connectionId, sent.id, digest);
+      assert.equal(
+        createHash('sha256')
+          .update(await readFile(copy.localPath))
+          .digest('hex'),
+        digest,
+      );
+    }
   }
   if (deep) {
     const entered = new Promise((resolve) => {

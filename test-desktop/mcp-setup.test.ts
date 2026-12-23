@@ -346,8 +346,8 @@ test('OpenCode v1 adds the server, plugin and exact tool permissions without rep
   assert.equal(parsed.mcp.other.url, 'https://example.invalid');
   assert.equal(parsed.theme, 'dark');
   assert.ok(edit.content.includes('// kept'));
-  assert.equal(edit.changes.length, 12);
-  assert.equal(Object.keys(parsed.permission).length, 10);
+  assert.equal(edit.changes.length, 13);
+  assert.equal(Object.keys(parsed.permission).length, 11);
   assert.deepEqual(
     parsed.permission,
     Object.fromEntries(openCodeAllowedTools.map((tool) => [tool, 'allow'])),
@@ -385,7 +385,7 @@ test('OpenCode v1 upgrades an existing setup only on owner Apply and backs up th
     plan.files[0].changes.filter(
       ({ scope, action }) => scope.startsWith('permission.') && action === 'add',
     ).length,
-    9,
+    10,
   );
   assert.equal(await readFile(filename, 'utf8'), source);
   const result = await service.apply(owner, plan.planId, false);

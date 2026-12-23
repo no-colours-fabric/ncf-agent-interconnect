@@ -68,7 +68,7 @@ test('v2 owner Apply preserves unrelated config and coherent no-op keeps credent
     { action: 'corporate_query', resource: '*', effect: 'deny' },
     ...openCodeAllowedTools.map((action) => ({ action, resource: '*', effect: 'allow' })),
   ]);
-  assert.equal(parsed.permissions.length, 11);
+  assert.equal(parsed.permissions.length, 12);
   assert.ok(
     !parsed.permissions.some(({ action }: { action: string }) =>
       action.endsWith('agent_clear_history'),
@@ -106,7 +106,7 @@ test('v2 permission-only upgrade leaves its active target credential and registr
   const upgrade = await setup.v2Preview('window', target);
   assert.equal(upgrade.targetId, initial.targetId);
   assert.equal(upgrade.requiresReplacement, false);
-  assert.equal(upgrade.files[0].changes.filter(({ action }) => action === 'add').length, 9);
+  assert.equal(upgrade.files[0].changes.filter(({ action }) => action === 'add').length, 10);
   setup.v2Discard('window', upgrade.planId);
   assert.equal(await readFile(target.configurationPath, 'utf8'), old);
   const reviewed = await setup.v2Preview('window', target);

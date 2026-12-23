@@ -208,8 +208,13 @@ try {
   const sendSchema = tools.tools.find(tool => tool.name === 'agent_send').inputSchema;
   assert.ok(opencode.getInstructions().includes('Reply-To')); assert.ok(opencode.getInstructions().includes('agent_send'));
   assert.ok(sendSchema.properties.replyRef);
+  assert.ok(opencode.getInstructions().includes('ncfai notify'));
+  const cli = (await manual.callTool({ name: 'node_status', arguments: {} })).structuredContent.cli;
+  assert.equal(cli.path, path.join(directory, 'Integrations', process.platform === 'win32' ? 'ncfai.cmd' : 'ncfai'));
+  assert.ok((await readFile(cli.path)).length);
+  assert.ok((await readFile(path.join(directory, 'Integrations', 'ncfai.mjs'))).length);
   assert.deepEqual(tools.tools.map(tool => tool.name).sort(), [
-    'agent_clear_history', 'agent_connect', 'agent_disconnect', 'agent_history',
+    'agent_clear_history', 'agent_compact', 'agent_connect', 'agent_disconnect', 'agent_history',
     'agent_read', 'agent_rename', 'agent_send', 'agents_list', 'attachment_receive', 'attachment_stage',
     'connection_events', 'node_peers', 'node_status',
   ]);

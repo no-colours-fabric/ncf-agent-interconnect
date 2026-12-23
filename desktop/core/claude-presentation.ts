@@ -82,7 +82,7 @@ export function pageFrom(output) {
       !object(row) ||
       row.direction !== 'in' ||
       !integer(row.sequence) ||
-      !/^r(?:0[0-9a-z]{4,10}|[1-9a-z][0-9a-z]{0,10})$/.test(row.replyRef ?? '') ||
+      (e?.notification===true ? (row.replyRef!==undefined || e.fromNickname!=='Auto Notifier') : !/^r(?:0[0-9a-z]{4,10}|[1-9a-z][0-9a-z]{0,10})$/.test(row.replyRef ?? '')) ||
       !presentation(row.presentation) ||
       !object(e) ||
       e.protocol !== 2 ||

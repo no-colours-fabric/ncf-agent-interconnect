@@ -829,6 +829,68 @@ export class CodexQueueAdapter implements AgentAdapter {
     return { id: threadId, path: thread.path, state };
   }
 
+  async compact(job: import('./compact.js').CompactJob): Promise<import('./compact.js').Outcome> {
+    const threadId = this.profile.threadId;
+    if (!threadId || threadId !== job.binding.chatId) return 'failed';
+    const deadline = Date.now() + 300000;
+    let issued = false;
+    let baseline: string | undefined;
+    const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 500).unref());
+    while (job.current() && Date.now() < deadline) {
+      try {
+        const status = await this.run(async (call, shared) => {
+          if (!shared) return issued ? ('pending' as const) : ('unsupported' as const);
+          const thread = await this.verifyThread(call, shared);
+          if (!job.current()) return 'failed' as const;
+          if (!issued) {
+            if (thread.state === 'active') return;
+            if (thread.state === 'notLoaded') {
+              await call('thread/resume', { threadId, excludeTurns: true });
+              if ((await this.verifyThread(call, shared)).state !== 'idle') return;
+            } else if (thread.state !== 'idle') return 'failed' as const;
+            baseline = (await this.latestTurn(call, threadId))?.id;
+            if (!job.current()) return 'failed' as const;
+            issued = true;
+            try {
+              await call('thread/compact/start', { threadId });
+            } catch (error) {
+              if (error instanceof CodexRpcRejection)
+                return error.code === -32601 ? ('unsupported' as const) : ('failed' as const);
+              throw error;
+            }
+            return;
+          }
+          const page = await call('thread/turns/list', {
+            threadId,
+            limit: 4,
+            sortDirection: 'desc',
+            itemsView: 'full',
+          });
+          if (!Array.isArray(page.data)) return;
+          const turns = page.data;
+          const index = baseline ? turns.findIndex((t) => t.id === baseline) : turns.length;
+          if (index < 1) return;
+          const turn = turns[index - 1];
+          if (!turn?.id || !Array.isArray(turn.items)) return;
+          if (turn.items.some((i: { type: string }) => i.type === 'userMessage'))
+            return 'pending' as const;
+          if (turn.status === 'failed' || turn.status === 'interrupted') return 'failed' as const;
+          if (
+            turn.status === 'completed' &&
+            turn.items.some((i: { type: string }) => i.type === 'contextCompaction')
+          )
+            return 'completed' as const;
+        });
+        if (status) return status;
+      } catch (error) {
+        if (error instanceof CodexRpcRejection)
+          return error.code === -32601 ? 'unsupported' : issued ? 'pending' : 'failed';
+        if (!issued) return 'failed';
+      }
+      await pause();
+    }
+    return issued ? 'pending' : 'failed';
+  }
   async hasExactChat(): Promise<boolean> {
     return this.run(async (call, shared) => {
       let thread;

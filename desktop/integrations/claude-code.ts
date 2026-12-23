@@ -718,6 +718,7 @@ export async function runWakeStream(
         body: JSON.stringify({
           sessionId,
           nativeLeaseNonce: lease.nonce,
+          ...(process.argv.includes('--compact') ? { compact: 1 } : {}),
           ...(nativeIncoming ? { nativeIncoming: 1 } : {}),
         }),
         redirect: 'error',
@@ -734,6 +735,12 @@ export async function runWakeStream(
             connected = true;
             delay = 1000;
           }
+          if (
+            line.type === 'compact' &&
+            typeof line.ticket === 'string' &&
+            /^[a-f0-9]{64}$/.test(line.ticket)
+          )
+            write(JSON.stringify({ type: 'compact', ticket: line.ticket }) + '\n');
           if (
             line.type === 'wake' &&
             typeof line.claim === 'string' &&

@@ -7,6 +7,13 @@ This is the entry point for engineers working on the application. The primary
 covers installation, client configuration and optional pairing from the owner's
 point of view. Product operation does not require the source workflow below.
 
+## Compact and notification contracts
+
+- `agent_compact({})` starts native compaction of the calling chat. End that turn so the client can become idle. To target another agent use `agent_compact({agent: "Dana", waitMs: 15000})`. Add `node` for a paired peer. A caller using a manual binding supplies its own connection capability as for history.
+- Check a pending result with `agent_compact({operationId, waitMs: 15000})` on the same node. The maximum wait per call is 25 seconds. Only `completed` confirms native completion. A rejected request or changed binding returns `failed`. Clients without a native route return `unsupported`. Querying an operation never issues another native command.
+- MCP initialization advertises script notifications. `node_status.cli` provides the launcher path, syntax and permission guidance. The [notification commands](usage.md#send-a-notification-from-a-script) use a recipient grant scoped to the node UUID and normalized name. The grant is separate from the MCP credential. A script with local user access shares that user's trust boundary.
+- A notification has the system marker and no reply address, files or reply link. An ordinary registered agent with the same display name keeps its own address and history. Both nodes must support notifications for a paired delivery.
+
 ## Platform parity
 
 Deliver the same user-visible capabilities on macOS, Windows and Linux. Keep
