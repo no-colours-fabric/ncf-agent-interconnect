@@ -11,3 +11,7 @@ A temporary local provider prepared a scratch chat. The unchanged NCF adapter fr
 The owner separately reported successful thread-follower-steer-turn on Windows 26.1111.2228.0. No Windows runtime test was performed here.
 
 [OpenAI macOS update feed](https://persistent.oaistatic.com/codex-app-prod/appcast-26.1117.41037.xml)
+
+## Holding the rollback build for manual package updates
+
+On 25 November the extracted 26.1111.71704 CLI reported `in_app_updates` as a stable feature enabled by default in a temporary profile. Its desktop renderer passes the disabled feature state to the updater and contains the managed-status text for Settings > General. OpenAI documents `[features]` with `in_app_updates = false` in the system requirements file, `/etc/codex/requirements.toml` on macOS. After a full quit and relaunch, verify the managed indicator. This device policy controls the built-in updater. A later approved package can be installed manually while the policy stays in effect. No system policy was installed or desktop restarted in this check. [Manage app updates](https://learn.chatgpt.com/docs/enterprise/manage-app-updates) · [System requirements location](https://learn.chatgpt.com/docs/enterprise/managed-configuration#locations-and-precedence)

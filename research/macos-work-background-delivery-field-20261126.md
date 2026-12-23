@@ -1,0 +1,22 @@
+# macOS background delivery after a normal ChatGPT launch
+
+On 2026-11-26 the owner installed NCF Agent Interconnect 1.1.0-alpha-3-20261126T134106 on an Apple Silicon Mac, enabled background delivery and reopened ChatGPT 26.1120.50957 from its ordinary icon. The aim was to verify active-turn delivery and unattended wake in the selected existing profile. The owner also reported a macOS security notification. This field check follows the [local prototype and isolated checks](chatgpt-owner-js-queue-prototype-macos.md).
+
+## Delivery
+
+The setting in the current graphical login matched the selected profile’s local App Server address. A read-only observer used that server to query the authorized chats. All five were initially `notLoaded`. The selected recipient had a completed previous turn, a live NCF binding and an empty native input queue. The observer read status and history only. Both sends used the normal NCF messaging tool.
+
+| Check                 | Evidence                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wake                  | The first message became the first native `userMessage` of a new turn in the exact recipient chat. The observer saw the recipient transition from `notLoaded` to `active` with that turn `inProgress`.                                                                                                                                                    |
+| Active turn           | Only after observing that turn in progress, the sender submitted the second message. It appeared as a later native `userMessage` under the same turn ID. The final assistant response included the exact acknowledgment requested only in the second message.                                                                                             |
+| Integrity and receipt | Each message appeared once. Each native client ID matched the corresponding NCF dispatch. UTF-8 SHA-256 of each complete native envelope, including formatting, Unicode, and the reply address, matched the NCF dispatch hash byte for byte. Both dispatches were admitted, both messages were processed, and neither remained in the recipient queue.    |
+| Window                | Before the sends the Electron main process recorded the sender’s chat route, and the renderer recorded the same chat as active. Neither log recorded a navigation or a change of active chat during the test. The observer did not activate a window, open the recipient, or use a manual inbox read. The window was not independently watched on screen. |
+
+This run establishes both delivery mechanisms for one previously bound chat in this Mac profile. It does not establish persistence across OS logout, behavior with ChatGPT fully quit, or Windows behavior. No latency threshold was used.
+
+## macOS security notification
+
+The macOS TCC log contained a denied App Management request (`kTCCServiceSystemPolicyAppBundles`). In the same request’s attribution record, the accessing process was Google Chrome, the requesting process was the system sandbox service and the responsible application was NCF Agent Interconnect. The log also showed a separate Full Disk Access denial. The records inspected did not identify the target application bundle or any successful modification. Both ChatGPT and NCF continued running, and the two delivery tests above passed with the denial in place. The observer did not change any privacy permission. The owner’s on-screen notification was reported verbally, so its exact wording was not verified.
+
+The Mac enable handler starts the verified vendor daemon and publishes the selected socket URL to the current graphical login. No new permissions were required by this field test. The tested chain does not establish why macOS assigned responsibility for Chrome to NCF.

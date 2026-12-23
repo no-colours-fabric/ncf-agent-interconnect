@@ -1,0 +1,15 @@
+diff --git a/ChatGPTWork.m b/ChatGPTWork.m
+--- a/ChatGPTWork.m
++++ b/ChatGPTWork.m
+@@ -95,7 +95,10 @@ int main(int argc, const char *argv[]) {
+         config.activates = YES;
+         config.arguments = @[[ @"--user-data-dir=" stringByAppendingString:
+                                HomePath(@"Library/Application Support/Codex-work")]];
+-        config.environment = @{@"CODEX_HOME": HomePath(@".codex-work")};
++        config.environment = @{
++            @"CODEX_HOME": HomePath(@".codex-work"),
++            @"CODEX_APP_SERVER_WS_URL": @""
++        };
+         [[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:@"/Applications/ChatGPT.app"]
+                                              configuration:config
+                                          completionHandler:^(NSRunningApplication *app, NSError *error) {

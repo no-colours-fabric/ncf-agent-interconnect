@@ -70,3 +70,27 @@ confirmation. Keep another test chat open to check exact selection.
 
 The installed-client scenario and Windows-to-macOS visual behavior remain
 unverified by the isolated suite.
+
+## Windows-to-macOS field check, 2026-11-26
+
+The owner authorized one Windows sender and the already restored macOS work
+chat. Before the test, `agent_connect` succeeded in that same chat with the
+existing connection ID. This run did not disconnect or transfer the binding.
+The receiver opened one 30-second `agent_read` at the current mailbox cursor.
+The Windows sender sent one uniquely marked three-line Unicode message through
+the regular NCF send tool.
+
+The read call started at 14:36:37.381 UTC. The sender envelope was created at
+14:36:55.507 UTC. The active Mac chat segment recorded the ordinary user message
+at 14:36:55.921 UTC, before the read returned at 14:36:55.984 UTC. These times
+establish overlap only. The read returned zero rows, the same cursor, and no
+copy of the marker in the MCP text response.
+
+The exact bound chat received one native user item with the expected client
+ID. Its complete UTF-8 envelope matched the NCF dispatch hash. The active
+rollout had one corresponding ordinary user-role message, and no matching
+queue entry remained. The receiving node recorded the incoming message as
+processed and its dispatch as admitted. The result establishes native chat
+priority over an already waiting read in this field case. The pre-release
+failure and uncertain-admission cases remain covered by the isolated tests
+above. No failure was induced on either working node.
