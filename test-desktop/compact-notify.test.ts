@@ -464,3 +464,26 @@ test('OpenCode v1 needs the exact session and a fresh manual summary before repo
   assert.equal(posts, 1);
   await adapter.stop();
 });
+
+test('an old in-memory v2 bridge declines Compact before any native request, even after the disk asset changes', async (t) => {
+  const { host, call, service, provision } = await openCodeV2ProductFixture(t, { legacy: true });
+  const session = host.addSession('ses_stale');
+  await call(session, 'agent_connect', { nickname: 'Legacy' });
+  const owner = service.store.bindingForNickname('Legacy')!;
+  const { bridge } = await service.opencodeV2.identity(
+    provision.targetId,
+    provision.generation,
+    session,
+  );
+  assert.equal(bridge.supportsCompact, true);
+  bridge.supportsCompact = false;
+  const commands = t.mock.method(service.opencodeV2, 'command');
+  const first = await service.compactions.request(owner, {});
+  const result = await service.compactions.request(owner, {
+    operationId: first.operationId,
+    waitMs: 1000,
+  });
+  assert.equal(result.status, 'unsupported');
+  assert.equal(commands.mock.calls.filter((c) => c.arguments[1].kind === 'compact').length, 0);
+  assert.deepEqual(service.store.bindingForNickname('Legacy'), owner);
+});

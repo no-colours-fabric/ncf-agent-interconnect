@@ -12,6 +12,8 @@ import { parseOpenCodeV2Provision, type OpenCodeV2Provision } from './opencode-v
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 // Process-local invalidation only; credentials and delivery state never enter this signal.
 const publications = new EventEmitter();
+// Setup and the running node use different auth instances for the same directory.
+const publishers = new Set<string>();
 const filename = z.string().min(1).max(8192).refine(path.isAbsolute);
 export const openCodeV2TargetSchema = z
   .object({
@@ -32,6 +34,10 @@ const rowSchema = z
     configurationHash: z.string().regex(/^[a-f0-9]{64}$/),
     descriptorHash: z.string().regex(/^[a-f0-9]{64}$/),
     assetHash: z.string().regex(/^[a-f0-9]{64}$/),
+    stagedAssetHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
   })
   .strict();
 const registrySchema = z
@@ -189,7 +195,6 @@ export class OpenCodeV2Auth {
   private canonicalDirectory?: string;
   private readonly registryFile: string;
   private readonly security: OpenCodeV2PrivateFiles;
-  private publishing = false;
   constructor(
     directory: string,
     private readonly options: {
@@ -373,9 +378,9 @@ export class OpenCodeV2Auth {
       hash(provision.credential) !== row.credentialVerifier
     )
       throw new Error('V2_TARGET_DESCRIPTOR_MISMATCH');
-    const asset = await this.readPrivate(path.join(folder, 'index.js'));
+    const digest = hash(await this.readPrivate(path.join(folder, 'index.js')));
     if (
-      hash(asset) !== row.assetHash ||
+      (digest !== row.assetHash && digest !== row.stagedAssetHash) ||
       (requireConfiguration &&
         (await this.options.configurationHash(row.selected.configurationPath)) !==
           row.configurationHash)
@@ -458,6 +463,84 @@ export class OpenCodeV2Auth {
       registryStamp: registry.stamp,
     };
   }
+  // Publish an asset in place without touching the client's configuration, generation,
+  // credentials or the previous session fingerprint salt. Authorize both known byte
+  // sequences across the atomic rename so a crash cannot strand the installation.
+  async refreshAssets(nodeId: string, asset: string) {
+    if (publishers.has(this.root)) throw new Error('V2_TARGET_UPDATE_BUSY');
+    publishers.add(this.root);
+    const result = { updated: 0, skipped: 0 };
+    try {
+      const expected = hash(asset);
+      const initial = await this.registry();
+      for (const target of initial.value.targets) {
+        if (target.assetHash === expected && !target.stagedAssetHash) continue;
+        try {
+          const registry = await this.registry();
+          const row = registry.value.targets.find((item) => item.targetId === target.targetId);
+          if (!row || row.generation !== target.generation)
+            throw new Error('V2_TARGET_REGISTRY_CHANGED');
+          const provision = await this.verifyRow(row);
+          if (provision.nodeId !== nodeId) throw new Error('V2_TARGET_DESCRIPTOR_MISMATCH');
+          const folder = this.generation(row);
+          const file = path.join(folder, 'index.js');
+          if (
+            (await this.readPrivate(path.join(folder, 'package.json'))) !==
+            JSON.stringify({ type: 'module', main: 'index.js' })
+          )
+            throw new Error('V2_TARGET_DESCRIPTOR_MISMATCH');
+          const current = hash(await this.readPrivate(file));
+          if (current !== row.assetHash && current !== row.stagedAssetHash)
+            throw new Error('V2_TARGET_PUBLICATION_CHANGED');
+          if (current !== expected) {
+            row.assetHash = current;
+            row.stagedAssetHash = expected;
+            await this.replaceRegistry(registry);
+            await this.replacePrivate(file, asset, async () => {
+              if (
+                hash(await this.readPrivate(file)) !== current ||
+                (await this.options.configurationHash(row.selected.configurationPath)) !==
+                  row.configurationHash ||
+                (await this.registry()).stamp !== registry.stamp
+              )
+                throw new Error('V2_TARGET_PUBLICATION_CHANGED');
+            });
+            result.updated++;
+          }
+          row.assetHash = expected;
+          delete row.stagedAssetHash;
+          await this.replaceRegistry(registry);
+        } catch {
+          // A modified or inaccessible profile must not prevent other targets from updating.
+          result.skipped++;
+        }
+      }
+      return result;
+    } finally {
+      publishers.delete(this.root);
+    }
+  }
+
+  private async replaceRegistry(registry: { value: Registry; stamp: string }) {
+    const data = JSON.stringify(registrySchema.parse(registry.value));
+    await this.replacePrivate(this.registryFile, data, async () => {
+      if ((await this.registry()).stamp !== registry.stamp)
+        throw new Error('V2_TARGET_REGISTRY_CHANGED');
+    });
+    registry.stamp = hash(data);
+  }
+  private async replacePrivate(file: string, data: string, guard: () => Promise<void>) {
+    const temp = path.join(path.dirname(file), '.refresh-' + randomUUID() + '.tmp');
+    try {
+      await this.writePrivate(temp, data);
+      await guard();
+      await this.checkedPath(temp);
+      await this.checkedPath(file);
+      await rename(temp, file);
+    } finally {
+      await unlink(temp).catch(() => {});
+    }
+  }
   /** Called only inside the owner's guarded Apply transaction. */
   async stage(draft: OpenCodeV2AuthDraft, asset: string): Promise<void> {
     if (draft.existing) return;
@@ -480,8 +563,8 @@ export class OpenCodeV2Auth {
     asset: string,
     configurationHash: string,
   ): Promise<void> {
-    if (this.publishing) throw new Error('V2_TARGET_UPDATE_BUSY');
-    this.publishing = true;
+    if (publishers.has(this.root)) throw new Error('V2_TARGET_UPDATE_BUSY');
+    publishers.add(this.root);
     let temporary: string | undefined;
     try {
       const registry = await this.registry();
@@ -547,7 +630,7 @@ export class OpenCodeV2Auth {
         /* Already committed. */
       }
     } finally {
-      this.publishing = false;
+      publishers.delete(this.root);
       if (temporary) await unlink(temporary).catch(() => {});
     }
   }

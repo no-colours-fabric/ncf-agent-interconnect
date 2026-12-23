@@ -1597,6 +1597,7 @@ export async function startOpenCodeV2(
           eventResponse = response;
           response.writeHead(200, {
             'content-type': 'text/event-stream',
+            'x-ncf-compact': '1',
             'cache-control': 'no-store',
           });
           response.write(': connected\n\n');

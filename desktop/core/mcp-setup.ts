@@ -968,6 +968,12 @@ export class OpenCodeV2SetupService extends McpSetupService {
       };
     }
   }
+  private bundledAsset() {
+    return (
+      this.v2Options.asset?.() ??
+      readFile(new URL('../integrations/opencode-v2.js', import.meta.url), 'utf8')
+    );
+  }
   private async planFor(target: OpenCodeV2SetupTarget): Promise<V2SetupPlan> {
     const legacy = await new McpSetupPaths(this.v2Options.stateDirectory).get('opencode');
     let collision = false;
@@ -1033,8 +1039,7 @@ export class OpenCodeV2SetupService extends McpSetupService {
       );
     let asset: string;
     try {
-      asset = await (this.v2Options.asset?.() ??
-        readFile(new URL('../integrations/opencode-v2.js', import.meta.url), 'utf8'));
+      asset = await this.bundledAsset();
     } catch {
       throw new V2SetupUnavailable(
         'asset-unavailable',
@@ -1167,7 +1172,11 @@ export class OpenCodeV2SetupService extends McpSetupService {
               { id: 'configuration', path: target.configurationPath, state: 'not-configured' },
             ],
           };
-        const state = hasOpenCodeV2ToolPermissions(source.content) ? 'configured' : 'needs-update';
+        const bundled = await this.bundledAsset();
+        const state =
+          row.assetHash === digest(bundled) && hasOpenCodeV2ToolPermissions(source.content)
+            ? 'configured'
+            : 'needs-update';
         return {
           client: 'opencode-v2',
           target,

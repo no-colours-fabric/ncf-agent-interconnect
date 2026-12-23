@@ -65,6 +65,7 @@ interface Bridge {
   ready: boolean;
   requests: number;
   receiverReady?: boolean;
+  supportsCompact?: boolean;
 }
 export interface OpenCodeV2Invocation {
   readonly nonce: string;
@@ -466,6 +467,7 @@ export class OpenCodeV2Bridges {
         bridge.abort.signal.aborted
       )
         throw new Error('V2_BRIDGE_UNAVAILABLE');
+      bridge.supportsCompact = response.headers['x-ncf-compact'] === '1';
       bridge.ready = true;
       this.unsupported.delete(input.targetId);
       this.changed?.();
@@ -922,6 +924,8 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       !job.current()
     )
       return 'failed';
+    // The process may still be running the previous plugin after an on-disk upgrade.
+    if (!identity.bridge.supportsCompact) return 'unsupported';
     return new Promise((resolve) => {
       const abort = () => finish('pending');
       const timer = setTimeout(abort, 300000).unref();

@@ -1,5 +1,4 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { publishManagedFile } from './integration-assets.js';
 import path from 'node:path';
 import { claudePlugin } from '../integrations/claude-code.js';
 import { claudeToolPrefix } from './claude-sessions.js';
@@ -371,12 +370,6 @@ export async function publishClaudePlugin(
   files: Record<string, string>,
 ): Promise<void> {
   for (const [relative, content] of Object.entries(files)) {
-    const target = path.join(root, ...relative.split('/'));
-    const current = await readFile(target, 'utf8').catch(() => undefined);
-    if (current === content) continue;
-    await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-    const temporary = target + '.' + randomUUID() + '.tmp';
-    await writeFile(temporary, content, { mode: 0o600, flag: 'wx' });
-    await rename(temporary, target);
+    await publishManagedFile(root, relative, content);
   }
 }

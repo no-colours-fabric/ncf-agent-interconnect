@@ -248,3 +248,66 @@ test('v2 private canonical guard accepts an explicitly selected node-directory a
     draft.provision.targetId,
   );
 });
+
+test('runtime refresh keeps verified identities and leaves a modified sibling untouched', async (t) => {
+  const { root, auth, draft, target, configurationHash } = await fixture(t);
+  const node = draft.provision.nodeId;
+  const sibling = { ...target, configurationPath: path.join(root, 'sibling.json') };
+  await auth.stage(draft, 'initial');
+  await writeFile(target.configurationPath, 'original user settings');
+  await auth.activate(draft, 'initial', await configurationHash(target.configurationPath));
+  const other = await auth.prepare(sibling, node, draft.provision.nodeUrl);
+  await auth.stage(other, 'initial');
+  await writeFile(sibling.configurationPath, 'second');
+  await auth.activate(other, 'initial', await configurationHash(sibling.configurationPath));
+  await writeFile(target.configurationPath, 'user changes');
+  const file = path.join(other.generationDirectory, 'index.js');
+  const descriptor = path.join(other.generationDirectory, 'ncf-target.json');
+  const before = await readFile(descriptor);
+  const registry = path.join(auth.root, 'targets.json');
+  assert.deepEqual(await auth.refreshAssets(node, 'new'), { updated: 1, skipped: 1 });
+  assert.equal(await readFile(path.join(draft.generationDirectory, 'index.js'), 'utf8'), 'initial');
+  assert.equal(await readFile(target.configurationPath, 'utf8'), 'user changes');
+  assert.equal(await readFile(file, 'utf8'), 'new');
+  assert.deepEqual(await readFile(descriptor), before);
+  const next = new OpenCodeV2Auth(root, { configurationHash });
+  const p = other.provision;
+  assert.equal(
+    (await next.authenticate(p.targetId, p.generation, p.credential)).assetHash,
+    digest('new'),
+  );
+  const stamps = async () =>
+    Promise.all(
+      [registry, file, descriptor, sibling.configurationPath].map(
+        async (f) => (await lstat(f, { bigint: true })).ino,
+      ),
+    );
+  const prior = await stamps();
+  assert.deepEqual(await next.refreshAssets(node, 'new'), { updated: 0, skipped: 1 });
+  assert.deepEqual(await stamps(), prior);
+  await writeFile(file, 'modified');
+  assert.equal((await next.refreshAssets(node, 'latest')).updated, 0);
+  assert.equal(await readFile(file, 'utf8'), 'modified');
+  await assert.rejects(next.authenticate(p.targetId, p.generation, p.credential));
+});
+for (const phase of ['before', 'after'])
+  test('runtime refresh recovers after interruption ' + phase + ' module rename', async (t) => {
+    const { root, auth, draft, target, configurationHash } = await fixture(t);
+    await auth.stage(draft, 'old');
+    await writeFile(target.configurationPath, 'config');
+    await auth.activate(draft, 'old', await configurationHash(target.configurationPath));
+    const file = path.join(draft.generationDirectory, 'index.js');
+    const registry = path.join(auth.root, 'targets.json');
+    const data = JSON.parse(await readFile(registry, 'utf8'));
+    data.targets[0].stagedAssetHash = digest('new');
+    await writeFile(registry, JSON.stringify(data));
+    if (phase === 'after') await writeFile(file, 'new');
+    const restarted = new OpenCodeV2Auth(root, { configurationHash });
+    const p = draft.provision;
+    await restarted.authenticate(p.targetId, p.generation, p.credential);
+    assert.equal((await restarted.refreshAssets(p.nodeId, 'new')).skipped, 0);
+    assert.equal(await readFile(file, 'utf8'), 'new');
+    assert.equal((await restarted.current(target))?.stagedAssetHash, undefined);
+    await writeFile(file, 'old');
+    await assert.rejects(restarted.authenticate(p.targetId, p.generation, p.credential));
+  });

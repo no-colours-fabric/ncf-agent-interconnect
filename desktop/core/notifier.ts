@@ -1,6 +1,7 @@
 import path from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
-import { readFile, writeFile, rename, lstat } from 'node:fs/promises';
+import { publishManagedFile } from './integration-assets.js';
+import { createHash } from 'node:crypto';
+import { readFile, lstat } from 'node:fs/promises';
 import { z } from 'zod';
 import { nicknameKey, nicknameSchema } from '../shared/contracts.js';
 import { secretMatches } from './peer.js';
@@ -71,8 +72,6 @@ export async function publishNotifier(dir: string) {
     [script, data],
     [command, body],
   ] as const) {
-    const tmp = name + '.' + randomUUID() + '.tmp';
-    await writeFile(tmp, bytes, { flag: 'wx', mode: 0o700 });
-    await rename(tmp, name);
+    await publishManagedFile(dir, path.basename(name), bytes, 0o700);
   }
 }

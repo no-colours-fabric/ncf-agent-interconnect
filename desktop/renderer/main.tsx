@@ -3,6 +3,7 @@ import { PairingApprovalPopup } from './PairingApprovalPopup.js';
 import { AttachmentCleanup } from './AttachmentCleanup.js';
 import { AttachmentLimitSettings } from './AttachmentLimitSettings.js';
 import { defaultAttachmentLimitMiB } from '../shared/attachment-limit.js';
+import { applicationSetupClients } from './application-setup-model.js';
 import { InstallationRestartNotice } from './InstallationRestartNotice.js';
 import { OverviewApplications } from './OverviewApplications.js';
 import { OverviewConnections } from './OverviewConnections.js';
@@ -791,6 +792,14 @@ function App({
       />
       <InstallationRestartNotice
         open={windowVisible && installationRestartPending}
+        review={applicationSetupClients.filter(
+          (client) =>
+            (client === 'opencode-v2'
+              ? applicationSetupStates[client].status
+              : setupStatuses.statuses[client]
+            )?.state === 'needs-update',
+        )}
+        onReview={() => navigate('mcp')}
         locale={locale}
         onClose={() => {
           if (installationRestartDismissal.current !== 'idle') return;

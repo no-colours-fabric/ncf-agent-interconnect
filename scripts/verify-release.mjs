@@ -428,9 +428,22 @@ try {
   assert.ok(!JSON.stringify(v2Preview).includes('Bearer '));
   const v2Apply = await v2Setup.v2Apply('packaged-verifier', v2Preview.planId, v2Target, false);
   assert.equal(v2Apply.status, 'applied', v2Apply.error);
-  const v2Configuration = JSON.parse(await readFile(v2Target.configurationPath, 'utf8'));
+  const v2Saved = await readFile(v2Target.configurationPath, 'utf8');
+  const v2Configuration = JSON.parse(v2Saved);
   const { fileURLToPath } = await import('node:url');
   const v2Directory = fileURLToPath(v2Configuration.plugins[0].package);
+  assert.equal(await readFile(path.join(v2Directory, 'index.js'), 'utf8'), await readFile(path.join(packagedArchive, 'build/integrations/opencode-v2.js'), 'utf8'));
+  // Exercise a package upgrade on the same private profile without another Apply.
+  const v2Descriptor = await readFile(path.join(v2Directory, 'ncf-target.json'), 'utf8');
+  const v2Previous = await cursorService.opencodeV2.auth.refreshAssets(cursorService.settings.value.nodeId, 'export default {};');
+  assert.equal(v2Previous.updated, 1);
+  assert.equal((await v2Setup.v2Status(v2Target)).state, 'needs-update');
+  await cursorService.close();
+  cursorService = new ownedCore.NodeService(cursorService.directory);
+  await cursorService.open();
+  assert.ok((await readFile(v2Target.configurationPath,'utf8')) === v2Saved, 'The client configuration must stay unchanged');
+  assert.ok((await readFile(path.join(v2Directory, 'ncf-target.json'),'utf8')) === v2Descriptor, 'The target must be preserved');
+  assert.equal((await v2Setup.v2Status(v2Target)).state, 'configured');
   assert.equal(await readFile(path.join(v2Directory, 'index.js'), 'utf8'), await readFile(path.join(packagedArchive, 'build/integrations/opencode-v2.js'), 'utf8'));
   const v2Plugin = await import(pathToFileURL(path.join(v2Directory, 'index.js')).href);
   const v2Workspace = path.join(cursorService.directory, 'v2-workspace'); await mkdir(v2Workspace, { recursive: true });

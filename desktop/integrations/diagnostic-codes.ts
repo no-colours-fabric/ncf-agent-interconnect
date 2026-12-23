@@ -15,6 +15,7 @@ const outcomes = new Set(
   ),
 );
 const clientEvents = [
+  /^opencode-v2\.refresh\.(?:failed|skipped)$/,
   /^cursor\.(?:before|after)\.(?:server|command|remote|output|marker|witness|arguments|bridge-missing|pending-missing|key|descriptor|response|http-[1-5]\d\d|timeout|refused|reset|failed|prepared|accepted|rejected)$/,
   /^codex\.(?:profile|desktop_owner|app_server|chat|queue|history|transcript|turn)\.(?:missing|ambiguous|different|ephemeral|unavailable|failed)$/,
   /^http\.reject\.[4-5]\d\d$/,

@@ -157,6 +157,23 @@ automatically or disable Electron or operating-system security controls.
 
 Follow [AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+### Updating client integrations
+
+Refresh NCF-owned runtime files when the node starts. Keep stable paths for the
+OpenCode v1 plugin, Claude Code marketplace and hooks, and the notification
+launcher. Cursor and Grok Build, Cursor Agent in AionUi and the ChatGPT hook
+use the installed package directly. A running client may need to restart before
+it loads new code. Never change a client profile or grant permissions on startup.
+Surface required configuration changes in Applications and keep Apply, Connect
+and replacement confirmation under the user's control.
+
+For each saved OpenCode v2 target, verify the managed settings, node identity,
+private files and previous asset before replacing the plugin. Keep the generation,
+credential and session fingerprints unchanged. During replacement, record the
+two allowed hashes in the private registry. Finish an interrupted replacement
+on the next startup. An unavailable profile must not block another profile.
+Check capabilities on the active connection before sending a new command.
+
 ## Interface layout
 
 When adding an alert to an application card, connect its visible state to the

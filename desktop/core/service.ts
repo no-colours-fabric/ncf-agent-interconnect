@@ -6,7 +6,8 @@ import { ManualChatChannels } from './manual-chat-channel.js';
 import { CodexSends } from './codex-send.js';
 import { EventEmitter } from 'node:events';
 import { randomUUID, createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename, lstat, realpath } from 'node:fs/promises';
+import { publishManagedFile, requireAssetDirectory } from './integration-assets.js';
+import { mkdir, readFile, lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -546,7 +547,7 @@ export class NodeService extends EventEmitter {
     return path.join(this.directory, 'Integrations', 'opencode.' + this.integrationExtension);
   }
   private async publishIntegration(): Promise<void> {
-    await mkdir(path.dirname(this.openCodePlugin), { recursive: true, mode: 0o700 });
+    await requireAssetDirectory(path.dirname(this.openCodePlugin));
     await atomicJson(path.join(this.directory, 'Integrations', 'notify.json'), {
       nodeId: this.settings.value.nodeId,
       url: this.snapshot().mcpUrl,
@@ -555,10 +556,7 @@ export class NodeService extends EventEmitter {
     for (const name of ['send-hash', 'opencode']) {
       const file = name + '.' + this.integrationExtension;
       const source = await readFile(new URL('../integrations/' + file, import.meta.url));
-      const published = path.join(path.dirname(this.openCodePlugin), file);
-      const temporary = published + '.' + randomUUID() + '.tmp';
-      await writeFile(temporary, source, { mode: 0o600, flag: 'wx' });
-      await rename(temporary, published);
+      await publishManagedFile(path.dirname(this.openCodePlugin), file, source);
     }
     await atomicJson(
       path.join(this.directory, 'Integrations', 'mcp-generation.json'),
@@ -581,6 +579,19 @@ export class NodeService extends EventEmitter {
       this.cursorHookSecret,
     );
     await publishClaudePlugin(this.claudePluginRoot, claudePluginFiles(await this.claudeRuntime()));
+    // Source runs do not ship a standalone JS plugin. Never install TypeScript in its place.
+    if (this.integrationExtension === 'js') {
+      try {
+        const asset = await readFile(
+          new URL('../integrations/opencode-v2.js', import.meta.url),
+          'utf8',
+        );
+        const result = await this.opencodeV2.auth.refreshAssets(this.settings.value.nodeId, asset);
+        if (result.skipped) nodeFailure(this.directory, 'opencode-v2.refresh.skipped');
+      } catch {
+        nodeFailure(this.directory, 'opencode-v2.refresh.failed');
+      }
+    }
   }
   get claudePluginRoot(): string {
     return path.join(this.directory, 'Integrations', 'claude-code');

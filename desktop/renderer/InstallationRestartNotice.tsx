@@ -10,19 +10,25 @@ import {
   Typography,
 } from '@mui/material';
 import RestartAltOutlined from '@mui/icons-material/RestartAltOutlined';
+import type { ApplicationSetupClient } from './application-setup-model.js';
+import { mcpSetupMessages } from './i18n/mcp-setup.js';
 import { applicationNames } from '../shared/application-discovery.js';
 import { ClientLogo } from './ApplicationDiscovery.js';
 import { installationRestartMessages } from './i18n/installation-restart.js';
 import { applicationSetupMessages } from './i18n/application-setup.js';
 import type { Locale } from './i18n/index.js';
 
-const clients = ['codex', 'cursor', 'opencode', 'aionui', 'claude'] as const;
+const clients = ['codex', 'cursor', 'opencode', 'opencode-v2', 'aionui', 'claude'] as const;
 
 export function InstallationRestartNotice({
   open,
   locale,
   onClose,
+  onReview,
+  review = [],
 }: {
+  review?: readonly ApplicationSetupClient[];
+  onReview?: () => void;
   open: boolean;
   locale: Locale;
   onClose: () => void;
@@ -32,7 +38,9 @@ export function InstallationRestartNotice({
   const copy = installationRestartMessages(locale);
   const names = {
     ...applicationNames,
-    opencode: `${applicationNames.opencode} v1 / v2`,
+    opencode: 'OpenCode v1',
+    'opencode-v2': 'OpenCode v2 / OpenChamber',
+    cursor: 'Cursor / Grok Build',
     aionui: applicationSetupMessages(locale).aionUiName,
   };
   return (
@@ -86,15 +94,32 @@ export function InstallationRestartNotice({
                 p: 0.75,
               }}
             >
-              <ClientLogo client={client} size={26} />
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                {names[client]}
-              </Typography>
+              <ClientLogo client={client === 'opencode-v2' ? 'opencode' : client} size={26} />
+              <Box>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                  {names[client]}
+                </Typography>
+                {review.includes(client) && (
+                  <Typography variant="body2" color="warning.main">
+                    {mcpSetupMessages(locale)['needs-update']}
+                  </Typography>
+                )}
+              </Box>
             </Stack>
           ))}
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
+        {review.length > 0 && onReview && (
+          <Button
+            onClick={() => {
+              onClose();
+              onReview();
+            }}
+          >
+            {applicationSetupMessages(locale).applications}
+          </Button>
+        )}
         <Button autoFocus variant="contained" onClick={onClose} sx={{ minHeight: 44 }}>
           {copy.dismiss}
         </Button>
