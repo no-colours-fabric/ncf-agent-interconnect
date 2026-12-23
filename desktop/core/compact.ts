@@ -11,6 +11,8 @@ export type CompactJob = {
   binding: Binding;
   current: () => boolean;
   signal: AbortSignal;
+  /** A matching host event may arrive after the synchronous adapter wait expires. */
+  settleLate?: (status: Exclude<Outcome, 'pending'>) => void;
 };
 export const compactFrame = z
   .object({
@@ -153,7 +155,7 @@ export class Compactions {
         );
       };
       void adapter
-        .compact({ id, binding, current, signal })
+        .compact({ id, binding, current, signal, settleLate: finish })
         .then(finish, () => finish('pending'))
         .finally(() => {
           if (!signal.aborted) this.active.delete(binding.connectionId);

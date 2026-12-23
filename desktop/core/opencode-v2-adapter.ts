@@ -5,6 +5,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
 import type { AdapterProfile, AdapterState, OpenCodeV2Runtime } from '../shared/contracts.js';
+import type { CompactJob } from './compact.js';
 import type { AgentAdapter, Admission, EventInput } from './adapters.js';
 import { agentMessageText } from './adapters.js';
 import { OpenCodeV2Auth } from './opencode-v2-auth.js';
@@ -125,7 +126,16 @@ export class OpenCodeV2Bridges {
       targetId: string;
       generation: string;
       previousGeneration?: string;
-      requests: Map<string, { ticket: string; head: string; connection: string }>;
+      requests: Map<
+        string,
+        {
+          ticket: string;
+          head: string;
+          connection: string;
+          adapterId: string;
+          compact?: { current: () => boolean; finish: (ready: boolean) => void };
+        }
+      >;
       failed: Map<string, string>;
     }
   >();
@@ -151,17 +161,28 @@ export class OpenCodeV2Bridges {
       const streams = this.activeStreams(input.targetId);
       for (const [, stream] of streams) {
         if (streams.length !== 1 || stream.generation !== input.generation) continue;
-        for (const [id, request] of stream.requests) {
+        for (const request of stream.requests.values()) {
+          const id = request.adapterId;
           if (request.ticket !== input.ticket) continue;
           if (input.kind === 'wake-check') {
             response.writeHead(
-              this.wakeCurrent?.(id, request.connection, request.head) ? 204 : 409,
+              (
+                request.compact
+                  ? request.compact.current()
+                  : this.wakeCurrent?.(id, request.connection, request.head)
+              )
+                ? 204
+                : 409,
             );
             response.end();
             return;
           }
           request.ticket = '';
           const directory = input.directory;
+          if (request.compact && (!directory || !request.compact.current())) {
+            request.compact.finish(false);
+            continue;
+          }
           if (!directory) stream.failed.set(id, request.connection);
           this.changed?.();
           if (directory)
@@ -233,8 +254,59 @@ export class OpenCodeV2Bridges {
     return route[1].failed.get(profile.id) !== connection;
   }
   // A retry is not evidence of recovery. Only the exact receiver can clear a failure.
-  locationReady(id: string): void {
-    for (const stream of this.wakeStreams.values()) stream.failed.delete(id);
+  locationReady(id: string, connection: string): void {
+    for (const stream of this.wakeStreams.values()) {
+      stream.failed.delete(id);
+      const request = stream.requests.get('compact:' + id);
+      if (request?.compact)
+        request.compact.finish(request.connection === connection && request.compact.current());
+    }
+  }
+
+  // A control request cannot take the place of a queued envelope or acknowledge it.
+  // Only an exact receiver arm completes the wake, never a successful location lookup.
+  wakeForCompact(profile: AdapterProfile, job: CompactJob): Promise<boolean> {
+    const route = this.locationRoute(profile);
+    if (
+      !route ||
+      profile.released ||
+      profile.sessionId !== job.binding.chatId ||
+      profile.id !== job.binding.adapterId ||
+      !job.current() ||
+      job.signal.aborted
+    )
+      return Promise.resolve(false);
+    const [response, stream] = route;
+    const key = 'compact:' + profile.id;
+    if (stream.requests.has(key)) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const current = () =>
+        !job.signal.aborted && job.current() && this.locationRoute(profile)?.[0] === response;
+      const abort = () => finish(false);
+      const timer = setTimeout(abort, 30000).unref();
+      const finish = (ready: boolean) => {
+        clearTimeout(timer);
+        response.off('close', abort);
+        job.signal.removeEventListener('abort', abort);
+        stream.requests.delete(key);
+        resolve(ready);
+      };
+      response.once('close', abort);
+      job.signal.addEventListener('abort', abort, { once: true });
+      const ticket = randomUUID();
+      stream.requests.set(key, {
+        adapterId: profile.id,
+        ticket,
+        connection: job.binding.connectionId,
+        head: job.id,
+        compact: { current, finish },
+      });
+      try {
+        this.writeLocation(response, profile, ticket, stream.previousGeneration);
+      } catch {
+        abort();
+      }
+    });
   }
   requestLocation(profile: AdapterProfile, head: string, connection: string): void {
     const route = this.locationRoute(profile);
@@ -243,14 +315,22 @@ export class OpenCodeV2Bridges {
     const existing = stream.requests.get(profile.id);
     if (existing?.head === head && existing.connection === connection) return;
     const ticket = randomUUID();
-    stream.requests.set(profile.id, { head, connection, ticket });
+    stream.requests.set(profile.id, { adapterId: profile.id, head, connection, ticket });
+    this.writeLocation(response, profile, ticket, stream.previousGeneration);
+  }
+  private writeLocation(
+    response: ServerResponse,
+    profile: AdapterProfile,
+    ticket: string,
+    previousGeneration?: string,
+  ) {
     response.write(
       JSON.stringify({
         ticket,
         sessionID: profile.sessionId,
         workspace: profile.workspace,
         fingerprint: profile.openCodeV2ChatFingerprint,
-        previousGeneration: stream.previousGeneration,
+        previousGeneration,
       }) + '\n',
     );
   }
@@ -913,7 +993,11 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       throw new Error('V2_BIND_UNAVAILABLE');
   }
   private compactWait?: { nonce: string; finish: (status: import('./compact.js').Outcome) => void };
-  async compact(job: import('./compact.js').CompactJob): Promise<import('./compact.js').Outcome> {
+  private lateCompact?: { nonce: string; settle: NonNullable<CompactJob['settleLate']> };
+  async compact(job: CompactJob): Promise<import('./compact.js').Outcome> {
+    if (this.stopped || this.compactWait || !job.current()) return 'failed';
+    if (this.state.state === 'error' && !(await this.bridges.wakeForCompact(this.profile, job)))
+      return 'failed';
     const { identity, owner } = this;
     if (
       !identity ||
@@ -928,7 +1012,11 @@ export class OpenCodeV2Adapter implements AgentAdapter {
     if (!identity.bridge.supportsCompact) return 'unsupported';
     return new Promise((resolve) => {
       const abort = () => finish('pending');
-      const timer = setTimeout(abort, 300000).unref();
+      const timer = setTimeout(() => {
+        if (submitted && job.settleLate && !job.signal.aborted && job.current())
+          this.lateCompact = { nonce: job.id, settle: job.settleLate };
+        abort();
+      }, 300000).unref();
       const finish = (status: import('./compact.js').Outcome) => {
         if (this.compactWait?.nonce !== job.id) return;
         clearTimeout(timer);
@@ -971,13 +1059,18 @@ export class OpenCodeV2Adapter implements AgentAdapter {
       return;
     }
     if (event.kind === 'compact') {
-      if (this.compactWait?.nonce === event.nonce && event.status !== 'pending')
-        this.compactWait.finish(event.status);
+      if (event.status === 'pending') return;
+      if (this.compactWait?.nonce === event.nonce) this.compactWait.finish(event.status);
+      else if (this.lateCompact?.nonce === event.nonce) {
+        const late = this.lateCompact;
+        this.lateCompact = undefined;
+        late.settle(event.status);
+      }
       return;
     }
     if (event.kind === 'ready') {
       this.arm = event;
-      this.bridges.locationReady(this.profile.id);
+      this.bridges.locationReady(this.profile.id, this.owner.connectionId);
       this.state.state = 'ready';
       this.state.error = null;
       this.state.capabilities.wakeIdle = true;
@@ -1189,6 +1282,7 @@ export class OpenCodeV2Adapter implements AgentAdapter {
   }
   async stop(): Promise<void> {
     this.stopped = true;
+    this.lateCompact = undefined;
     this.unlisten?.();
     this.unlisten = undefined;
     if (this.identity && this.owner)

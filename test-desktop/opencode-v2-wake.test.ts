@@ -298,3 +298,111 @@ test('OpenCode presence follows the sole authenticated wake stream without a pin
   check(false);
   assert.equal(f.host.prompts.length, 0);
 });
+
+import { startOpenCodeV2 } from '../desktop/integrations/opencode-v2.js';
+import { OpenCodeV2HostFixture } from './fixtures/opencode-v2-host.js';
+
+async function coldCompact(t: test.TestContext) {
+  const f = await openCodeV2ProductFixture(t, { timeoutMs: 10000 });
+  const chat = f.host.addSession('ses_compact_sleeping');
+  await f.call(chat, 'agent_connect', { nickname: 'Receiver' });
+  const binding = f.service.store.bindingForNickname('Receiver')!;
+  await f.handle.dispose();
+  await until(() => f.service.adapters.get(binding.adapterId).status().state === 'error');
+  const sender = f.service.connect({ nickname: 'Sender', client: 'test' });
+  if (sender.status !== 'connected') assert.fail();
+  const { nodeUrl, nodeId, targetId, generation, credential } = f.provision;
+  const control = new AbortController();
+  t.after(() => control.abort());
+  const post = (kind: string, ticket?: string, directory?: string) =>
+    fetch(nodeUrl + '/integrations/opencode-v2/register', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + credential, 'content-type': 'application/json' },
+      body: JSON.stringify({ nodeId, targetId, generation, kind, ticket, directory }),
+      signal: AbortSignal.any([control.signal, AbortSignal.timeout(15000)]),
+    });
+  const stream = await post('wake-stream');
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+  t.after(async () => {
+    await reader.cancel().catch(() => {});
+  });
+  const request = await f.service.compactions.request(sender.binding, { agent: 'Receiver' });
+  assert.equal(request.status, 'pending');
+  let text = '';
+  while (!text.trim() || !text.endsWith('\n')) {
+    const part = await reader.read();
+    assert.ok(!part.done);
+    text += part.value;
+  }
+  const wake = JSON.parse(text);
+  assert.equal(wake.sessionID, chat);
+  assert.ok(!text.includes(request.operationId));
+  const status = (waitMs = 500) =>
+    f.service.compactions.request(sender.binding, { operationId: request.operationId, waitMs });
+  return { ...f, chat, binding, sender, post, wake, status, request };
+}
+test('Compact wakes a closed location, waits for the exact receiver and leaves normal delivery armed', async (t) => {
+  const f = await coldCompact(t);
+  assert.equal((await f.post('wake-check', f.wake.ticket)).status, 204);
+  assert.equal((await f.post('wake-result', f.wake.ticket, f.host.workspace)).status, 204);
+  assert.equal((await f.status(0)).status, 'pending');
+  const host = new OpenCodeV2HostFixture(f.host.workspace);
+  host.context.options = f.host.context.options;
+  host.sessions.set(f.chat, f.host.sessions.get(f.chat)!);
+  host.addSession('ses_other');
+  const calls: { sessionID: string; id: string }[] = [];
+  Object.assign(host.context.session, {
+    compact: async (input: { sessionID: string; id: string }) => {
+      calls.push(input);
+    },
+  });
+  const handle = await startOpenCodeV2(host.context, f.provision, { timeoutMs: 10000 });
+  t.after(() => handle.dispose());
+  await until(() => calls.length === 1);
+  assert.equal(calls[0].sessionID, f.chat);
+  assert.equal(calls[0].id, 'msg_' + f.request.operationId);
+  assert.equal(host.prompts.length, 0);
+  for (const [seq, phase] of ['started', 'ended'].entries()) {
+    host.events.publish({
+      type: ('session.compaction.' + phase) as 'session.compaction.started',
+      id: 'evt_test' + seq,
+      created: seq + 1,
+      location: { directory: host.workspace },
+      durable: { aggregateID: f.chat, seq: seq + 1, version: 1 },
+      data: { sessionID: f.chat, inputID: calls[0].id, reason: 'manual' },
+    });
+  }
+  assert.equal((await f.status(4000)).status, 'completed');
+  assert.deepEqual(f.service.store.bindingForNickname('Receiver'), f.binding);
+  const sent = await f.service.send({
+    connectionId: f.sender.binding.connectionId,
+    recipientNode: f.service.settings.value.nodeId,
+    recipientNickname: 'Receiver',
+    text: 'Actual task after Compact',
+  });
+  await until(() => f.service.store.get(sent.id, 'out')?.state === 'processed');
+  assert.equal(f.service.store.get(sent.id, 'in')?.state, 'processed');
+  assert.deepEqual(
+    host.prompts.map((p) => p.sessionID),
+    [f.chat],
+  );
+  assert.equal(calls.length, 1);
+});
+test('a failed Compact lookup is terminal without disabling the route for a normal incoming message', async (t) => {
+  const f = await coldCompact(t);
+  assert.equal((await f.post('wake-result', f.wake.ticket)).status, 204);
+  assert.equal((await f.status()).status, 'failed');
+  assert.equal((await f.post('wake-check', f.wake.ticket)).status, 409);
+  assert.equal(
+    f.service.snapshot().adapters.find((a) => a.id === f.binding.adapterId)?.capabilities.wakeIdle,
+    true,
+  );
+});
+test('a disconnected Compact target invalidates the wake ticket before relocation', async (t) => {
+  const f = await coldCompact(t);
+  f.service.disconnect(f.binding.connectionId);
+  assert.equal((await f.post('wake-check', f.wake.ticket)).status, 409);
+  await f.post('wake-result', f.wake.ticket, f.host.workspace);
+  assert.equal((await f.status()).status, 'failed');
+  assert.equal(f.host.prompts.length, 0);
+});

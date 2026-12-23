@@ -221,6 +221,39 @@ test('MCP exact v2 self and sibling compactions require matching native manual e
   assert.equal((await compact(a, { operationId: own.operationId, waitMs: 1000 })).status, 'failed');
   assert.equal(calls.length, 2);
 });
+test('v2 accepts a late matching Compact completion after the adapter timeout without replay', async (t) => {
+  const { host, call, service } = await openCodeV2ProductFixture(t);
+  const chat = host.addSession('ses_long');
+  const calls: string[] = [];
+  Object.assign(host.context.session, {
+    compact: async ({ id }: { id: string }) => {
+      calls.push(id);
+    },
+  });
+  await call(chat, 'agent_connect', { nickname: 'Long' });
+  const binding = service.store.bindingForNickname('Long')!;
+  const timers = t.mock.method(globalThis, 'setTimeout');
+  const { operationId } = await service.compactions.request(binding, {});
+  await until(() => calls.length === 1);
+  const expire = timers.mock.calls.find((c) => c.arguments[1] === 300000)?.arguments[0];
+  timers.mock.restore();
+  assert.ok(typeof expire === 'function');
+  (expire as () => void)();
+  const status = (waitMs: number) => service.compactions.request(binding, { operationId, waitMs });
+  assert.equal((await status(10)).status, 'pending');
+  for (const [seq, phase] of ['started', 'ended'].entries()) {
+    host.events.publish({
+      type: ('session.compaction.' + phase) as 'session.compaction.started',
+      id: 'evt_' + randomUUID(),
+      created: seq + 1,
+      location: { directory: host.workspace },
+      durable: { aggregateID: chat, seq: seq + 1, version: 1 },
+      data: { sessionID: chat, inputID: calls[0], reason: 'manual' },
+    });
+  }
+  assert.equal((await status(3000)).status, 'completed');
+  assert.deepEqual(calls, ['msg_' + operationId]);
+});
 test('Codex waits for idle and a new completed compaction turn on the exact owner', async (t) => {
   const f = await fixture(t),
     binding = f.connect('Receiver');
