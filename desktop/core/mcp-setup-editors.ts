@@ -452,6 +452,7 @@ export function editMcpConfiguration(
   client: McpSetupClient,
   original: string,
   configuration: string,
+  upgradeSavedBridge = false,
 ): McpSetupEdit {
   if (client === 'claude') return editClaudeSettings(original, configuration);
   const bom = original.startsWith('\uFEFF') ? '\uFEFF' : '';
@@ -666,6 +667,7 @@ export function editMcpConfiguration(
     // missing keys when the executable, arguments and existing values still match.
     const env = object(previous) && previous.env;
     if (
+      upgradeSavedBridge &&
       !equal &&
       (client === 'cursor' || client === 'aionui') &&
       object(env) &&

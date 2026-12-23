@@ -466,10 +466,15 @@ export class McpSetupService {
     return path.normalize(expanded);
   }
 
-  async preview(
+  async preview(owner: string, client: McpSetupClient, targets: McpSetupTarget[]) {
+    return this.preparePreview(owner, client, targets, false);
+  }
+
+  private async preparePreview(
     owner: string,
     client: McpSetupClient,
     targets: McpSetupTarget[],
+    upgradeSavedBridge: boolean,
   ): Promise<McpSetupPreview> {
     this.prune();
     if (!owner) throw new SetupError('The desktop interface session is missing');
@@ -493,6 +498,7 @@ export class McpSetupService {
         client,
         source.content,
         instructions.configuration,
+        upgradeSavedBridge,
       );
     } catch (error) {
       throw new SetupError((error as Error).message);
@@ -597,7 +603,12 @@ export class McpSetupService {
     const filename = await this.paths.get(client);
     if (!filename) return 'absent';
     const owner = randomUUID();
-    const preview = await this.preview(owner, client, [{ id: 'configuration', path: filename }]);
+    const preview = await this.preparePreview(
+      owner,
+      client,
+      [{ id: 'configuration', path: filename }],
+      true,
+    );
     try {
       return await this.upgradePlan(owner, preview.planId, filename);
     } finally {
