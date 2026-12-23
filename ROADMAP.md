@@ -230,13 +230,11 @@ Keep the list open to additional short scenarios.
 
 ## R-0016 — Clean up temporary attachment files
 
-- [ ] Open
+- [x] Done
 
-Add cleanup buttons for temporary files that agents create solely for transfer and for received copies of those files. Preserve user-created files, working files, and any file whose origin or purpose cannot be verified.
+Agents use `attachment_stage` for files they create solely for transfer. NCF Agent Interconnect automatically removes an unchanged staged source after delivery to the receiving agent is confirmed. User-created files, working files, and sources outside managed staging are preserved.
 
-Keep message text, IDs, and attachment names in history. Mark removed attachments as unavailable and keep history pagination working, as specified in [issue #12](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/12).
-
-When NCF Agent Interconnect cannot safely remove an agent’s temporary source file, MCP should instruct the agent to delete it once the transfer is verified and the file is no longer needed for a retry.
+The owner can clean up managed received attachments by age in Settings or for a specific local agent. Message text, IDs, and attachment names remain in history. Removed attachments are marked as unavailable, and history pagination continues to work. See [issue #12](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/12) and the [v3.3.0 desktop controls guide](https://github.com/no-colours-fabric/ncf-agent-interconnect/blob/v3.3.0/docs/desktop-controls.md).
 
 ---
 
