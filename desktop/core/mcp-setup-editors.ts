@@ -203,8 +203,13 @@ function matchesOpenCodePermission(input: string, pattern: string): boolean {
 function openCodePermissionChanges(
   rules: readonly OpenCodePermission[],
   field: 'permission' | 'permissions',
+  installationUpgrade: boolean,
 ): McpSetupEdit['changes'] {
   return openCodeAllowedTools.map((tool) => {
+    // Only the new Compact grant is part of this migration. Missing older grants
+    // may have been removed by the owner, even if the server still matches.
+    if (installationUpgrade && tool !== 'ncf_agent_interconnect_agent_compact')
+      return { scope: field + '.' + tool, action: 'unchanged' };
     const matches = rules.filter(
       (rule) =>
         matchesOpenCodePermission(tool, rule.action) &&
@@ -236,7 +241,11 @@ function openCodePermissionChanges(
   });
 }
 
-function editOpenCodeV1Permissions(content: string, root: Record<string, unknown>) {
+function editOpenCodeV1Permissions(
+  content: string,
+  root: Record<string, unknown>,
+  installationUpgrade: boolean,
+) {
   const raw = own(root, 'permission');
   const legacy = new Map<string, OpenCodePermission[]>();
   for (const [action, enabled] of Object.entries(table(root, 'tools'))) {
@@ -257,12 +266,19 @@ function editOpenCodeV1Permissions(content: string, root: Record<string, unknown
     legacy.set(action, rules);
   }
   // Legacy tools can restrict execution, but only an explicit permission is left unchanged.
-  const changes = openCodePermissionChanges([...legacy.values()].flat(), 'permission');
+  const changes = openCodePermissionChanges(
+    [...legacy.values()].flat(),
+    'permission',
+    installationUpgrade,
+  );
+  if (installationUpgrade && changes.every((c) => c.action === 'unchanged'))
+    return { content, changes };
   if (isEffect(raw)) content = applyEdits(content, modify(content, ['permission'], configured, {}));
   for (const [index, tool] of openCodeAllowedTools.entries()) {
     if (
       explicit.has(tool) ||
-      (openCodeOptionalGrants.includes(tool) && changes[index].action === 'unchanged')
+      ((installationUpgrade || openCodeOptionalGrants.includes(tool)) &&
+        changes[index].action === 'unchanged')
     )
       continue;
     changes[index].action = 'add';
@@ -272,9 +288,12 @@ function editOpenCodeV1Permissions(content: string, root: Record<string, unknown
   return { content, changes };
 }
 
-function openCodeV2PermissionChanges(root: Record<string, unknown>): McpSetupEdit['changes'] {
+function openCodeV2PermissionChanges(
+  root: Record<string, unknown>,
+  installationUpgrade = false,
+): McpSetupEdit['changes'] {
   const rules = own(root, 'permissions');
-  if (rules === undefined) return openCodePermissionChanges([], 'permissions');
+  if (rules === undefined) return openCodePermissionChanges([], 'permissions', installationUpgrade);
   if (
     !Array.isArray(rules) ||
     !rules.every(
@@ -286,7 +305,7 @@ function openCodeV2PermissionChanges(root: Record<string, unknown>): McpSetupEdi
     )
   )
     throw new Error('The OpenCode v2 permissions setting must be an array of action rules');
-  return openCodePermissionChanges(rules, 'permissions');
+  return openCodePermissionChanges(rules, 'permissions', installationUpgrade);
 }
 
 export function hasOpenCodeV2ToolPermissions(source: string): boolean {
@@ -303,10 +322,7 @@ export function canUpgradeConfiguration(
 ): boolean {
   // Only extend a matching installation. Never recreate a removed server, plugin or marketplace.
   if (changes[0]?.action !== 'unchanged') return false;
-  if (client === 'claude')
-    return changes.every(
-      ({ scope, action }) => action === 'unchanged' || scope.startsWith('permissions.allow '),
-    );
+  if (client === 'claude') return changes.every(({ action }) => action === 'unchanged');
   if (
     changes.some(
       ({ scope, action }) => (scope === 'plugin' || scope === 'plugins') && action !== 'unchanged',
@@ -332,7 +348,11 @@ export function canUpgradeConfiguration(
  * settings, comments and formatting are preserved; MCP servers are never added
  * outside the plugin.
  */
-function editClaudeSettings(original: string, configuration: string): McpSetupEdit {
+function editClaudeSettings(
+  original: string,
+  configuration: string,
+  installationUpgrade: boolean,
+): McpSetupEdit {
   const bom = original.startsWith('\uFEFF') ? '\uFEFF' : '';
   const source = original.slice(bom.length);
   let root: Record<string, unknown>;
@@ -386,7 +406,9 @@ function editClaudeSettings(original: string, configuration: string): McpSetupEd
   const previous = own(markets, marketplace);
   const marketEqual = containsSettings(previous, entry);
   const pluginStates = wantedPlugins.map(([plugin]) => [plugin, own(plugins, plugin)] as const);
-  const missing = claudeSetupAllowRules.filter((rule) => !allow.includes(rule));
+  const missing = installationUpgrade
+    ? []
+    : claudeSetupAllowRules.filter((rule) => !allow.includes(rule));
   const changes: McpSetupEdit['changes'] = [
     {
       scope: 'extraKnownMarketplaces.' + marketplace,
@@ -452,9 +474,9 @@ export function editMcpConfiguration(
   client: McpSetupClient,
   original: string,
   configuration: string,
-  upgradeSavedBridge = false,
+  installationUpgrade = false,
 ): McpSetupEdit {
-  if (client === 'claude') return editClaudeSettings(original, configuration);
+  if (client === 'claude') return editClaudeSettings(original, configuration, installationUpgrade);
   const bom = original.startsWith('\uFEFF') ? '\uFEFF' : '';
   const source = original.slice(bom.length);
   const toml = client === 'codex';
@@ -667,7 +689,7 @@ export function editMcpConfiguration(
     // missing keys when the executable, arguments and existing values still match.
     const env = object(previous) && previous.env;
     if (
-      upgradeSavedBridge &&
+      installationUpgrade &&
       !equal &&
       (client === 'cursor' || client === 'aionui') &&
       object(env) &&
@@ -701,7 +723,7 @@ export function editMcpConfiguration(
       changes.push({ scope: 'plugin', action: present ? 'unchanged' : 'add' });
       if (!present)
         content = applyEdits(content, modify(content, ['plugin', -1], required[0], options));
-      const permissions = editOpenCodeV1Permissions(content, root);
+      const permissions = editOpenCodeV1Permissions(content, root, installationUpgrade);
       content = permissions.content;
       changes.push(...permissions.changes);
     }
@@ -716,7 +738,11 @@ export function editMcpConfiguration(
 }
 
 /** Edit the v2 managed server, logical plugin entry and exact routine tool permissions. */
-export function editOpenCodeV2Configuration(original: string, configuration: string): McpSetupEdit {
+export function editOpenCodeV2Configuration(
+  original: string,
+  configuration: string,
+  installationUpgrade = false,
+): McpSetupEdit {
   const bom = original.startsWith('\uFEFF') ? '\uFEFF' : '';
   const source = original.slice(bom.length);
   let root: Record<string, unknown>, desired: Record<string, unknown>;
@@ -765,7 +791,7 @@ export function editOpenCodeV2Configuration(original: string, configuration: str
     content = applyEdits(content, modify(content, ['mcp', 'servers', serverName], wanted, {}));
   if (!pluginEqual)
     content = applyEdits(content, modify(content, ['plugins', index ?? -1], nextPlugin, {}));
-  const permissions = openCodeV2PermissionChanges(root);
+  const permissions = openCodeV2PermissionChanges(root, installationUpgrade);
   for (const [index, tool] of openCodeAllowedTools.entries()) {
     if (permissions[index].action === 'unchanged') continue;
     const rule = { action: tool, resource: '*', effect: 'allow' };

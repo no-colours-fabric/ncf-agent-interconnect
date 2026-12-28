@@ -188,8 +188,10 @@ it loads new code.
 After each installed package change, upgrade NCF settings before the first
 Applications or Overview check. Only use selections saved by Connect or Apply
 and verified OpenCode v2 targets. Reuse setup previews, stale-file checks,
-private backups and rollback. Add missing managed settings and exact tool
-rules only to matching integrations. Preserve disabled servers, restrictions,
+private backups and rollback. Add missing managed settings only to matching integrations. Never restore
+removed allow rules during upgrades. Only the new OpenCode Compact rule is
+eligible for this migration, subject to existing restrictions. Keep all routine
+grants visible for explicit setup. Preserve disabled servers, restrictions,
 other settings and the selected profile. New connections and replacements
 still require the owner. Ordinary startup and status probes remain read-only
 for client settings. Track the installation independently of notice dismissal.

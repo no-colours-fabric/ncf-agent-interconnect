@@ -1417,6 +1417,20 @@ test('installation upgrades exact v1 grants without overriding policy or restori
   const before = await stat(filename);
   assert.equal(await service.upgradeSelected('opencode'), 'unchanged');
   assert.equal((await stat(filename)).ino, before.ino);
+  const oldTool = 'ncf_agent_interconnect_agent_send';
+  delete config.permission[oldTool];
+  delete config.permission[tool];
+  await writeFile(filename, JSON.stringify(config));
+  assert.equal(await service.upgradeSelected('opencode'), 'applied');
+  config.permission[tool] = 'allow';
+  assert.deepEqual(JSON.parse(await readFile(filename, 'utf8')), config);
+  assert.equal(await service.upgradeSelected('opencode'), 'unchanged');
+  const manual = await service.preview(owner, 'opencode', [
+    { id: 'configuration', path: filename },
+  ]);
+  assert.ok(manual.files[0].changes.some((c) => c.scope.endsWith(oldTool) && c.action === 'add'));
+  await service.apply(owner, manual.planId, false);
+  assert.equal(JSON.parse(await readFile(filename, 'utf8')).permission[oldTool], 'allow');
   delete config.permission[tool];
   for (const patch of [
     { disabled: true },
@@ -1487,7 +1501,8 @@ test('installation updates saved Cursor, AionUi, Claude and ChatGPT profiles ind
     assert.equal((await service.apply(owner, plan.planId, false)).status, 'applied');
   }
   const permissions = path.join(directory, '.cursor', 'permissions.json');
-  await writeFile(permissions, '{"mcpAllowlist":["owner:tool"]}');
+  const beforePermissions = '{"mcpAllowlist":["owner:tool"]}';
+  await writeFile(permissions, beforePermissions);
   const hooks = path.join(directory, '.cursor', 'hooks.json');
   const previous = JSON.parse(await readFile(hooks, 'utf8'));
   delete previous.hooks.stop;
@@ -1520,13 +1535,11 @@ test('installation updates saved Cursor, AionUi, Claude and ChatGPT profiles ind
     cursor: 'applied',
     opencode: 'failed',
     aionui: 'applied',
-    claude: 'applied',
+    claude: 'unchanged',
     codex: 'applied',
   });
-  assert.deepEqual(JSON.parse(await readFile(permissions, 'utf8')).mcpAllowlist, [
-    'owner:tool',
-    'ncf_agent_interconnect:agent_send',
-  ]);
+  assert.equal(await readFile(permissions, 'utf8'), beforePermissions);
+  assert.equal(await readFile(filename('claude'), 'utf8'), JSON.stringify(claude));
   const updatedHooks = JSON.parse(await readFile(hooks, 'utf8')).hooks;
   assert.deepEqual(updatedHooks.custom, previous.hooks.custom);
   assert.equal(updatedHooks.stop.length, 1);
@@ -1534,12 +1547,26 @@ test('installation updates saved Cursor, AionUi, Claude and ChatGPT profiles ind
     JSON.parse(await readFile(filename('aionui'), 'utf8')).mcpServers.ncf_agent_interconnect.env,
     { ...env, AIONUI_BASE_URL: 'placeholder' },
   );
-  assert.deepEqual(JSON.parse(await readFile(filename('claude'), 'utf8')).permissions.allow, [
-    ...claude.permissions.allow,
-    rule,
-  ]);
   assert.match(await readFile(filename('codex'), 'utf8'), /X-NCF-Codex-Transport/);
   assert.equal(await readFile(filename('opencode'), 'utf8'), '{broken');
   for (const client of ['cursor', 'aionui', 'claude', 'codex'] as const)
     assert.equal(await service.upgradeSelected(client), 'unchanged');
+  for (const client of ['cursor', 'claude'] as const) {
+    const plan = await service.preview(owner, client, [
+      { id: 'configuration', path: filename(client) },
+    ]);
+    const scope = client === 'cursor' ? 'mcpAllowlist' : 'permissions.allow ' + rule;
+    assert.ok(
+      plan.files.some((f) => f.changes.some((c) => c.scope === scope && c.action === 'add')),
+    );
+    assert.equal((await service.apply(owner, plan.planId, false)).status, 'applied');
+  }
+  assert.deepEqual(JSON.parse(await readFile(permissions, 'utf8')).mcpAllowlist, [
+    'owner:tool',
+    'ncf_agent_interconnect:agent_send',
+  ]);
+  assert.deepEqual(JSON.parse(await readFile(filename('claude'), 'utf8')).permissions.allow, [
+    ...claude.permissions.allow,
+    rule,
+  ]);
 });

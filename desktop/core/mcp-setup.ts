@@ -470,11 +470,11 @@ export class McpSetupService {
     return this.preparePreview(owner, client, targets, false);
   }
 
-  private async preparePreview(
+  protected async preparePreview(
     owner: string,
     client: McpSetupClient,
     targets: McpSetupTarget[],
-    upgradeSavedBridge: boolean,
+    installationUpgrade: boolean,
   ): Promise<McpSetupPreview> {
     this.prune();
     if (!owner) throw new SetupError('The desktop interface session is missing');
@@ -498,7 +498,7 @@ export class McpSetupService {
         client,
         source.content,
         instructions.configuration,
-        upgradeSavedBridge,
+        installationUpgrade,
       );
     } catch (error) {
       throw new SetupError((error as Error).message);
@@ -510,7 +510,7 @@ export class McpSetupService {
       { id: 'configuration', path: filename, backupPath, source, content: edit.content },
     ];
     const cursorPermission =
-      client === 'cursor' && this.cursorPermissionRequired(instructions)
+      client === 'cursor' && !installationUpgrade && this.cursorPermissionRequired(instructions)
         ? await this.cursorPermission()
         : undefined;
     if (cursorPermission?.file) files.push(cursorPermission.file);
@@ -906,8 +906,8 @@ export class OpenCodeV2SetupService extends McpSetupService {
       instructions: () => requireSelection().instructions,
       transaction: {
         major: 2,
-        edit: (_client, source, configuration) =>
-          editOpenCodeV2Configuration(source, configuration),
+        edit: (_client, source, configuration, installationUpgrade) =>
+          editOpenCodeV2Configuration(source, configuration, installationUpgrade),
         stage: async () => {
           const plan = requireSelection();
           await auth.stage(plan.draft, plan.asset);
@@ -1155,9 +1155,12 @@ export class OpenCodeV2SetupService extends McpSetupService {
           if (!plan.draft.existing) return report('conflict');
           this.select(plan);
           const owner = randomUUID();
-          const preview = await this.preview(owner, 'opencode', [
-            { id: 'configuration', path: target.configurationPath },
-          ]);
+          const preview = await this.preparePreview(
+            owner,
+            'opencode',
+            [{ id: 'configuration', path: target.configurationPath }],
+            true,
+          );
           try {
             report(await this.upgradePlan(owner, preview.planId, target.configurationPath));
           } finally {

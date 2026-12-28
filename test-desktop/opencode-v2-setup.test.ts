@@ -426,3 +426,26 @@ test('upgrade all verified v2 profiles, preserving selection, credentials, polic
   }
   await setup.upgradeTargets((s) => assert.ok(s === 'unchanged' || s === 'conflict'));
 });
+
+test('v2 upgrade adds only Compact and leaves removed tool grants for explicit setup', async (t) => {
+  const { setup, target } = await fixture(t);
+  const plan = await setup.v2Preview('window', target);
+  await setup.v2Apply('window', plan.planId, target, false);
+  const raw = await readFile(target.configurationPath, 'utf8');
+  const config = JSON.parse(raw.slice(raw.indexOf('{')));
+  const old = 'ncf_agent_interconnect_agent_send';
+  const compact = 'ncf_agent_interconnect_agent_compact';
+  config.permissions = config.permissions.filter(
+    (p: { action: string }) => ![old, compact].includes(p.action),
+  );
+  await writeFile(target.configurationPath, JSON.stringify(config));
+  await setup.upgradeTargets((s) => assert.equal(s, 'applied'));
+  config.permissions.push({ action: compact, resource: '*', effect: 'allow' });
+  assert.deepEqual(JSON.parse(await readFile(target.configurationPath, 'utf8')), config);
+  await setup.upgradeTargets((s) => assert.equal(s, 'unchanged'));
+  const manual = await setup.v2Preview('window', target);
+  assert.ok(manual.files[0].changes.some((c) => c.scope.endsWith(old) && c.action === 'add'));
+  assert.equal((await setup.v2Apply('window', manual.planId, target, false)).status, 'applied');
+  config.permissions.push({ action: old, resource: '*', effect: 'allow' });
+  assert.deepEqual(JSON.parse(await readFile(target.configurationPath, 'utf8')), config);
+});
