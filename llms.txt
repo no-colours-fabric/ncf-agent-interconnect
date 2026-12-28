@@ -235,7 +235,9 @@ These are the public operations available to a connected model. Ordinary users c
 
 - `agent_send`: Call `agent_send` to send a message. If the task is only to send a message and it returns `accepted: true`, end the turn immediately. For a new message use `recipientNode`, `recipientNickname` and `text`. For a reply use `replyRef` from **Reply-To** and `text`.
 - `node_status`: show node status. `node_peers`: list nodes. `agents_list`: find an agent by name and node.
-- `agent_connect`: connect under the user’s chosen name. Ask the user before transferring a name or resetting history.
+- `node_status({"tool":"agent_connect"})`: get the exact parameters and examples for a tool. Use `node_status({})` for the path and syntax of `ncfai notify` and `ncfai compact`. Each action requires its own recipient permission.
+- `agent_compact({agent:"Dana"})`: compact a specific agent's chat. Check `pending` with `agent_compact({operationId})` on the same node. Only `completed` confirms completion.
+- `agent_connect({"nickname":"Dana"})`: register this chat under the user’s chosen name. Replace Dana with that name. Ask the user before transferring a name or resetting history.
 - `agent_rename`: rename only at the direct request of the user in this chat. `agent_disconnect`: disconnect this chat at the user’s request.
 - `agent_read`: read new incoming messages. `agent_history`: read chat history.
 - `attachment_stage`: create a temporary attachment. `attachment_receive`: open an attachment.

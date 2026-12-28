@@ -1,3 +1,4 @@
+import { toolCatalog, argumentFailure, knownTool, toolHelp } from '../shared/tool-contracts.js';
 import { notifierInfo } from './notifier.js';
 import { ClaudeCodeAdapter } from './claude-adapter.js';
 import { nodeFailure } from '../integrations/claude-diagnostics.js';
@@ -6,9 +7,11 @@ import { CodexConnectFailure } from './codex-queue.js';
 import { agentInstructions, agentTools, type AgentToolName } from '../shared/agent-tools.js';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { McpServer, type ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
   isInitializeRequest,
   EmptyResultSchema,
   type CallToolResult,
@@ -84,7 +87,7 @@ export function createAgentMcp(
   const mcp = new McpServer(
     { name: 'ncf-agent-interconnect', version: '0.11.1' },
     {
-      capabilities: { logging: {} },
+      capabilities: { logging: {}, tools: { listChanged: true } },
       instructions: agentInstructions,
     },
   );
@@ -95,6 +98,24 @@ export function createAgentMcp(
     };
   }
   type Shape<K extends AgentToolName> = (typeof agentTools)[K]['shape'];
+  // Validate before admission so clients that hide the schema get the same
+  // corrective example in both text and structured MCP results.
+  type Extra = { _meta?: Record<string, unknown>; requestId?: string | number };
+  const handlers = new Map<
+    string,
+    (input: Record<string, unknown>, extra: Extra) => Promise<CallToolResult>
+  >();
+  mcp.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: toolCatalog(codexClient) }));
+  mcp.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    const { name, arguments: input = {} } = request.params;
+    const failure = argumentFailure(name, input, codexClient);
+    if (failure) {
+      if (knownTool(name)) nodeFailure(service.directory, toolEvent(name, 'invalid_arguments'));
+      const scope = handoffs?.context.getStore();
+      return scope ? handoffs!.seal(scope, failure) : failure;
+    }
+    return handlers.get(name)!(input, extra);
+  });
   function register<K extends AgentToolName>(
     name: K,
     handler: (
@@ -287,24 +308,11 @@ export function createAgentMcp(
     const definition = agentTools[name];
     const publishedShape: Shape<K> = { ...definition.shape };
     if (codexClient) Reflect.deleteProperty(publishedShape, 'contextToken');
-    mcp.registerTool<z.ZodRawShape, z.ZodObject<Shape<K>>>(
-      name,
-      {
-        description: definition.description,
-        inputSchema: z.strictObject(publishedShape, {
-          error: (issue) =>
-            name === 'agent_send' &&
-            issue.code === 'unrecognized_keys' &&
-            issue.keys?.includes('connectionId')
-              ? 'Unrecognized key "connectionId". No message was sent. Retry the same agent_send without connectionId.'
-              : undefined,
-        }),
-        annotations: definition.annotations,
-      },
-      callback as ToolCallback<z.ZodObject<Shape<K>>>,
-    );
+    const schema = z.strictObject(publishedShape);
+    handlers.set(name, (input, extra) => callback(schema.parse(input), extra));
   }
-  register('node_status', () => {
+  register('node_status', (args) => {
+    if (args.tool && knownTool(args.tool)) return toolHelp(args.tool);
     const snapshot = service.snapshot();
     return {
       ...snapshot,
@@ -330,11 +338,6 @@ export function createAgentMcp(
   });
   register('agent_connect', async (args, extra) => {
     const { nickname, ...options } = args;
-    if (!nickname)
-      throw new SendChatRequired(
-        'send_chat_unbound',
-        'Call agent_connect with the name chosen by the owner for this chat.',
-      );
     const input = { ...options, nickname };
     const host = { client: mcp.server.getClientVersion()?.name ?? 'MCP', meta: extra._meta };
     if (
@@ -645,7 +648,10 @@ export class McpEndpoint {
       res.end(JSON.stringify({ error }));
     };
     const host = req.headers.host?.split(':')[0];
-    if (req.url === '/integrations/notify' && req.method === 'POST') {
+    if (
+      (req.url === '/integrations/notify' || req.url === '/integrations/compact') &&
+      req.method === 'POST'
+    ) {
       if (
         host !== '127.0.0.1' ||
         Object.hasOwn(req.headers, 'origin') ||
@@ -664,10 +670,11 @@ export class McpEndpoint {
         }
         chunks.push(chunk);
       }
-      const result = await this.service.notifyAutomation(
-        JSON.parse(Buffer.concat(chunks).toString()),
-        req.headers.authorization,
-      );
+      const input = JSON.parse(Buffer.concat(chunks).toString());
+      const result =
+        req.url === '/integrations/compact'
+          ? await this.service.compactAutomation(input, req.headers.authorization)
+          : await this.service.notifyAutomation(input, req.headers.authorization);
       res.writeHead(result.status === 'rejected' ? 403 : 200, {
         'content-type': 'application/json',
         'cache-control': 'no-store',

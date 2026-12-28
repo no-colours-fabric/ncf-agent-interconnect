@@ -104,6 +104,7 @@ export class AgentStore {
       CREATE TABLE IF NOT EXISTS agents (key TEXT PRIMARY KEY, nickname TEXT NOT NULL, binding TEXT, generation INTEGER NOT NULL DEFAULT 0, incarnation TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS manual_send_grants (key TEXT PRIMARY KEY, revision TEXT NOT NULL, public_key TEXT NOT NULL, external_chat TEXT NOT NULL, binding TEXT NOT NULL UNIQUE, generation INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS compactions(id TEXT PRIMARY KEY,caller TEXT NOT NULL,binding TEXT NOT NULL,status TEXT NOT NULL,updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS cli_compactions(id TEXT PRIMARY KEY,operation TEXT UNIQUE NOT NULL,node TEXT NOT NULL,agent TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS compact_binding ON compactions(binding,status,updated);
       CREATE TABLE IF NOT EXISTS transfers (id TEXT PRIMARY KEY, key TEXT NOT NULL, generation INTEGER NOT NULL, requester TEXT NOT NULL, details TEXT NOT NULL, expires INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'transfer');
       CREATE TABLE IF NOT EXISTS messages (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, local_key TEXT NOT NULL, direction TEXT NOT NULL, envelope TEXT NOT NULL, state TEXT NOT NULL, error TEXT, UNIQUE(id,direction));

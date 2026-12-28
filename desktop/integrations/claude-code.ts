@@ -1,3 +1,4 @@
+import { argumentFailure } from '../shared/tool-contracts.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { nativeMessageId } from './send-hash.js';
@@ -422,6 +423,8 @@ export async function startClaudeBridge(
         return unverifiedContext();
       const args: Record<string, unknown> = { ...original };
       delete args.contextToken;
+      const invalid = argumentFailure(request.params.name, args, true);
+      if (invalid) return invalid;
       let callToken: string;
       if (!(await nativeLeaseCurrent())) return unverifiedContext();
       {

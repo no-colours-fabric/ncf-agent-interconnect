@@ -1,3 +1,4 @@
+import { argumentFailure } from '../shared/tool-contracts.js';
 import { traceSupport } from './claude-diagnostics.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -223,6 +224,11 @@ export async function runCursorHook(
       }
     }
     const args = toolInput(raw.tool_input);
+    const invalid = argumentFailure('agent_send', args ?? {});
+    if (invalid)
+      return before
+        ? { permission: 'deny', user_message: invalid.structuredContent!.description as string }
+        : {};
     const parsed = sendInputSchema.safeParse(args);
     if (!parsed.success || typeof raw.tool_use_id !== 'string' || !raw.tool_use_id.length) {
       log('arguments');

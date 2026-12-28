@@ -26,6 +26,9 @@ async function fixture(t: test.TestContext) {
   const dir = path.join(root, 'Integrations');
   const cli = async (node: string, to: string, text: string, code: number) => {
     const args = ['notify', '--to', to, '--node', node, '--text', text];
+    return invoke(args, code);
+  };
+  const invoke = async (args: string[], code: number) => {
     const [file, ...argv] =
       process.platform === 'win32'
         ? [process.execPath, path.join(dir, 'ncfai.mjs'), dir, ...args]
@@ -38,8 +41,8 @@ async function fixture(t: test.TestContext) {
     assert.equal(result.code, code, result.stdout);
     return JSON.parse(result.stdout);
   };
-  const grant = async (node: string, to: string) => {
-    const grants = path.join(dir, 'notifications');
+  const grant = async (node: string, to: string, scope = 'notifications') => {
+    const grants = path.join(dir, scope);
     await mkdir(grants, { recursive: true });
     const key = createHash('sha256')
       .update(JSON.stringify([node, nicknameKey(to)]))
@@ -53,7 +56,7 @@ async function fixture(t: test.TestContext) {
     if (r.status !== 'connected') throw Error(r.status);
     return r.binding;
   };
-  return { service, dir, cli, grant, connect, node: service.settings.value.nodeId };
+  return { service, dir, cli, invoke, grant, connect, node: service.settings.value.nodeId };
 }
 async function until(check: () => unknown) {
   for (let i = 0; i < 250; i++) {
@@ -157,6 +160,16 @@ test('paired nodes with equal agent names route CLI and Compact only to the chos
     'completed',
   );
   assert.equal(invoked, 1);
+  const command = ['compact', '--agent', 'Same', '--node', b.node, '--wait-ms', '2000'];
+  assert.equal((await a.invoke(command, 1)).status, 'rejected');
+  await a.grant(b.node, 'Same', 'compact');
+  const remote = await a.invoke(command, 0);
+  assert.equal(remote.status, 'completed');
+  assert.equal(
+    (await a.invoke([...command, '--operation-id', remote.operationId], 0)).status,
+    'completed',
+  );
+  assert.equal(invoked, 2);
   assert.equal((await a.service.compactions.request(first, {})).status, 'unsupported');
   t.mock.method(a.service.network, 'canAutomate', () => false);
   assert.equal((await a.cli(b.node, 'Same', 'legacy', 1)).status, 'rejected');
@@ -519,4 +532,65 @@ test('an old in-memory v2 bridge declines Compact before any native request, eve
   assert.equal(result.status, 'unsupported');
   assert.equal(commands.mock.calls.filter((c) => c.arguments[1].kind === 'compact').length, 0);
   assert.deepEqual(service.store.bindingForNickname('Legacy'), owner);
+});
+
+test('CLI Compact requires separate grants, supports status after restart and never needs a sender', async (t) => {
+  const { service, invoke, grant, node, connect, dir } = await fixture(t);
+  const b = connect('Дана');
+  const args = ['compact', '--agent', 'дана'];
+  const secret = await grant(node, 'Дана', 'compact');
+  const payload = { id: randomUUID(), to: 'Дана', node, lookup: false, waitMs: 0 };
+  assert.equal(
+    (
+      await service.notifyAutomation(
+        { id: payload.id, to: 'Дана', node, text: 'no' },
+        'Bearer ' + secret,
+      )
+    ).status,
+    'rejected',
+  );
+  assert.equal((await invoke(args, 1)).status, 'unsupported');
+  let calls = 0;
+  const adapter = service.adapters.get(b.adapterId);
+  adapter.compact = async (job) => {
+    calls++;
+    assert.equal(job.binding.chatId, b.chatId);
+    return 'completed';
+  };
+  const start = await invoke(args, 2);
+  assert.equal(start.status, 'pending');
+  const query = [...args, '--operation-id', start.operationId];
+  assert.equal((await invoke(query, 0)).status, 'completed');
+  assert.equal(
+    (await service.compactAutomation({ ...payload, id: start.operationId }, 'Bearer ' + secret))
+      .status,
+    'rejected',
+  );
+  await grant(node, 'Other', 'compact');
+  assert.equal(
+    (await invoke(['compact', '--agent', 'Other', '--operation-id', start.operationId], 1)).status,
+    'rejected',
+  );
+  assert.equal(service.store.list().length, 1);
+  await service.stop();
+  await service.start();
+  assert.equal((await invoke(query, 0)).status, 'completed');
+  await rm(path.join(dir, 'compact'), { recursive: true });
+  assert.equal((await invoke(query, 1)).status, 'rejected');
+  assert.equal(calls, 1);
+});
+test('CLI misuse returns a safe example with an explicit non-execution result', async (t) => {
+  const { invoke } = await fixture(t);
+  for (const args of [
+    ['notify', '--to', 'test'],
+    ['allow', '--to', 'a', '--agent', 'b'],
+    ['compact', '--agent', 'a', '--wait-ms', '-2'],
+    ['revoke', '--invalid'],
+    ['unknown'],
+  ]) {
+    const result = await invoke(args, 1);
+    assert.equal(result.executed, false);
+    assert.match(result.example, /^ncfai /);
+    assert.ok(result.description);
+  }
 });

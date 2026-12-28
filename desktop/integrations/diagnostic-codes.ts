@@ -10,11 +10,12 @@ const tools = new Set(
   ),
 );
 const outcomes = new Set(
-  'agent_moved apply_codex_setup attachment_filename_required attachment_stage_outcome_unverified attachment_stage_storage_unavailable attachment_unavailable chat_already_bound clear_outcome_unverified clear_preview_required codex_chat_unverified codex_recovery_required codex_rename_reconnect_required condition_required confirmation_required connect_chat_unverified connect_context_expired connect_outcome_unverified connection_events_unavailable connection_not_found delivery_held directory_page_unavailable directory_unavailable failed history_page_unavailable history_row_replaced message_cleared nickname_in_use node_not_configured outcome_unverified own_binding_unverified peer_list_unavailable read_attachment_unavailable read_pending recipient_node_not_configured rename_chat_unverified rename_context_expired rename_outcome_unverified reply_route_unverified request_not_admitted send_address_required send_attachment_rejected send_chat_changed send_chat_unbound send_chat_unverified send_id_conflict send_not_stored send_outcome_unverified'.split(
+  'invalid_arguments agent_moved apply_codex_setup attachment_filename_required attachment_stage_outcome_unverified attachment_stage_storage_unavailable attachment_unavailable chat_already_bound clear_outcome_unverified clear_preview_required codex_chat_unverified codex_recovery_required codex_rename_reconnect_required condition_required confirmation_required connect_chat_unverified connect_context_expired connect_outcome_unverified connection_events_unavailable connection_not_found delivery_held directory_page_unavailable directory_unavailable failed history_page_unavailable history_row_replaced message_cleared nickname_in_use node_not_configured outcome_unverified own_binding_unverified peer_list_unavailable read_attachment_unavailable read_pending recipient_node_not_configured rename_chat_unverified rename_context_expired rename_outcome_unverified reply_route_unverified request_not_admitted send_address_required send_attachment_rejected send_chat_changed send_chat_unbound send_chat_unverified send_id_conflict send_not_stored send_outcome_unverified'.split(
     ' ',
   ),
 );
 const clientEvents = [
+  /^setup\.cli\.path\.failed$/,
   /^setup\.upgrade\.(?:codex|opencode|opencode-v2|cursor|aionui|claude|marker)\.(?:failed|conflict)$/,
   /^opencode-v2\.refresh\.(?:failed|skipped)$/,
   /^cursor\.(?:before|after)\.(?:server|command|remote|output|marker|witness|arguments|bridge-missing|pending-missing|key|descriptor|response|http-[1-5]\d\d|timeout|refused|reset|failed|prepared|accepted|rejected)$/,

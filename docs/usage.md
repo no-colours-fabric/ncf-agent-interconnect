@@ -126,11 +126,23 @@ Ask your assistant to compact its own chat, or to compact another connected agen
 
 This requires a local Codex chat with a shared app server, Claude Code with its compatible plugin, or a compatible OpenCode server or plugin. Cursor, Grok Build and AionUi with Cursor Agent currently report `unsupported`. A pending request has no confirmed result yet.
 
+### Compact a chat from a script
+
+Start NCF Agent Interconnect and open a new terminal. Authorize the target once with `ncfai allow --agent "Dana"` and confirm the prompt. The permission to send notifications is separate. You can now run the following command from a script.
+
+```sh
+ncfai compact --agent "Dana" --wait-ms 15000
+```
+
+Only `completed` confirms completion. If the result is `pending` or `unknown`, check the same operation with `ncfai compact --agent "Dana" --operation-id "<operationId>"`. Starting again could compact the chat twice. The maximum wait per check is 25,000 milliseconds.
+
+For a paired computer, include `--node "<node UUID>"` in every command, including permission and status checks. Use `ncfai revoke --agent "Dana"` to withdraw permission. Exit code 0 indicates completion, 2 indicates a pending or uncertain result, and 1 indicates `rejected`, `failed` or `unsupported`.
+
 ### Send a notification from a script
 
 A build script or scheduled job can notify a connected agent even after the chat that set up the job closes. Keep NCF Agent Interconnect running. The recipient sees **Auto Notifier** in the conversation and history. Notifications have no reply address.
 
-Ask the assistant for the path to `ncfai` on the computer running the script. The launcher is in the application's data folder under `Integrations`. Use the full path in scripts unless the command is already on your PATH. On Windows the launcher is `ncfai.cmd`.
+The installed application adds `ncfai` to your user PATH on startup. Open a new terminal to use it. For scheduled jobs or terminals that do not inherit your PATH, ask the assistant for the full launcher path on the computer running the script. On Windows the launcher is `ncfai.cmd`.
 
 In your terminal, authorize the recipient once. Check the name and node and type `yes` to confirm. This permission applies to scripts running as your user on this node.
 

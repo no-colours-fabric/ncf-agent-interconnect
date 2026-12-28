@@ -13,16 +13,21 @@ export const notificationInput = z
     text: z.string().min(1).max(65536),
   })
   .strict();
+export const compactInput = notificationInput.omit({ text: true }).extend({
+  lookup: z.boolean(),
+  waitMs: z.number().int().min(0).max(25000),
+});
 export async function authorized(
   directory: string,
   node: string,
   to: string,
   auth: string | undefined,
+  grant: 'notifications' | 'compact' = 'notifications',
 ) {
   const key = createHash('sha256')
     .update(JSON.stringify([node, nicknameKey(to)]))
     .digest('hex');
-  const file = path.join(directory, 'Integrations', 'notifications', key);
+  const file = path.join(directory, 'Integrations', grant, key);
   try {
     const stat = await lstat(file);
     if (
@@ -46,7 +51,15 @@ export function notifierInfo(directory: string) {
   return {
     path: launcher(path.join(directory, 'Integrations')),
     usage: 'ncfai notify [--node <uuid>] --to "<agent>" --text "<message>"',
-    permission: 'Ask the owner to authorize the recipient with ncfai allow.',
+    permission:
+      'Ask the owner to authorize the recipient with ncfai allow --to "<agent>" [--node <uuid>].',
+    compact: {
+      usage: 'ncfai compact --agent "<agent>" [--node <uuid>] [--wait-ms 0..25000]',
+      status:
+        'Use the same agent and node with --operation-id <uuid> to check the result. Do not repeat a pending or unknown operation.',
+      permission:
+        'Separate permission required. Ask the owner to run ncfai allow --agent "<agent>" [--node <uuid>]. Use revoke instead of allow to withdraw permission.',
+    },
   };
 }
 
@@ -69,9 +82,10 @@ export async function publishNotifier(dir: string) {
       quote(dir) +
       ' "$@"\n';
   for (const [name, bytes] of [
-    [script, data],
-    [command, body],
+    [path.basename(script), data],
+    [path.basename(command), body],
+    ['bin/' + path.basename(command), win ? body.replaceAll('%~dp0', '%~dp0..\\') : body],
   ] as const) {
-    await publishManagedFile(dir, path.basename(name), bytes, 0o700);
+    await publishManagedFile(dir, name, bytes, 0o700);
   }
 }

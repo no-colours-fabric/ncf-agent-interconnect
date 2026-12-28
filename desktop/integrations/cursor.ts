@@ -1,5 +1,6 @@
 import { mcpTransportIdentity } from './mcp-generation.js';
-import { agentInstructions, agentTools } from '../shared/agent-tools.js';
+import { toolCatalog, argumentFailure } from '../shared/tool-contracts.js';
+import { agentInstructions } from '../shared/agent-tools.js';
 import { cursorBridgeOutput } from './cursor-hook.js';
 import { sendInputHash } from './send-hash.js';
 import { cursorSendPending, sendInputSchema } from '../shared/send-input.js';
@@ -16,7 +17,6 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
   LoggingMessageNotificationSchema,
-  type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { startAionBridge } from './aionui.js';
@@ -54,22 +54,9 @@ function nodeErrorMessage(error: unknown): string {
   return 'The result of the NCF operation is unavailable.';
 }
 
-function cursorTools(): Tool[] {
-  return Object.entries(agentTools).map(([name, { shape, description, annotations }]) => {
-    const published = { ...shape };
-    // Cursor supplies this field through its native hook after the model's call.
-    Reflect.deleteProperty(published, 'contextToken');
-    const inputSchema = z.toJSONSchema(z.strictObject(published), {
-      target: 'draft-7',
-      io: 'input',
-    }) as Tool['inputSchema'];
-    return { name, description, annotations, inputSchema, execution: { taskSupport: 'forbidden' } };
-  });
-}
-
 /** Stdio keeps Cursor hook context separate from the shared HTTP MCP transport. */
 export async function startCursorBridge(nodeFile: string): Promise<{ close: () => Promise<void> }> {
-  const catalog = cursorTools();
+  const catalog = toolCatalog(true);
   const server = new Server(
     { name: 'ncf-agent-interconnect-cursor', version: '1' },
     { capabilities: { tools: {}, logging: {} }, instructions: agentInstructions },
@@ -146,6 +133,8 @@ export async function startCursorBridge(nodeFile: string): Promise<{ close: () =
   };
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: catalog }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const invalid = argumentFailure(request.params.name, request.params.arguments ?? {});
+    if (invalid) return invalid;
     // The native hook completes this call after Cursor confirms which server actually ran.
     // Until then, keep the result inconclusive even if a hook is missing or interrupted.
     if (request.params.name === 'agent_send') {

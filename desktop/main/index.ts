@@ -1,3 +1,4 @@
+import { registerCliPath } from './cli-path.js';
 import { nodeFailure } from '../integrations/claude-diagnostics.js';
 import { errorCode } from '../integrations/diagnostic-codes.js';
 import { observe, supportReport } from './support-report.js';
@@ -254,6 +255,10 @@ else {
       await startup.start(
         () =>
           (opening = service!.open().then(async () => {
+            if (!quitting && app.isPackaged && !alternateUserData && service?.running)
+              await registerCliPath(data, app.getPath('home')).catch((error) =>
+                nodeFailure(data, 'setup.cli.path.failed', errorCode(error)),
+              );
             if (quitting || !recordUpgrade || !service?.running) return;
             const node = service;
             try {

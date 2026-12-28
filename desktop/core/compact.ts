@@ -52,18 +52,46 @@ export class Compactions {
     if (wait?.peer === peer && wait.id === frame.operationId) wait.finish(frame.status);
   }
   async request(binding: Binding, args: Request) {
-    const { store, settings, network } = this.service;
-    const self = store.assertOwner(binding.connectionId);
-    const operationId = args.operationId ?? randomUUID(),
-      peer = args.node?.toLowerCase() ?? settings.value.nodeId;
+    const self = this.service.store.assertOwner(binding.connectionId);
+    return this.route(binding.connectionId, args, args.operationId ?? randomUUID(), self.nickname);
+  }
+
+  // The public CLI id can be recovered after losing the HTTP response. It cannot
+  // be used to inspect a different grant's job or select a peer's operation ID.
+  async automation(node: string, agent: string, id: string, lookup: boolean, waitMs: number) {
+    const db = this.service.store.db;
+    const key = nicknameKey(agent);
+    const reject = { status: 'rejected', id };
+    if (!lookup) {
+      const result = db
+        .prepare('INSERT OR IGNORE INTO cli_compactions VALUES(?,?,?,?)')
+        .run(id, randomUUID(), node, key);
+      if (!result.changes) return reject;
+    }
+    const row = db
+      .prepare('SELECT operation FROM cli_compactions WHERE id=? AND node=? AND agent=?')
+      .get(id, node, key);
+    if (!row) return reject;
+    const operationId = String(row.operation);
+    const result = await this.route(
+      'cli:' + id,
+      { node, waitMs, ...(lookup ? { operationId } : { agent }) },
+      operationId,
+    );
+    return { id, operationId: id, status: result.status };
+  }
+
+  private async route(caller: string, args: Request, operationId: string, self?: string) {
+    const { settings, network } = this.service;
+    const peer = args.node?.toLowerCase() ?? settings.value.nodeId;
     const waitMs = args.waitMs ?? 0;
     if (args.operationId && args.agent) return { operationId, status: 'failed' };
     if (peer === settings.value.nodeId) {
-      const target = args.operationId ? undefined : (args.agent ?? self.nickname);
-      const own = target && nicknameKey(self.nickname) === nicknameKey(target);
+      const target = args.operationId ? undefined : (args.agent ?? self);
+      const own = self && target && nicknameKey(self) === nicknameKey(target);
       return {
         operationId,
-        status: await this.local(binding.connectionId, operationId, target, own ? 0 : waitMs),
+        status: await this.local(caller, operationId, target, own ? 0 : waitMs),
       };
     }
     if ((!args.operationId && !args.agent) || !settings.value.peers.some((p) => p.id === peer))

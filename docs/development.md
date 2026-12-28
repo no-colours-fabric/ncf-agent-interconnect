@@ -7,7 +7,27 @@ This is the entry point for engineers working on the application. The primary
 covers installation, client configuration and optional pairing from the owner's
 point of view. Product operation does not require the source workflow below.
 
+## Recoverable tool contracts
+
+Publish exact parameter names and types. The MCP catalog, validation, adapters and
+`node_status({"tool":"agent_connect"})` help must agree. Include an explicit
+first call in initialization instructions even when the client hides schemas.
+Use `agent_connect({"nickname":"Dana"})` to register the current chat. No
+pre-existing sender is required.
+
+Validate every command before an action. For missing, unknown, mistyped or
+incompatible arguments, give the reason, a valid example and `executed: false`.
+Include examples in plain MCP text and structured results, and in CLI JSON.
+Keep examples synthetic. Never echo argument values, credentials or chat
+capabilities. Never infer consent for a transfer, reset or deletion. Distinguish
+input errors from runtime refusal and uncertain admission. A missing response
+does not authorize a retry. Exercise every example against its actual schema
+and test both direct and schema-hidden calls when changing a contract.
+
 ## Compact and notification contracts
+
+- CLI Compact and notifications use distinct grants. Scope every operation lookup to its original node and normalized name. Checking the result must never start a new operation.
+- Only the installed application registers the dedicated launcher directory in the user PATH. Standalone test nodes and alternate data directories must leave the working environment unchanged.
 
 - `agent_compact({})` starts native compaction of the calling chat. End that turn so the client can become idle. To target another agent use `agent_compact({agent: "Dana", waitMs: 15000})`. Add `node` for a paired peer. A caller using a manual binding supplies its own connection capability as for history.
 - Check a pending result with `agent_compact({operationId, waitMs: 15000})` on the same node. The maximum wait per call is 25 seconds. Only `completed` confirms native completion. A rejected request or changed binding returns `failed`. Clients without a native route return `unsupported`. Querying an operation never issues another native command.

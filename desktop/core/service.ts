@@ -1,5 +1,5 @@
 import { Compactions } from './compact.js';
-import { publishNotifier, notificationInput, authorized } from './notifier.js';
+import { publishNotifier, notificationInput, compactInput, authorized } from './notifier.js';
 import { nodeFailure } from '../integrations/claude-diagnostics.js';
 import { errorCode } from '../integrations/diagnostic-codes.js';
 import { ManualChatChannels } from './manual-chat-channel.js';
@@ -3206,6 +3206,14 @@ export class NodeService extends EventEmitter {
       recipientNickname: address.recipientNickname,
       replyTo: address.replyTo,
     };
+  }
+  async compactAutomation(raw: unknown, auth: string | undefined) {
+    const input = compactInput.safeParse(raw);
+    if (!input.success) return { status: 'rejected' };
+    const { node, to, id, lookup, waitMs } = input.data;
+    if (!(await authorized(this.directory, node, to, auth, 'compact')) || !this.integrationsReady)
+      return { status: 'rejected', id };
+    return this.compactions.automation(node, to, id, lookup, waitMs);
   }
   async notifyAutomation(raw: unknown, auth: string | undefined) {
     const input = notificationInput.safeParse(raw);

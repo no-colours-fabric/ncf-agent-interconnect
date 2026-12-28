@@ -212,6 +212,28 @@ try {
   const cli = (await manual.callTool({ name: 'node_status', arguments: {} })).structuredContent.cli;
   assert.equal(cli.path, path.join(directory, 'Integrations', process.platform === 'win32' ? 'ncfai.cmd' : 'ncfai'));
   assert.ok((await readFile(cli.path)).length);
+  assert.ok(cli.compact.usage.includes('ncfai compact'));
+  assert.ok(schema.required.includes('nickname'));
+  const wrong = await manual.callTool({name:'agent_connect',arguments:{name:'Incorrect'}});
+  assert.equal(wrong.structuredContent.status,'invalid_arguments');
+  assert.equal(wrong.structuredContent.executed,false);
+  assert.ok(wrong.content[0].text.includes('nickname'));
+  const help = await manual.callTool({name:'node_status',arguments:{tool:'agent_connect'}});
+  assert.ok(help.structuredContent.examples[0].includes('nickname'));
+  const cliBin = path.join(directory,'Integrations','bin');
+  const launcher = path.join(cliBin,path.basename(cli.path));
+  assert.ok((await readFile(launcher)).length);
+  const smoke = await new Promise((resolve,reject)=>{
+    const proc=spawn(process.platform==='win32'?process.env.ComSpec:launcher,process.platform==='win32'?['/d','/c','ncfai.cmd compact']:['compact'],{cwd:cliBin,windowsHide:true,timeout:15000});
+    let output='';
+    proc.stdout.on('data',x=>{output+=x});
+    proc.on('error',reject);
+    proc.on('close',code=>resolve({code,output}));
+  });
+  assert.equal(smoke.code,1);
+  const badCli=JSON.parse(smoke.output);
+  assert.equal(badCli.executed,false);
+  assert.ok(badCli.example.includes('ncfai compact --agent'));
   assert.ok((await readFile(path.join(directory, 'Integrations', 'ncfai.mjs'))).length);
   assert.deepEqual(tools.tools.map(tool => tool.name).sort(), [
     'agent_clear_history', 'agent_compact', 'agent_connect', 'agent_disconnect', 'agent_history',
@@ -228,7 +250,11 @@ try {
   const second = (await opencode.callTool({ name: 'agent_connect', arguments: output.args })).structuredContent;
   assert.equal(second.status, 'connected'); assert.equal(second.delivery.automatic, true);
   const missingAddress = await manual.callTool({ name: 'agent_send', arguments: { recipientNickname: 'Package recipient', text: 'Missing explicit node' } });
-  assert.equal(missingAddress.isError, true); assert.equal(missingAddress.structuredContent.status,'send_chat_unverified');
+  assert.equal(missingAddress.isError, true); assert.equal(missingAddress.structuredContent.status,'invalid_arguments');
+  assert.equal(missingAddress.structuredContent.executed,false);
+  assert.ok(missingAddress.content[0].text.includes('agent_send('));
+  const unsigned = await manual.callTool({name:'agent_send',arguments:{recipientNode:service.settings.value.nodeId,recipientNickname:'Package recipient',text:'No sender proof'}});
+  assert.equal(unsigned.structuredContent.status,'send_chat_unverified');
   const message = await service.send({ connectionId: first.binding.connectionId, recipientNode: service.settings.value.nodeId, recipientNickname: 'Package recipient', text: 'The package runs without source files' });
   assert.equal(message.accepted, true); assert.equal(message.recipientNode, service.settings.value.nodeId); assert.ok(!('sent' in message));
   const deadline = Date.now() + 5000;

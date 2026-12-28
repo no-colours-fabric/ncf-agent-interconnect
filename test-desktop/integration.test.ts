@@ -582,3 +582,47 @@ test('same agent name on three nodes has independent routes and compact replies 
   for (const service of [a, b, c])
     assert.equal(service.store.history('другой агент').messages.length, 0);
 });
+
+test('all MCP contracts provide executable syntax without echoing input or changing state', async (t) => {
+  const service = await node(t),
+    client = await mcp(t, service);
+  const { tools } = await client.listTools();
+  const { argumentFailure } = await import('../desktop/shared/tool-contracts.js');
+  for (const tool of tools) {
+    const help = (await client.callTool({ name: 'node_status', arguments: { tool: tool.name } }))
+      .structuredContent as {
+      examples: string[];
+      parameters: { properties: Record<string, unknown> };
+    };
+    assert.ok(help.examples.length);
+    assert.equal(help.parameters.properties.contextToken, undefined);
+    for (const example of help.examples) {
+      assert.ok(example.startsWith(tool.name + '('));
+      const args = JSON.parse(example.slice(tool.name.length + 1, -1));
+      assert.equal(argumentFailure(tool.name, args, true), undefined, example);
+    }
+    const result = await client.callTool({
+      name: tool.name,
+      arguments: { unknownField: 'private sentinel' },
+    });
+    assert.equal(result.isError, true);
+    assert.equal((result.structuredContent as Record<string, unknown>).executed, false);
+    assert.match(JSON.stringify(result.content), new RegExp(tool.name + '\\('));
+    assert.doesNotMatch(JSON.stringify(result), /private sentinel/);
+  }
+  for (const args of [{ name: 'Lucky' }, {}, { nickname: 42 }]) {
+    const result = await client.callTool({ name: 'agent_connect', arguments: args });
+    assert.equal((result.structuredContent as Record<string, unknown>).status, 'invalid_arguments');
+    assert.match(
+      String((result.structuredContent as Record<string, unknown>).description),
+      /agent_connect\(.*nickname/,
+    );
+    assert.doesNotMatch(JSON.stringify(result), /send_chat_unbound/);
+  }
+  assert.deepEqual(service.store.list(), []);
+  const connected = await client.callTool({
+    name: 'agent_connect',
+    arguments: { nickname: 'Lucky' },
+  });
+  assert.equal((connected.structuredContent as ConnectResult).status, 'connected');
+});

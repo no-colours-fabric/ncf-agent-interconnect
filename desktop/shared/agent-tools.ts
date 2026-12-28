@@ -3,7 +3,7 @@ import { nicknameSchema } from './contracts.js';
 import { sendInputSchema } from './send-input.js';
 
 const connectAction =
-  'In a new chat, call agent_connect with the name assigned by the user. To reconnect, use the current name.';
+  'In a new chat, call agent_connect({"nickname":"<user-assigned name>"}). This registers the current chat. No prior agent or separate process is required. To reconnect, use the current name in nickname.';
 const renameAction =
   'If a bound chat is assigned a different name, ask the user to confirm and end the turn. Call agent_rename only on a direct request from the user in this chat.';
 const sendAction =
@@ -16,6 +16,7 @@ export const agentInstructions = [
   replyAction,
   'Use ncfai notify in scripts or scheduled tasks to notify an agent about an event. Specify the recipient’s name and the message text. Get the command path and syntax from node_status.',
   connectAction,
+  'For exact parameters and examples, call node_status({"tool":"agent_connect"}) with the tool name. For script-based compaction, see node_status({}) for ncfai compact and its separate permission.',
   renameAction,
   'Use agent_disconnect when the user asks to disconnect. Obtain explicit user approval to transfer a name, reset a binding, or delete history.',
 ].join('\n');
@@ -44,7 +45,11 @@ function tool<T extends z.ZodRawShape>(
 
 /** Discovery is independent of node availability. Execution remains on the authenticated node. */
 export const agentTools = {
-  node_status: tool('Show node status and the path and syntax for ncfai notify.', {}, true),
+  node_status: tool(
+    'Show node status and ncfai notify and compact syntax. Pass tool for its parameters and examples.',
+    { tool: z.string().min(1).max(64).optional() },
+    true,
+  ),
   node_peers: tool('List this node and its configured peers.', {}, true),
   agent_connect: tool(
     connectAction +
@@ -52,11 +57,9 @@ export const agentTools = {
       renameAction +
       ' Use recoverOnly=true to restore this chat. Ask the user before transferring an occupied name or resetting its history.',
     {
-      nickname: nicknameSchema
-        .optional()
-        .describe(
-          'The owner-chosen agent nickname. For recovery, use this exact chat’s last confirmed own nickname.',
-        ),
+      nickname: nicknameSchema.describe(
+        'The owner-chosen agent nickname. For recovery, use this exact chat’s last confirmed own nickname.',
+      ),
       connectionId: z
         .uuid()
         .optional()

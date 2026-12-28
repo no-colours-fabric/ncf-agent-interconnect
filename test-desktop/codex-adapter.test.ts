@@ -835,7 +835,7 @@ test('Codex MCP metadata automatically selects the exact chat and profile among 
   );
   t.after(() => reopened.close());
   const instructions = reopened.getInstructions()!;
-  assert.match(instructions, /call agent_connect with the name assigned by the user/);
+  assert.match(instructions, /call agent_connect\(\{"nickname":"<user-assigned name>"\}\)/);
   assert.match(instructions, /To reconnect, use the current name/);
   assert.match(instructions, /different name, ask the user to confirm/);
   assert.match(instructions, /Call agent_rename only on a direct request/);

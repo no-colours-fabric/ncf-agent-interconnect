@@ -1,3 +1,4 @@
+import { argumentFailure } from '../shared/tool-contracts.js';
 import { mcpTransportIdentity } from './mcp-generation.js';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -141,6 +142,8 @@ export async function startAionBridge(
     }
   });
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const invalid = argumentFailure(request.params.name, request.params.arguments ?? {});
+    if (invalid) return invalid;
     let submitted = false;
     try {
       const client = await connect();
