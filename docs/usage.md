@@ -124,7 +124,7 @@ Routine questions and review feedback stay with the participants doing the work.
 
 Ask your assistant to compact its own chat, or to compact another connected agent's chat and wait for completion before assigning work. Include the node when the other agent is on a different computer. The chat's AI application summarizes its context. Its agent name, NCF Agent Interconnect history and attachments stay available.
 
-This requires a local Codex chat with a shared app server, Claude Code with its compatible plugin, or a compatible OpenCode server or plugin. Cursor, Grok Build and AionUi with Cursor Agent currently report `unsupported`. A pending request has no confirmed result yet.
+This requires a local Codex chat with a shared app server, an interactive Claude Code session with a compatible plugin, or a compatible OpenCode server or plugin. Claude Code 2.1.309 headless sessions (`-p` or SDK), Cursor, Grok Build and AionUi with Cursor Agent currently report `unsupported`. A pending request has no confirmed result yet.
 
 ### Compact a chat from a script
 

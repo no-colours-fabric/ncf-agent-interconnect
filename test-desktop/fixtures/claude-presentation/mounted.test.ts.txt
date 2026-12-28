@@ -171,7 +171,7 @@ test('ToolUse is sole content site across collapsed expanded repeat remount and 
       expect(result.children[0]).not.toContain('D-PROBE-001');
     } else expect(result.children).toEqual(['']);
     const first = await render($, event('ToolUse', p));
-    expect(first.children[0]).toContain('From: Боб 漢字');
+    expect(first.children[0]).toContain('From: "Боб 漢字"');
     expect(first.children[0]).toContain('Точный текст 漢字');
     expect(await render($, event('ToolUse', p))).toEqual(first);
     expect(await render($, event('ToolResult', p))).toEqual(result);

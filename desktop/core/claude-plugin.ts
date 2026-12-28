@@ -152,9 +152,12 @@ async function run($, own) {
           await $.clock.sleep(50);
           if(!current(own)||await $.session.id()!==sessionId||!await send('claim'))return;
           if(!current(own)||own.active)return send('failed');
-          if(typeof $.session.compact!=='function')return send('unsupported');
+          // Claude's mod loader permits direct event calls only, including capability checks.
           let result;
-          try{result=await $.session.compact()}catch{return send('failed')}
+          try{result=await $.session.compact()}catch(error){
+            const unavailable=/not available in a headless|compact is not a function/i.test(String(error));
+            return send(unavailable?'unsupported':'failed');
+          }
           if(current(own)&&await $.session.id()===sessionId)
             return send(Array.isArray(result?.messages)&&!result.skip?'completed':'failed');
         };

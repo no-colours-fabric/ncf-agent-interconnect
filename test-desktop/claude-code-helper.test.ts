@@ -138,6 +138,8 @@ test('Generated plugin files use exec form on POSIX, quoted literals on Windows 
     ),
   );
   assert.ok(!wake.includes('asUser'));
+  assert.match(wake, /await \$\.session\.compact\(\)/);
+  assert.doesNotMatch(wake, /\$\.session\.compact(?!\s*\()/);
   assert.ok(
     posix['plugin/hooks/native-incoming.js'].includes(
       '$.prompt.submit({ text: prepared.trigger, asUser: true })',
