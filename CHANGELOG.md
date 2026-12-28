@@ -2,6 +2,14 @@
 
 LLM-optimized documentation: [llms.txt](llms.txt).
 
+## 3.4.0 — 2026-12-28
+
+- Add native Compact for the exact bound chat on compatible clients. Keep the agent name, NCF history and attachments. Headless Claude Code, Cursor, Grok Build and AionUi with Cursor Agent report unsupported. [#25](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/25)
+- Add `ncfai compact` and `ncfai notify` with separate permissions for each action and recipient. Notifications appear under **Auto Notifier** without a reply address. Add the CLI launcher to the user PATH when the installed app starts. [#25](https://github.com/no-colours-fabric/ncf-agent-interconnect/issues/25)
+- Refresh matching saved integrations after an app update. Previously removed permissions stay removed. Preserve confirmation for conflicting settings in manual Cursor and AionUi setup. Show both configured OpenCode versions in **Overview**.
+- Wake the original OpenCode v2 chat for Compact when its identity can be verified. Accept confirmation after the initial wait ends.
+- Add MCP tool references and examples for correcting invalid calls.
+
 ## 3.3.0 — 2026-12-22
 
 - Wake the original OpenCode v2 or OpenChamber chat after a restart without manually opening its folder. After worktree removal, let an idle chat resume in the verified main Git project folder. Keep messages queued if the project or chat cannot be verified.
